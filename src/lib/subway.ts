@@ -111,8 +111,8 @@ export async function fetchUiwangSubway(rawKey?: string): Promise<SubwayPayload>
       lineName: UIWANG_STATION.lineName,
       lat: UIWANG_STATION.lat,
       lng: UIWANG_STATION.lng,
-      up: up.slice(0, 4),
-      down: down.slice(0, 4),
+      up: up.slice(0, 6),
+      down: down.slice(0, 6),
       source: "seoul-live",
       updatedAt: new Date().toISOString(),
     };

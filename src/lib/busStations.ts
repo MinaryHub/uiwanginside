@@ -1,16 +1,19 @@
 import { timedFetch } from "./fetcher";
 import { fetchWithSharedCache } from "./sharedCache";
 import { haversine } from "./geo";
+import {
+  UIWANG_BUS_STOPS,
+  UIWANG_BORDER_STATIONS,
+} from "@/lib/uiwangTransitData";
 
 export { haversine };
 
 /**
  * 의왕시 버스정류소 목록.
  *
- * GBIS 도착정보 API 는 내부 stationId(9자리)를 요구하는데, 그 ID 를 주는
- * '경기도_버스정류소 조회'(data.go.kr) 는 활용신청 승인이 필요하다.
- * 대신 경기데이터드림의 BusStation 서비스가 같은 STATION_ID 를 좌표와 함께
- * 제공해 우회할 수 있다. (ARS 번호는 도착정보 API 에서 통하지 않는다 — 확인함)
+ * GBIS v2 실측 카탈로그(422곳)를 기본 내장해 GG_DATA_KEY 가 없거나
+ * 경기데이터드림이 일시 지연되어도 모든 의왕 정류소와 stationId 를
+ * 0ms 로 즉시 제공한다. GG_DATA_KEY 가 있으면 경기데이터드림 최신 목록과 병합한다.
  */
 
 const GG_BUS_STATION = "https://openapi.gg.go.kr/BusStation";
@@ -27,7 +30,39 @@ export interface BusStation {
   ars: string;
   lat: number;
   lng: number;
+  /** 경유 노선 번호 목록 */
+  routes?: string[];
 }
+
+/** 의왕시 경계 내부 + 직전/직후 인접 경계 정류소 정적 색인 (496곳, 0ms) */
+export const UIWANG_STATIC_STATION_MAP: ReadonlyMap<string, BusStation> = (() => {
+  const m = new Map<string, BusStation>();
+  for (const s of UIWANG_BUS_STOPS) {
+    m.set(s.stationId, {
+      stationId: s.stationId,
+      name: s.name,
+      ars: s.ars,
+      lat: s.lat,
+      lng: s.lng,
+      routes: s.routes,
+    });
+  }
+  for (const [sid, [lat, lng, name]] of Object.entries(UIWANG_BORDER_STATIONS)) {
+    if (!m.has(sid)) {
+      m.set(sid, { stationId: sid, name, ars: "", lat, lng });
+    }
+  }
+  return m;
+})();
+
+const STATIC_UIWANG_STATIONS: BusStation[] = UIWANG_BUS_STOPS.map((s) => ({
+  stationId: s.stationId,
+  name: s.name,
+  ars: s.ars,
+  lat: s.lat,
+  lng: s.lng,
+  routes: s.routes,
+}));
 
 interface RawRow {
   STATION_NM_INFO?: string;
@@ -86,72 +121,93 @@ async function fetchStations(
   return stations;
 }
 
-/** 의왕시 정류소 (약 389곳) — L1/L2 공용 캐시로 하루 1회만 경기데이터드림을 호출한다 */
-export async function fetchUiwangStations(key: string): Promise<BusStation[]> {
-  const cached = await fetchWithSharedCache<BusStation[]>({
-    key: "gg:stations:uiwang",
-    ttlMs: 24 * 3600_000,
-    staleMaxMs: 7 * 24 * 3600_000,
-    failCooldownMs: 60_000,
-    provider: "gg",
-    fetcher: async () => {
-      const stations = await fetchStations(key, "의왕시");
-      if (stations.length === 0) throw new Error("의왕시 정류소 목록이 비어 있습니다");
-      return { value: stations };
-    },
-  });
-  return cached.value;
+/** 의왕시 전체 정류소 (422곳+) — GBIS 정적 카탈로그 기반 + GG_DATA_KEY 시 경기데이터드림 병합 */
+export async function fetchUiwangStations(key?: string): Promise<BusStation[]> {
+  if (!key) return STATIC_UIWANG_STATIONS;
+  try {
+    const cached = await fetchWithSharedCache<BusStation[]>({
+      key: "gg:stations:uiwang:v2",
+      ttlMs: 24 * 3600_000,
+      staleMaxMs: 7 * 24 * 3600_000,
+      failCooldownMs: 60_000,
+      provider: "gg",
+      fetcher: async () => {
+        const live = await fetchStations(key, "의왕시");
+        const merged = new Map<string, BusStation>();
+        for (const s of STATIC_UIWANG_STATIONS) merged.set(s.stationId, s);
+        for (const s of live) {
+          const prev = merged.get(s.stationId);
+          merged.set(s.stationId, prev ? { ...s, routes: prev.routes } : s);
+        }
+        return { value: [...merged.values()] };
+      },
+    });
+    return cached.value.length > 0 ? cached.value : STATIC_UIWANG_STATIONS;
+  } catch {
+    return STATIC_UIWANG_STATIONS;
+  }
 }
 
 /**
  * 의왕과 인접 시의 정류소 좌표 색인 (stationId → 정류소).
  *
- * GBIS 버스위치 API 는 GPS 좌표 없이 stationId 만 준다. 지도에 찍으려면
- * 좌표가 필요한데, 경기데이터드림의 STATION_ID 필터는 동작하지 않아
- * 도시별로 받아 색인을 만든다. L2 Neon 캐시에 저장해 콜드 스타트마다
- * 6~12회씩 재호출되는 문제를 원천 차단한다.
+ * GBIS 버스위치 API 는 GPS 좌표 없이 stationId 만 준다.
+ * 의왕시 경계 내부 + 경계 직전/직후 정류소 496곳은 정적 카탈로그에 내장돼 있어
+ * GG_DATA_KEY 없이도 의왕 시내 모든 버스 좌표를 즉시 변환할 수 있다.
  */
 const NEARBY_SIGUN = ["의왕시", "안양시", "군포시", "수원시", "과천시", "성남시"];
 
 let memoIndexMap: { ref: Record<string, BusStation>; map: Map<string, BusStation> } | null = null;
 
-export async function fetchStationIndex(key: string): Promise<Map<string, BusStation>> {
-  const cached = await fetchWithSharedCache<Record<string, BusStation>>({
-    key: "gg:stations:index:v1",
-    ttlMs: 24 * 3600_000,
-    staleMaxMs: 7 * 24 * 3600_000,
-    failCooldownMs: 90_000,
-    provider: "gg",
-    fetcher: async () => {
-      const obj: Record<string, BusStation> = {};
-      let count = 0;
-      let failed = 0;
-      for (const sigun of NEARBY_SIGUN) {
-        try {
-          for (let page = 1; page <= 4; page++) {
-            const list = await fetchStations(key, sigun, page);
-            for (const st of list) {
-              obj[st.stationId] = st;
-              count++;
-            }
-            if (list.length < PAGE_SIZE) break;
-          }
-        } catch (e) {
-          failed++;
-          console.error("[busStations:index]", sigun, e);
-        }
-      }
-      if (count === 0) throw new Error("정류소 색인을 만들지 못했습니다");
-      return { value: obj, customTtlMs: failed > 0 ? 15 * 60_000 : undefined };
-    },
-  });
-
-  if (memoIndexMap && memoIndexMap.ref === cached.value) {
-    return memoIndexMap.map;
+export async function fetchStationIndex(key?: string): Promise<Map<string, BusStation>> {
+  if (!key) {
+    return new Map(UIWANG_STATIC_STATION_MAP);
   }
-  const map = new Map<string, BusStation>(Object.entries(cached.value));
-  memoIndexMap = { ref: cached.value, map };
-  return map;
+  try {
+    const cached = await fetchWithSharedCache<Record<string, BusStation>>({
+      key: "gg:stations:index:v1",
+      ttlMs: 24 * 3600_000,
+      staleMaxMs: 7 * 24 * 3600_000,
+      failCooldownMs: 90_000,
+      provider: "gg",
+      fetcher: async () => {
+        const obj: Record<string, BusStation> = {};
+        for (const [id, st] of UIWANG_STATIC_STATION_MAP) obj[id] = st;
+        let count = 0;
+        let failed = 0;
+        for (const sigun of NEARBY_SIGUN) {
+          try {
+            for (let page = 1; page <= 4; page++) {
+              const list = await fetchStations(key, sigun, page);
+              for (const st of list) {
+                const prev = obj[st.stationId];
+                obj[st.stationId] = prev ? { ...st, routes: prev.routes } : st;
+                count++;
+              }
+              if (list.length < PAGE_SIZE) break;
+            }
+          } catch (e) {
+            failed++;
+            console.error("[busStations:index]", sigun, e);
+          }
+        }
+        if (count === 0) throw new Error("정류소 색인을 만들지 못했습니다");
+        return { value: obj, customTtlMs: failed > 0 ? 15 * 60_000 : undefined };
+      },
+    });
+
+    if (memoIndexMap && memoIndexMap.ref === cached.value) {
+      return memoIndexMap.map;
+    }
+    const map = new Map<string, BusStation>(UIWANG_STATIC_STATION_MAP);
+    for (const [id, st] of Object.entries(cached.value)) {
+      if (!map.has(id)) map.set(id, st);
+    }
+    memoIndexMap = { ref: cached.value, map };
+    return map;
+  } catch {
+    return new Map(UIWANG_STATIC_STATION_MAP);
+  }
 }
 
 /** 좌표에서 가까운 정류소 */

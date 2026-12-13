@@ -166,6 +166,8 @@ export interface BusStop {
   lng: number;
   distance: number | null;
   arrivals?: BusArrival[];
+  /** 이 정류소를 경유하는 노선 번호 목록 (도착정보 지연 시에도 경유 노선 표시) */
+  routes?: string[];
 }
 
 export interface TransitPayload {
@@ -182,6 +184,8 @@ export interface BusPosition {
   nodeOrder: number | null;
   lat: number;
   lng: number;
+  /** 정류소 순번 기반 주행 방위각 (도, 0=북·시계방향) */
+  heading?: number | null;
   /** 혼잡도 1=여유 2=보통 3=혼잡 4=매우혼잡. GBIS 만 제공 */
   crowded?: number | null;
   remainSeats?: number | null;
@@ -191,6 +195,8 @@ export interface BusPosition {
 export interface BusPositionsPayload {
   routeId: string;
   routeName: string;
+  /** 노선 분류: 시내·마을·광역/직행·공항 */
+  category?: "city" | "village" | "express" | "airport";
   positions: BusPosition[];
   /** 조회에 쓴 도시 (노선 소속). GBIS 경로에서는 비어 있다 */
   cityName: string;
@@ -204,6 +210,10 @@ export interface BusPositionsPayload {
 /** 여러 노선의 실시간 위치를 한 번에 */
 export interface BusFleetPayload {
   routes: BusPositionsPayload[];
+  /** 스캔 대상 의왕 전체 노선 수 */
+  totalRoutes?: number;
+  /** 의왕 경계 내부 실시간 운행 버스 총 대수 */
+  totalBuses?: number;
   updatedAt: string;
 }
 

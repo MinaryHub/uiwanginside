@@ -13,7 +13,6 @@ import { DONG_BBOX, type LatLngBox } from "@/lib/dong-boundaries";
 import { MODES, MODE_MAP, type ModeId, type CardId } from "@/lib/modes";
 import type { CategoryKey } from "@/lib/uiwang";
 import type { LatLng } from "@/lib/busPath";
-import { pickFleet, EMPTY_FLEET, UIWANG_CORE_CANDIDATES } from "@/lib/busFleet";
 import { playArrivalChime, type BusAlertTarget, type FiredBusAlert } from "@/lib/busAlert";
 import { useMyLocation } from "@/lib/useMyLocation";
 import {
@@ -452,10 +451,20 @@ function DashboardInner({ appKey }: { appKey?: string }) {
       dedupingInterval: 45_000,
     },
   );
+  // 의왕시 경계 내부 전체 버스정류소 422곳 (정적 카탈로그 + 24시간 CDN 캐시 — 상류 API 소모 0)
+  const allBusStops = useSWR<ApiEnvelope<{ stops: BusStop[]; total: number; updatedAt: string }>>(
+    def?.layers.bus || effectiveLayers.transit ? "/api/bus-stops" : null,
+    swrFetcher,
+    {
+      revalidateOnFocus: false,
+      revalidateOnReconnect: false,
+      revalidateIfStale: false,
+      dedupingInterval: 12 * 60 * 60_000,
+    },
+  );
+  // 주변 6개 정류소 실시간 도착예정은 '버스·교통' 패널 열람 또는 도착 알림 설정 시에만 호출해 GBIS 도착 API 일일 한도를 보호한다
   const transit = useSWR<ApiEnvelope<TransitPayload>>(
-    def?.layers.bus || needs("transit") || !!busAlert || effectiveLayers.transit
-      ? `/api/transit?${geo}`
-      : null,
+    def?.layers.bus || needs("transit") || !!busAlert ? `/api/transit?${geo}` : null,
     swrFetcher,
     {
       refreshInterval: busAlert ? 15_000 : POLL.transit,
@@ -477,6 +486,18 @@ function DashboardInner({ appKey }: { appKey?: string }) {
           setBusAlert(null);
         }
       },
+    },
+  );
+  // 지도에서 422곳 중 아무 정류소나 클릭했을 때 해당 1개 정류소만 온디맨드로 실시간 도착 조회
+  const selectedStopId = marker?.kind === "stop" ? marker.stop.stationId : null;
+  const selectedStopArrival = useSWR<ApiEnvelope<TransitPayload>>(
+    selectedStopId ? `/api/transit?stationId=${encodeURIComponent(selectedStopId)}` : null,
+    swrFetcher,
+    {
+      refreshInterval: 25_000,
+      keepPreviousData: false,
+      revalidateOnFocus: false,
+      dedupingInterval: 15_000,
     },
   );
   /*
@@ -569,69 +590,25 @@ function DashboardInner({ appKey }: { appKey?: string }) {
   const placeList = useMemo(() => places.data?.data.places ?? [], [places.data]);
 
   /**
-   * 근처에 곧 오는 노선들 — 후보.
+   * 의왕시 전 구역 실시간 운행 버스 (마을·시내·광역·공항 전 노선 107개 통합 스냅샷).
    *
-   * 예전에는 노선 하나를 골라야만 버스가 보였다. 정류소를 눌러 노선을
-   * 좇기 전에는 지도에 버스가 한 대도 없었다. 근처 정류소의 도착 예정에서
-   * 노선을 모아 함께 띄운다.
-   *
-   * 여기서는 자르지 않는다. 무엇을 띄울지는 아래에서 정한다.
+   * 모든 접속자가 동일한 `/api/bus-positions?all=1` CDN·L1·L2 캐시(30초)를 공유하므로
+   * 동시 접속이 늘어도 상류 호출이 폭증하지 않으면서 의왕 시내 버스를 빠짐없이 표시한다.
    */
   const busLayerActive = !!def?.layers.bus || effectiveLayers.transit;
-  const busCandidates = useMemo(() => {
-    if (!busLayerActive || tracked) return "";
-    const seen = new Map<string, { name: string; sec: number }>();
-    for (const s of transit.data?.data.stops ?? []) {
-      for (const a of s.arrivals ?? []) {
-        if (a.predictSec == null) continue;
-        const cur = seen.get(a.routeId);
-        if (!cur || a.predictSec < cur.sec) {
-          seen.set(a.routeId, { name: a.routeName, sec: a.predictSec });
-        }
-      }
-    }
-    const near = [...seen.entries()]
-      .sort((a, b) => a[1].sec - b[1].sec)
-      .map(([id, v]) => `${id}:${v.name}`)
-      .join(",");
-    // 공원·산지 등으로 지도를 옮겨 근처 정류소 도착예정이 비어 있어도 의왕 핵심 노선을 유지한다
-    return near ? `${near},${UIWANG_CORE_CANDIDATES}` : UIWANG_CORE_CANDIDATES;
-  }, [busLayerActive, tracked, transit.data]);
-
-  /** 지금 지도에 띄우고 있는 노선. 쉽게 바뀌지 않는다 */
-  const [picked, setPicked] = useState({ at: "", fleet: EMPTY_FLEET });
-
-  // 노선 순서가 달라져도 같은 CDN URL 로 묶이도록 ID 순으로 정렬한다
-  const fleetKey = [...picked.fleet.routes]
-    .sort((a, b) => a.id.localeCompare(b.id))
-    .map((r) => `${r.id}:${encodeURIComponent(r.name)}`)
-    .join(",");
 
   const busFleet = useSWR<ApiEnvelope<BusFleetPayload>>(
-    fleetKey ? `/api/bus-positions?routes=${fleetKey}` : null,
+    busLayerActive && !tracked ? "/api/bus-positions?all=1" : null,
     swrFetcher,
     {
-      refreshInterval: POLL.busPositions,
+      refreshInterval: 30_000,
       keepPreviousData: true,
-      revalidateOnFocus: true,
+      refreshWhenHidden: false,
+      revalidateOnFocus: false,
       revalidateOnReconnect: true,
-      focusThrottleInterval: 12_000,
-      dedupingInterval: 8_000,
+      dedupingInterval: 15_000,
     },
   );
-
-  /*
-   * 후보나 응답이 바뀌었을 때만 다시 고른다.
-   *
-   * 렌더 중에 상태를 고치는 것은 React 가 인정하는 방식이다 — 이전
-   * 선택을 알아야 다음 선택을 정할 수 있고, 이 계산은 화면에 그리기
-   * 전에 끝나야 한다. 효과로 미루면 한 번 잘못된 노선으로 조회한다.
-   */
-  const answered = busFleet.data?.ok ? busFleet.data.data.routes : null;
-  const pickAt = `${busCandidates}|${busFleet.data?.data.updatedAt ?? ""}`;
-  if (picked.at !== pickAt) {
-    setPicked({ at: pickAt, fleet: pickFleet(picked.fleet, busCandidates, answered) });
-  }
 
   const busPositions = useSWR<ApiEnvelope<BusPositionsPayload>>(
     tracked
@@ -1110,7 +1087,18 @@ function DashboardInner({ appKey }: { appKey?: string }) {
   const mapIncidents = showIncidentsLayer
     ? (traffic.data?.data.incidents ?? NO_INCIDENTS)
     : NO_INCIDENTS;
-  const mapStops = busLayerActive ? (transit.data?.data.stops ?? NO_STOPS) : NO_STOPS;
+  const mapStops = useMemo(() => {
+    if (!busLayerActive) return NO_STOPS;
+    const base = allBusStops.data?.data.stops;
+    const live = transit.data?.data.stops;
+    if (!base?.length) return live ?? NO_STOPS;
+    if (!live?.length) return base;
+    const liveMap = new Map(live.map((s) => [s.stationId, s]));
+    return base.map((s) => {
+      const hit = liveMap.get(s.stationId);
+      return hit ? { ...s, arrivals: hit.arrivals, distance: hit.distance } : s;
+    });
+  }, [busLayerActive, allBusStops.data, transit.data]);
 
   /**
    * 도로 소통상태.
@@ -1140,24 +1128,21 @@ function DashboardInner({ appKey }: { appKey?: string }) {
   }, [showTrafficLayer, roads.data, traffic.data]);
   const mapLandmarks = mode === null ? LANDMARKS : NO_LANDMARKS;
   /*
-   * 노선을 좇는 중이면 그 노선만, 아니면 근처 노선들을 보여준다.
-   * 좇는 노선을 고른 사람은 그 버스를 보려는 것이지 스무 대를 보려는
-   * 것이 아니다.
-   */
-  /**
-   * 지금 지도에 뜬 노선들의 주행 경로.
-   *
-   * 버스를 그 위로 움직여 코너에서 도로를 가로지르지 않게 한다.
-   * 경로는 바뀌지 않으므로 한 번 받아 오래 들고 있는다 — 노선 셋에
-   * 33KB 이고 하루를 캐시한다.
+   * 노선을 좇는 중이면 그 노선만, 아니면 의왕 전 노선 버스를 모두 띄우되
+   * 배경 노선선은 시인성을 위해 핵심 8개 간선 위주로만 그린다.
+   * (추적 노선 클릭 시에는 해당 노선의 정확한 도로 선형을 즉시 로드해 강조 표시한다)
    */
   const shownRouteIds = useMemo(() => {
-    const ids = tracked
-      ? [tracked.id]
-      : (busFleet.data?.ok ? busFleet.data.data.routes : [])
-          .filter((r) => r.positions.length)
-          .map((r) => r.routeId);
-    return ids.filter(Boolean).sort().join(",");
+    if (tracked) return tracked.id;
+    const active = (busFleet.data?.ok ? busFleet.data.data.routes : []).filter(
+      (r) => r.positions.length > 0,
+    );
+    return active
+      .slice(0, 8)
+      .map((r) => r.routeId)
+      .filter(Boolean)
+      .sort()
+      .join(",");
   }, [tracked, busFleet.data]);
 
   const busRoutePaths = useSWR<ApiEnvelope<{ paths: Record<string, LatLng[]> }>>(
@@ -1226,12 +1211,11 @@ function DashboardInner({ appKey }: { appKey?: string }) {
     [is3d, effectiveLayers.civic, localCurrency.data],
   );
 
-  const layerCounts3d = useMemo(
-    () => ({
+  const layerCounts3d = useMemo(() => {
+    const liveBuses = mapBusPositions.reduce((s, r) => s + r.positions.length, 0);
+    return {
       traffic: trafficSegments.length + mapIncidents.length + mapCctvs.length,
-      transit:
-        mapStops.length +
-        mapBusPositions.reduce((s, r) => s + r.positions.length, 0),
+      transit: liveBuses > 0 ? liveBuses : mapStops.length,
       medical: medicalMarkers.length + emergencyMarkers.length,
       ev: evMarkers.length,
       factories: factoryMarkers.filter((f) => f.lat != null && f.lng != null).length,
@@ -1239,22 +1223,21 @@ function DashboardInner({ appKey }: { appKey?: string }) {
         shelterMarkers.length +
         libraryMarkers.length +
         currencyMarkers.filter((m) => m.lat != null && m.lng != null).length,
-    }),
-    [
-      trafficSegments,
-      mapIncidents,
-      mapCctvs,
-      mapStops,
-      mapBusPositions,
-      medicalMarkers,
-      emergencyMarkers,
-      evMarkers,
-      factoryMarkers,
-      shelterMarkers,
-      libraryMarkers,
-      currencyMarkers,
-    ],
-  );
+    };
+  }, [
+    trafficSegments,
+    mapIncidents,
+    mapCctvs,
+    mapStops,
+    mapBusPositions,
+    medicalMarkers,
+    emergencyMarkers,
+    evMarkers,
+    factoryMarkers,
+    shelterMarkers,
+    libraryMarkers,
+    currencyMarkers,
+  ]);
 
   const toggleLayer3d = useCallback((id: PublicLayerId) => {
     setLayers3d((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -1402,6 +1385,8 @@ function DashboardInner({ appKey }: { appKey?: string }) {
             res={transit.data}
             isLoading={transit.isLoading}
             error={transit.error}
+            liveRoutes={busFleet.data?.ok ? busFleet.data.data.routes : NO_BUSES}
+            totalBusStops={allBusStops.data?.data.stops.length ?? 0}
             onSelectStop={selectStop}
             trackedRouteId={tracked?.id ?? null}
             onTrackRoute={(rid, name) => {
@@ -2103,10 +2088,29 @@ function DashboardInner({ appKey }: { appKey?: string }) {
       {marker?.kind === "stop" && (
         <StopCard
           key={marker.stop.stationId}
-          stop={
-            transit.data?.data.stops.find((s) => s.stationId === marker.stop.stationId) ??
-            marker.stop
-          }
+          stop={(() => {
+            const onDemand = selectedStopArrival.data?.data.stops.find(
+              (s) => s.stationId === marker.stop.stationId,
+            );
+            const nearby = transit.data?.data.stops.find(
+              (s) => s.stationId === marker.stop.stationId,
+            );
+            const catalog = allBusStops.data?.data.stops.find(
+              (s) => s.stationId === marker.stop.stationId,
+            );
+            return {
+              ...catalog,
+              ...marker.stop,
+              ...nearby,
+              ...onDemand,
+              routes: onDemand?.routes ?? nearby?.routes ?? catalog?.routes ?? marker.stop.routes,
+              arrivals:
+                onDemand?.arrivals?.length
+                  ? onDemand.arrivals
+                  : (nearby?.arrivals ?? marker.stop.arrivals),
+            };
+          })()}
+          loadingArrivals={selectedStopArrival.isLoading}
           trackedRouteId={tracked?.id ?? null}
           onTrackRoute={toggleBusTrack}
           busAlert={busAlert}

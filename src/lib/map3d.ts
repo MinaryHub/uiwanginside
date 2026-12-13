@@ -254,12 +254,12 @@ export const PUBLIC_LAYERS: PublicLayerMeta[] = [
   },
   {
     id: "transit",
-    label: "버스·1호선",
+    label: "전 시내 버스·1호선",
     shortLabel: "버스·1호선",
     emoji: "🚌",
     color: "#1c7ed6",
     source: "GBIS·TAGO·서울",
-    desc: "실시간 3D 버스·6량 1호선 전동차·정류소 (기본 표시)",
+    desc: "의왕 전 노선(시내·마을·광역·공항) · 정류소 422곳 · 1호선 전동차",
   },
   {
     id: "traffic",

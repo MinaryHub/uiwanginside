@@ -44,12 +44,14 @@ export default function Map3DLegend({
   if (layers.transit) {
     sections.push({
       key: "transit",
-      title: "3D 버스 · 1호선",
+      title: "전 시내 3D 대중교통",
       items: [
         { color: "#0052a4", label: "1호선", shape: "bar" },
         { color: "#1c7ed6", label: "시내", shape: "dot" },
-        { color: "#dc2626", label: "광역·급행", shape: "dot" },
         { color: "#16a34a", label: "마을", shape: "dot" },
+        { color: "#dc2626", label: "광역·직행", shape: "dot" },
+        { color: "#d97706", label: "공항", shape: "dot" },
+        { color: "#0284c7", label: "정류소", shape: "dot" },
       ],
     });
   }
