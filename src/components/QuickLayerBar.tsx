@@ -1,5 +1,6 @@
 "use client";
 
+import Icon, { LAYER_ICON } from "@/components/Icon";
 import {
   DONG_METRIC_META,
   PUBLIC_LAYERS,
@@ -62,15 +63,19 @@ export default function QuickLayerBar({
               onClick={() => onToggleLayer(layer.id)}
               aria-pressed={on}
               title={`${layer.label} · ${layer.desc} (${layer.source})`}
-              className="press flex h-8 shrink-0 items-center gap-1 rounded-[var(--radius-full)] border-2 px-2.5 text-[11.5px] font-extrabold shadow-[var(--shadow-sm)] transition-colors sm:h-9 sm:gap-1.5 sm:text-[12px]"
+              className="press flex h-8 shrink-0 items-center gap-1.5 rounded-[var(--radius-full)] border-2 px-2.5 text-[11.5px] font-extrabold shadow-[var(--shadow-sm)] transition-colors sm:h-9 sm:px-3 sm:text-[12px]"
               style={{
                 borderColor: on ? "var(--ink)" : "var(--frame)",
                 background: on ? layer.color : "var(--glass)",
                 color: on ? "#ffffff" : "var(--text)",
               }}
             >
-              <span aria-hidden className="text-[12.5px] leading-none sm:text-[13px]">
-                {layer.emoji}
+              <span
+                aria-hidden
+                className="flex shrink-0 items-center"
+                style={{ color: on ? "#ffffff" : layer.color }}
+              >
+                <Icon name={LAYER_ICON[layer.id]} size={15} strokeWidth={2.05} />
               </span>
               <span>{layer.shortLabel}</span>
               {on && cnt != null && cnt > 0 && (

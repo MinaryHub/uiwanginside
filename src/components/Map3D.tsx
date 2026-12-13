@@ -405,6 +405,15 @@ function interpolateHex(hexLow: string, hexHigh: string, t: number): string {
   return `#${[r, g, b].map((v) => v.toString(16).padStart(2, "0")).join("")}`;
 }
 
+const MARKER_SVG = {
+  train:
+    '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="4" width="13" height="13.5" rx="3" fill="currentColor" fill-opacity="0.22"/><path d="M5.5 11.5h13M9 14.5h.01M15 14.5h.01M8.5 17.5 6.5 21M15.5 17.5l2 3.5"/></svg>',
+  cross:
+    '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="4" fill="currentColor" fill-opacity="0.2"/><path d="M12 8v8M8 12h8"/></svg>',
+  landmark:
+    '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#7c3aed" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.8 14.6 8.5 20.5 11.2 14.6 13.9 12 19.6 9.4 13.9 3.5 11.2 9.4 8.5 12 2.8Z" fill="#7c3aed" fill-opacity="0.2"/></svg>',
+} as const;
+
 function createSubwayBadgeEl(subway: SubwayPayload | null): HTMLDivElement {
   const el = document.createElement("div");
   const upFirst = subway?.up?.[0];
@@ -422,9 +431,12 @@ function createSubwayBadgeEl(subway: SubwayPayload | null): HTMLDivElement {
     font-size:11px;font-weight:800;white-space:nowrap;
     font-family:Pretendard,-apple-system,"Apple SD Gothic Neo",sans-serif;`;
 
+  const ico = document.createElement("span");
+  ico.style.cssText = "display:inline-flex;align-items:center";
+  ico.innerHTML = MARKER_SVG.train;
   const badge = document.createElement("span");
-  badge.textContent = "🚆 의왕역 1호선";
-  el.append(badge);
+  badge.textContent = "의왕역 1호선";
+  el.append(ico, badge);
 
   if (upFirst || downFirst) {
     const eta = document.createElement("span");
@@ -2428,12 +2440,17 @@ export default function Map3D(props: Map3DProps) {
         const bg =
           room.beds == null ? "#64748b" : room.beds <= 0 ? "#dc2626" : room.beds <= 2 ? "#d97706" : "#15803d";
         el.style.cssText = `
-          display:flex;align-items:center;gap:4px;
-          padding:3px 8px;border-radius:999px;
+          display:flex;align-items:center;gap:5px;
+          padding:3px 8px 3px 6px;border-radius:999px;
           background:${bg};color:#fff;border:2px solid #23201c;cursor:pointer;
           box-shadow:2px 2px 0 #23201c;font-size:11px;font-weight:800;white-space:nowrap;
           font-family:Pretendard,-apple-system,"Apple SD Gothic Neo",sans-serif;`;
-        el.textContent = `🚨 ${room.name.slice(0, 8)} · ${bedsText}`;
+        const ico = document.createElement("span");
+        ico.style.cssText = "display:inline-flex;align-items:center";
+        ico.innerHTML = MARKER_SVG.cross;
+        const txt = document.createElement("span");
+        txt.textContent = `${room.name.slice(0, 8)} · ${bedsText}`;
+        el.append(ico, txt);
         el.addEventListener("click", (ev) => {
           ev.stopPropagation();
           latestRef.current.onSelectEmergency?.(room);
@@ -2453,12 +2470,17 @@ export default function Map3D(props: Map3DProps) {
       const el = document.createElement("div");
       el.style.cssText = `
         display:flex;align-items:center;gap:4px;
-        padding:3px 8px;border-radius:999px;
-        background:rgba(255,255,255,0.94);color:#23201c;border:1.5px solid #7c3aed;
-        box-shadow:1px 2px 0 rgba(35,32,28,.45);cursor:pointer;
+        padding:3px 9px 3px 7px;border-radius:999px;
+        background:rgba(255,255,255,0.96);color:#23201c;border:1.5px solid #7c3aed;
+        box-shadow:1px 2px 0 rgba(35,32,28,.38);cursor:pointer;
         font-size:11px;font-weight:800;white-space:nowrap;
         font-family:Pretendard,-apple-system,"Apple SD Gothic Neo",sans-serif;`;
-      el.textContent = `✨ ${lm.name}`;
+      const ico = document.createElement("span");
+      ico.style.cssText = "display:inline-flex;align-items:center";
+      ico.innerHTML = MARKER_SVG.landmark;
+      const txt = document.createElement("span");
+      txt.textContent = lm.name;
+      el.append(ico, txt);
       el.addEventListener("click", (ev) => {
         ev.stopPropagation();
         latestRef.current.onSelectLandmark?.(lm);
