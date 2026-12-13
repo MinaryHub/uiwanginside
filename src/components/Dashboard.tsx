@@ -10,7 +10,7 @@ import { parseUrlState, useSyncUrl } from "@/lib/urlState";
 import { LANDMARKS } from "@/lib/uiwang";
 import { UIWANG_BBOX } from "@/lib/uiwang-boundary";
 import { DONG_BBOX, type LatLngBox } from "@/lib/dong-boundaries";
-import { MODES, MODE_MAP, type ModeId, type CardId } from "@/lib/modes";
+import { MODE_MAP, type ModeId, type CardId } from "@/lib/modes";
 import type { CategoryKey } from "@/lib/uiwang";
 import type { LatLng } from "@/lib/busPath";
 import { playArrivalChime, type BusAlertTarget, type FiredBusAlert } from "@/lib/busAlert";
@@ -66,14 +66,13 @@ import {
   type SavedStop,
 } from "@/lib/preferences";
 import Link from "next/link";
-import Logo from "@/components/Logo";
-import Icon, { MODE_ICON, MOOD_ICON, PRESET_ICON } from "@/components/Icon";
+import Icon, { MODE_ICON, MOOD_ICON } from "@/components/Icon";
 import { overallGrade } from "@/lib/air";
 import SummaryStrip, { type InfoTab } from "@/components/SummaryStrip";
 import PlaceDetailCard from "@/components/PlaceDetailCard";
 import StopCard from "@/components/StopCard";
 import CctvCard from "@/components/CctvCard";
-import SearchOverlay from "@/components/SearchOverlay";
+import UnifiedSearchBar from "@/components/UnifiedSearchBar";
 import DongCard from "@/components/DongCard";
 import MapCard from "@/components/MapCard";
 import BuildingCard from "@/components/BuildingCard";
@@ -295,7 +294,6 @@ function DashboardInner({ appKey }: { appKey?: string }) {
   const [industryFilter, setIndustryFilter] = useState<string | null>(null);
   /** 상단 요약줄에서 날씨와 공기 중 어느 쪽을 눌러 열었는지 */
   const [summaryWeatherTab, setSummaryWeatherTab] = useState<"weather" | "air">("weather");
-  const [searchOpen, setSearchOpen] = useState(false);
   /** 검색·병원·공장 목록에서 고른 곳 — 지금 목록에 없어도 지도와 카드에 남는다 */
   const [pinned, setPinned] = useState<Place | null>(null);
 
@@ -1489,9 +1487,6 @@ function DashboardInner({ appKey }: { appKey?: string }) {
   /** 의왕 측정소 가운데 가장 나쁜 등급 — 조심하는 쪽으로 말한다 */
   const airGrade = overallGrade(air.data?.data.stations ?? []);
 
-  /** 지도 위에 떠 있는 버튼 공통 스타일 */
-  const mapBtn = "glass map-btn press";
-
   /** 요약줄 칸 → 메뉴. 요약줄은 메뉴로 가는 지름길일 뿐, 따로 열리는 창이 없다 */
   const TAB_MODE: Record<InfoTab, ModeId> = {
     weather: "weather",
@@ -1662,56 +1657,97 @@ function DashboardInner({ appKey }: { appKey?: string }) {
       </div>
 
       {/*
-        상단 — 3D 브랜드, 실시간 요약, 찾기, 3D 스튜디오 설정.
-        모바일에서는 상단 높이를 컴팩트하게 압축해 3D 지도 시야를 넓힌다.
+        상단 — 지도 중심 통합 검색창(버스·정류소·CCTV·병원·장소 + 전체 메뉴),
+        데스크톱 실시간 한줄 요약, 지도 설정 버튼만으로 크롬을 최소화한다.
       */}
-      <header className="pointer-events-none absolute inset-x-0 top-0 z-40 px-2.5 pb-1.5 pt-[calc(8px+env(safe-area-inset-top,0px))] sm:p-3">
+      <header className="pointer-events-none absolute inset-x-0 top-0 z-40 px-2.5 pt-[calc(8px+env(safe-area-inset-top,0px))] sm:px-3 sm:pt-3">
         <div className="flex items-center gap-1.5 sm:gap-2">
-          <div className="glass pointer-events-auto flex h-10 min-w-0 flex-1 items-center gap-2 rounded-[var(--radius-full)] pl-1.5 pr-2 sm:h-12">
-            <button
-              type="button"
-              onClick={() => {
-                setMode(null);
-                setSheetOpen(false);
-                setSelectedPlaceId(null);
-                setMarker(null);
-                setLayerPanelOpen(false);
-              }}
-              className="flex shrink-0 items-center gap-1.5 rounded-[var(--radius-full)] py-0.5 pl-0.5 pr-1.5 sm:py-1 sm:pl-1"
-              title="의왕 3D 처음 화면으로"
-            >
-              <Logo size={28} />
-              <span className="text-[15px] font-extrabold tracking-tight sm:text-[length:var(--text-base)]">
-                의왕 인사이드
-              </span>
-              <span className="rounded-full border border-[var(--ink)] bg-[var(--brand-2)] px-1.5 py-0.5 text-[10px] font-black leading-none text-[#23201c]">
-                {is3d ? "3D" : "2D"}
-              </span>
-            </button>
-            <span className="hidden h-6 w-[2px] shrink-0 rounded-full bg-[var(--border)] sm:block" />
-            <div className="hidden min-w-0 flex-1 sm:block">{summary}</div>
+          <UnifiedSearchBar
+            center={center}
+            is3d={is3d}
+            activeMode={mode}
+            liveBusRoutes={busFleet.data?.ok ? busFleet.data.data.routes : NO_BUSES}
+            busStops={allBusStops.data?.data.stops ?? NO_STOPS}
+            cctvs={cctv.data?.data.cameras ?? NO_CCTVS}
+            medicalPlaces={medical.data?.data.places ?? NO_MEDICAL}
+            emergencyRooms={emergency.data?.data.rooms ?? NO_EMERGENCY}
+            evStations={evChargers.data?.data.stations ?? NO_EV}
+            libraries={libraries.data?.data.libraries ?? NO_LIBRARIES}
+            shelters={shelters.data?.data.shelters ?? NO_SHELTERS}
+            onResetHome={() => {
+              setMode(null);
+              setSheetOpen(false);
+              setSelectedPlaceId(null);
+              setMarker(null);
+              setTracked(null);
+              setActiveDong(null);
+              setLayerPanelOpen(false);
+            }}
+            onOpenMode={(id) => {
+              setLayerPanelOpen(false);
+              setMode(id);
+              setSheetOpen(true);
+            }}
+            onSelectPreset={handleSelectPreset}
+            onTrackBus={(rid, name) => {
+              setLayers3d((prev) => (prev.transit ? prev : { ...prev, transit: true }));
+              toggleBusTrack(rid, name);
+              revealMap();
+            }}
+            onSelectStop={(st) => {
+              setLayers3d((prev) => (prev.transit ? prev : { ...prev, transit: true }));
+              selectStop(st);
+              focus(st.lat, st.lng, 320);
+            }}
+            onSelectCctv={(c) => {
+              setLayers3d((prev) => (prev.traffic ? prev : { ...prev, traffic: true }));
+              selectCctv(c);
+              focus(c.lat, c.lng, 420);
+            }}
+            onSelectMedical={(p) => {
+              setLayers3d((prev) => (prev.medical ? prev : { ...prev, medical: true }));
+              selectMedical(p);
+              if (p.lat != null && p.lng != null) focus(p.lat, p.lng, 350);
+            }}
+            onSelectEmergency={(room) => {
+              setLayers3d((prev) => (prev.medical ? prev : { ...prev, medical: true }));
+              selectEmergency(room);
+              focus(room.lat, room.lng, 450);
+            }}
+            onSelectEv={(st) => {
+              setLayers3d((prev) => (prev.ev ? prev : { ...prev, ev: true }));
+              selectEv(st);
+              focus(st.lat, st.lng, 350);
+            }}
+            onSelectLibrary={(lib) => {
+              setLayers3d((prev) => (prev.civic ? prev : { ...prev, civic: true }));
+              selectLibrary(lib);
+              if (lib.lat != null && lib.lng != null) focus(lib.lat, lib.lng, 380);
+            }}
+            onSelectShelter={(sh) => {
+              setLayers3d((prev) => (prev.civic ? prev : { ...prev, civic: true }));
+              selectShelter(sh);
+              focus(sh.lat, sh.lng, 380);
+            }}
+            onSelectDong={(name) => toggleDong({ name })}
+            onSelectLandmark={(lm) => {
+              selectLandmark(lm);
+              focus(lm.lat, lm.lng, 420);
+            }}
+            onPickPlace={pickSearched}
+          />
+
+          <div className="glass pointer-events-auto ml-auto hidden h-12 min-w-0 max-w-[calc(100vw-480px)] items-center rounded-[var(--radius-full)] px-2 sm:flex">
+            {summary}
           </div>
 
           <button
             type="button"
-            onClick={() => {
-              setLayerPanelOpen(false);
-              setSearchOpen(true);
-            }}
-            title="이름으로 찾기"
-            aria-label="이름으로 찾기"
-            className="glass press pointer-events-auto grid h-10 w-10 shrink-0 place-items-center rounded-[var(--radius-full)] text-[var(--text)] sm:h-12 sm:w-12"
-          >
-            <Icon name="search" size={20} />
-          </button>
-
-          <button
-            type="button"
             onClick={() => setLayerPanelOpen((o) => !o)}
-            title="3D 스튜디오 설정 (조명·시점·화질)"
-            aria-label="3D 스튜디오 설정"
+            title="지도 표시 설정 (건물·지형·동3D·조명·화질·2D)"
+            aria-label="지도 표시 설정"
             aria-expanded={layerPanelOpen}
-            className="glass press pointer-events-auto grid h-10 w-10 shrink-0 place-items-center rounded-[var(--radius-full)] text-[var(--text)] sm:h-12 sm:w-12"
+            className="glass press pointer-events-auto grid h-11 w-11 shrink-0 place-items-center rounded-[var(--radius-full)] text-[var(--text)] sm:h-12 sm:w-12"
             style={
               layerPanelOpen
                 ? { background: "var(--brand-2)", color: "var(--ink)" }
@@ -1721,28 +1757,24 @@ function DashboardInner({ appKey }: { appKey?: string }) {
             <Icon name="sliders" size={19} />
           </button>
         </div>
-
-        <div className="glass pointer-events-auto mt-1 flex h-8 items-center overflow-hidden rounded-[var(--radius-full)] px-1 sm:hidden">
-          {summary}
-        </div>
       </header>
 
-      {/* 항상 접근 가능한 1줄 3D 공공데이터 퀵 레이어 바 */}
-      {is3d && (
-        <QuickLayerBar
-          layers={effectiveLayers}
-          onToggleLayer={toggleLayer3d}
-          dongMetric={dong3dMetric}
-          onChangeDongMetric={setDong3dMetric}
-          counts={layerCounts3d}
-          sheetOpen={!!def && sheetOpen}
-        />
-      )}
+      {/* 검색창 바로 아래 5개 핵심 실시간 지도 필터 바 */}
+      <QuickLayerBar
+        layers={effectiveLayers}
+        onToggleLayer={toggleLayer3d}
+        dongMetric={dong3dMetric}
+        onChangeDongMetric={setDong3dMetric}
+        counts={layerCounts3d}
+        sheetOpen={!!def && sheetOpen}
+      />
 
-      {/* 3D 스튜디오 팝오버 (조명·명소 시점·화질·2D 보조 전환) */}
+      {/* 지도 표시 설정 팝오버 (건물·지형·동3D·공장·조명·시점·화질·2D 전환) */}
       <LayerControl3D
         open={layerPanelOpen}
         onClose={() => setLayerPanelOpen(false)}
+        layers={effectiveLayers}
+        onToggleLayer={toggleLayer3d}
         mood={lightingMood}
         onChangeMood={setLightingMood}
         quality={quality3d}
@@ -1756,27 +1788,25 @@ function DashboardInner({ appKey }: { appKey?: string }) {
       />
 
       {/*
-        우측 3D 카메라 컨트롤:
-        - 모바일: 시트·카드가 열리면 깔끔하게 숨겨 겹침을 원천 차단하고,
-          지도 탐색 중에는 단일 세로 캡슐(조명·각도·정북·내동네·내위치)로 슬림하게 묶는다.
-          (+/- 확대·축소는 핀치 줌이 자연스러운 모바일에서 생략해 지도 여백 확보)
-        - 데스크톱: 기존 원형 지도 버튼(+/- 포함) 유지.
+        우하단 단일 슬림 지도 컨트롤 캡슐:
+        - 상단·우측 중앙 시야를 완전히 비우고 우하단 한곳에 직관적 조작만 모은다.
+        - 모바일에서 시트·카드가 열리면 깔끔히 숨겨 겹침을 원천 차단한다.
       */}
       <div
-        className={`absolute right-2.5 z-20 sm:right-3 sm:top-[122px] sm:bottom-auto ${
+        className={`absolute right-2.5 z-20 sm:right-3 ${
           bottomCard || sheetOpen
-            ? "hidden sm:flex sm:flex-col sm:gap-2.5"
-            : "bottom-[calc(var(--dock-h)+46px)] flex flex-col sm:gap-2.5"
+            ? "hidden sm:bottom-[calc(var(--dock-h)+14px)] sm:flex"
+            : "bottom-[calc(var(--dock-h)+28px)] flex sm:bottom-[calc(var(--dock-h)+14px)]"
         }`}
       >
-        {/* 모바일 전용 통합 세로 캡슐 */}
-        <div className="glass flex flex-col divide-y divide-[var(--border)] overflow-hidden rounded-[var(--radius-full)] sm:hidden">
+        <div className="glass flex flex-col divide-y divide-[var(--border)] overflow-hidden rounded-[var(--radius-full)]">
           {!is3d ? (
             <button
               type="button"
               onClick={() => setMapEngine("3d")}
+              title="3D 입체 지도로 돌아가기"
               aria-label="3D 입체 지도로 돌아가기"
-              className="grid h-10 w-10 place-items-center bg-[var(--brand-2)] text-[12px] font-black text-[var(--ink)]"
+              className="grid h-10 w-10 place-items-center bg-[var(--brand-2)] text-[12px] font-black text-[var(--ink)] sm:h-11 sm:w-11"
             >
               3D
             </button>
@@ -1785,8 +1815,9 @@ function DashboardInner({ appKey }: { appKey?: string }) {
               <button
                 type="button"
                 onClick={handleCycleMood}
+                title={`3D 조명 전환 (현재: ${MOOD_SPECS[resolvedMood].label})`}
                 aria-label="3D 조명 분위기 전환"
-                className="grid h-10 w-10 place-items-center active:bg-[var(--surface-2)]"
+                className="grid h-10 w-10 place-items-center hover:bg-[var(--surface-2)] active:bg-[var(--surface-2)] sm:h-11 sm:w-11"
                 style={{
                   color:
                     resolvedMood === "night"
@@ -1801,8 +1832,9 @@ function DashboardInner({ appKey }: { appKey?: string }) {
               <button
                 type="button"
                 onClick={handleCyclePitch}
+                title="3D 시점 각도 전환 (평면 0° / 조감 52° / 스카이라인 62°)"
                 aria-label="3D 시점 각도 전환"
-                className="tnum grid h-10 w-10 place-items-center text-[11px] font-extrabold text-[var(--text)] active:bg-[var(--surface-2)]"
+                className="tnum grid h-10 w-10 place-items-center text-[11px] font-extrabold text-[var(--text)] hover:bg-[var(--surface-2)] active:bg-[var(--surface-2)] sm:h-11 sm:w-11"
               >
                 {cameraPose.pitch}°
               </button>
@@ -1810,8 +1842,9 @@ function DashboardInner({ appKey }: { appKey?: string }) {
                 <button
                   type="button"
                   onClick={handleResetNorth}
+                  title="정북 방향으로 맞추기"
                   aria-label="정북 방향으로 맞추기"
-                  className="grid h-10 w-10 place-items-center active:bg-[var(--surface-2)]"
+                  className="grid h-10 w-10 place-items-center hover:bg-[var(--surface-2)] active:bg-[var(--surface-2)] sm:h-11 sm:w-11"
                 >
                   <span
                     aria-hidden
@@ -1828,8 +1861,9 @@ function DashboardInner({ appKey }: { appKey?: string }) {
             <button
               type="button"
               onClick={goToHomeDong}
+              title={`내 동네 (${homeDong})로 이동`}
               aria-label={`내 동네 (${homeDong})로 이동`}
-              className="grid h-10 w-10 place-items-center text-[var(--text)] active:bg-[var(--surface-2)]"
+              className="grid h-10 w-10 place-items-center text-[var(--text)] hover:bg-[var(--surface-2)] active:bg-[var(--surface-2)] sm:h-11 sm:w-11"
               style={
                 activeDong === homeDong
                   ? { background: "var(--brand-2)", color: "var(--ink)" }
@@ -1843,8 +1877,9 @@ function DashboardInner({ appKey }: { appKey?: string }) {
             type="button"
             onClick={goToMe}
             disabled={myLocation.state.status === "asking"}
+            title="내 위치로"
             aria-label="내 위치로"
-            className="grid h-10 w-10 place-items-center text-[var(--text)] active:bg-[var(--surface-2)]"
+            className="grid h-10 w-10 place-items-center text-[var(--text)] hover:bg-[var(--surface-2)] active:bg-[var(--surface-2)] sm:h-11 sm:w-11"
             style={
               myLocation.state.status === "ok"
                 ? { background: "var(--brand-2)", color: "var(--ink)" }
@@ -1853,150 +1888,33 @@ function DashboardInner({ appKey }: { appKey?: string }) {
           >
             {myLocation.state.status === "asking" ? "…" : <Icon name="locate" size={19} />}
           </button>
-        </div>
-
-        {/* 데스크톱 원형 3D 카메라 컨트롤 */}
-        <div className="hidden flex-col gap-2.5 sm:flex">
-          {!is3d ? (
-            <button
-              type="button"
-              onClick={() => setMapEngine("3d")}
-              title="3D 입체 지도로 돌아가기"
-              aria-label="3D 입체 지도로 돌아가기"
-              className={mapBtn}
-              style={{ background: "var(--brand-2)", color: "var(--ink)" }}
-            >
-              <span className="text-[13px] font-black tracking-tight">3D</span>
-            </button>
-          ) : (
-            <>
-              <button
-                type="button"
-                onClick={handleCycleMood}
-                title={`3D 조명 전환 (현재: ${MOOD_SPECS[resolvedMood].label})`}
-                aria-label="3D 조명 분위기 전환"
-                className={mapBtn}
-                style={{
-                  color:
-                    resolvedMood === "night"
-                      ? "#4f46e5"
-                      : resolvedMood === "sunset"
-                        ? "#ea580c"
-                        : "#d97706",
-                }}
-              >
-                <Icon name={MOOD_ICON[resolvedMood]} size={21} />
-              </button>
-              <button
-                type="button"
-                onClick={handleCyclePitch}
-                title="3D 시점 각도 전환 (평면 0° ↔ 조감 52° ↔ 스카이라인 62°)"
-                aria-label="3D 시점 각도 전환"
-                className={mapBtn}
-              >
-                <span className="tnum text-[11.5px] font-extrabold leading-none">
-                  {cameraPose.pitch}°
-                </span>
-              </button>
-              {Math.abs(cameraPose.bearing) > 3 && (
-                <button
-                  type="button"
-                  onClick={handleResetNorth}
-                  title="정북 방향으로 맞추기"
-                  aria-label="정북 방향으로 맞추기"
-                  className={mapBtn}
-                >
-                  <span
-                    aria-hidden
-                    className="inline-block text-[15px] font-black leading-none text-[var(--danger)] transition-transform duration-150"
-                    style={{ transform: `rotate(${-cameraPose.bearing}deg)` }}
-                  >
-                    ▲
-                  </span>
-                </button>
-              )}
-            </>
-          )}
-          {homeDong && (
-            <button
-              type="button"
-              onClick={goToHomeDong}
-              title={`내 동네 (${homeDong})로 이동`}
-              aria-label={`내 동네 (${homeDong})로 이동`}
-              className={mapBtn}
-              style={
-                activeDong === homeDong
-                  ? { background: "var(--brand-2)", color: "var(--ink)" }
-                  : undefined
-              }
-            >
-              <Icon name="home" size={20} />
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={goToMe}
-            disabled={myLocation.state.status === "asking"}
-            title="내 위치로"
-            aria-label="내 위치로"
-            className={mapBtn}
-            style={
-              myLocation.state.status === "ok"
-                ? { background: "var(--brand-2)", color: "var(--ink)" }
-                : undefined
-            }
-          >
-            {myLocation.state.status === "asking" ? "…" : <Icon name="locate" size={22} />}
-          </button>
           <button
             type="button"
             onClick={() => setLevel((l) => Math.max(1, l - 1))}
             aria-label="확대"
-            className={mapBtn}
+            title="확대"
+            className="hidden h-11 w-11 place-items-center text-[var(--text)] hover:bg-[var(--surface-2)] sm:grid"
           >
-            <Icon name="plus" size={22} />
+            <Icon name="plus" size={20} />
           </button>
           <button
             type="button"
             onClick={() => setLevel((l) => Math.min(12, l + 1))}
             aria-label="축소"
-            className={mapBtn}
+            title="축소"
+            className="hidden h-11 w-11 place-items-center text-[var(--text)] hover:bg-[var(--surface-2)] sm:grid"
           >
-            <Icon name="minus" size={22} />
+            <Icon name="minus" size={20} />
           </button>
         </div>
       </div>
-
-      {/* 둘러보기 3D 명소 퀵 투어 바 — 하단 메뉴 바로 위에서 1탭 3D 비행 */}
-      {is3d && !sheetOpen && !bottomCard && !activeDong && (
-        <div className="pointer-events-none absolute inset-x-2.5 bottom-[calc(var(--dock-h)+6px)] z-20 flex justify-center sm:inset-x-3 sm:bottom-[calc(var(--dock-h)+8px)]">
-          <div className="no-scrollbar scroll-fade-r pointer-events-auto flex max-w-full items-center gap-1.5 overflow-x-auto py-0.5 pr-6 sm:pr-0">
-            {CAMERA_PRESETS.map((preset) => (
-              <button
-                key={preset.id}
-                type="button"
-                onClick={() => handleSelectPreset(preset)}
-                className="glass press flex h-8 shrink-0 items-center gap-1.5 rounded-[var(--radius-full)] px-2.5 text-[11.5px] font-extrabold text-[var(--text)] sm:h-9 sm:px-3 sm:text-[12px]"
-                title={`${preset.label} 3D 시점으로 이동`}
-              >
-                <Icon
-                  name={PRESET_ICON[preset.id] ?? "map"}
-                  size={14}
-                  className="shrink-0 text-[var(--brand)]"
-                />
-                <span>{preset.label}</span>
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
 
       {/*
         위치 안내. 권한 거부나 '의왕 밖' 같은 것은 눌러본 사람만 알면
         되는 이야기라 잠깐 떴다 사라지는 자리에 둔다.
       */}
       {locNotice && (
-        <div className="pointer-events-none absolute inset-x-0 top-[calc(132px+env(safe-area-inset-top,0px))] z-40 flex justify-center px-4 sm:top-[116px] sm:px-16">
+        <div className="pointer-events-none absolute inset-x-0 top-[calc(94px+env(safe-area-inset-top,0px))] z-40 flex justify-center px-4 sm:top-[116px] sm:px-16">
           <button
             type="button"
             onClick={() => setLocNotice(null)}
@@ -2009,7 +1927,7 @@ function DashboardInner({ appKey }: { appKey?: string }) {
 
       {/* 버스 도착 알림 발동 배너 */}
       {firedAlert && (
-        <div className="pointer-events-none absolute inset-x-0 top-[calc(132px+env(safe-area-inset-top,0px))] z-50 flex justify-center px-3 sm:top-[116px] sm:px-4">
+        <div className="pointer-events-none absolute inset-x-0 top-[calc(94px+env(safe-area-inset-top,0px))] z-50 flex justify-center px-3 sm:top-[116px] sm:px-4">
           <button
             type="button"
             onClick={() => setFiredAlert(null)}
@@ -2029,7 +1947,7 @@ function DashboardInner({ appKey }: { appKey?: string }) {
 
       {/* 버스 노선 경로 추적 / 도착 알림 대기 중 플로팅 칩 */}
       {(tracked || busAlert) && !firedAlert && !locNotice && (
-        <div className="pointer-events-none absolute inset-x-0 top-[calc(132px+env(safe-area-inset-top,0px))] z-20 flex flex-wrap justify-center gap-1.5 px-3 sm:top-[116px] sm:px-16">
+        <div className="pointer-events-none absolute inset-x-0 top-[calc(94px+env(safe-area-inset-top,0px))] z-20 flex flex-wrap justify-center gap-1.5 px-3 sm:top-[116px] sm:px-16">
           {tracked && (
             <button
               type="button"
@@ -2519,15 +2437,10 @@ function DashboardInner({ appKey }: { appKey?: string }) {
         />
       )}
 
-      {searchOpen && (
-        <SearchOverlay center={center} onPick={pickSearched} onClose={() => setSearchOpen(false)} />
-      )}
-
       {/*
-        내용 카드 — 메뉴를 누르면 바로 이것이 뜬다. 안에 탭이 없다.
+        상세 정보 서랍 — 상단 검색/메뉴 또는 요약 배지에서 주제를 열었을 때만 표시된다.
         모바일에서는 기본 반높이(half)로 열려 지도와 목록을 함께 보고,
-        상단 손잡이를 위·아래로 쓸거나 눌러 전체(full)↔반높이↔닫기를 한 손으로 조작한다.
-        넓은 화면에서는 왼쪽 400px 사이드바로 고정된다.
+        데스크톱에서는 통합 검색창(396px) 바로 아래에 정렬된 좌측 서랍으로 뜬다.
       */}
       {def && sheetOpen && (
         <aside
@@ -2538,10 +2451,10 @@ function DashboardInner({ appKey }: { appKey?: string }) {
               ? { transform: `translateY(${sheetDragY}px)`, transition: "none" }
               : undefined
           }
-          className={`pop-in absolute inset-x-2.5 bottom-[calc(var(--dock-h)+6px)] z-30 flex flex-col overflow-hidden rounded-[var(--radius-xl)] border-2 border-[var(--frame)] bg-[var(--surface)] shadow-[var(--shadow-lg)] transition-[height,top,transform] duration-200 sm:inset-x-auto sm:left-3 sm:top-[76px] sm:h-auto sm:max-h-none sm:w-[400px] ${
+          className={`pop-in absolute inset-x-2.5 bottom-[calc(var(--dock-h)+4px)] z-30 flex flex-col overflow-hidden rounded-[var(--radius-xl)] border-2 border-[var(--frame)] bg-[var(--surface)] shadow-[var(--shadow-lg)] transition-[height,top,transform] duration-200 sm:inset-x-auto sm:left-3 sm:top-[68px] sm:h-auto sm:max-h-none sm:w-[396px] ${
             sheetSnap === "full"
-              ? "top-[calc(94px+env(safe-area-inset-top,0px))]"
-              : "h-[48dvh] max-h-[calc(100dvh-var(--dock-h)-104px-env(safe-area-inset-top,0px))]"
+              ? "top-[calc(64px+env(safe-area-inset-top,0px))]"
+              : "h-[52dvh] max-h-[calc(100dvh-var(--dock-h)-98px-env(safe-area-inset-top,0px))]"
           }`}
         >
           {/* 모바일 전용 드래그 손잡이 — 탭하면 반높이↔전체, 아래로 쓸면 축소/닫기 */}
@@ -2569,20 +2482,20 @@ function DashboardInner({ appKey }: { appKey?: string }) {
           >
             <span
               aria-hidden
-              className="grid h-9 w-9 shrink-0 place-items-center rounded-[var(--radius)] border-2 border-[var(--ink)] bg-white shadow-[var(--shadow-sm)] sm:h-12 sm:w-12"
+              className="grid h-9 w-9 shrink-0 place-items-center rounded-[var(--radius)] border-2 border-[var(--ink)] bg-white shadow-[var(--shadow-sm)] sm:h-11 sm:w-11"
               style={{ color: MODE_ICON[def.id].color }}
             >
-              <Icon name={MODE_ICON[def.id].name} size={22} strokeWidth={2} />
+              <Icon name={MODE_ICON[def.id].name} size={21} strokeWidth={2} />
             </span>
             <div className="min-w-0 flex-1 text-[#23201c]">
-              <h1 className="text-[15px] font-extrabold leading-tight sm:text-[length:var(--text-lg)]">
+              <h1 className="text-[15px] font-extrabold leading-tight sm:text-[length:var(--text-base)]">
                 {def.label}
               </h1>
               <p className="truncate text-[11.5px] font-semibold opacity-80 sm:text-[length:var(--text-xs)]">
                 {def.hint}
               </p>
             </div>
-            {/* 모바일 1-탭 크기 전환 (스와이프 없이도 한 손 조작 가능) */}
+            {/* 모바일 1-탭 크기 전환 */}
             <button
               type="button"
               onClick={() => setSheetSnap((s) => (s === "half" ? "full" : "half"))}
@@ -2595,7 +2508,7 @@ function DashboardInner({ appKey }: { appKey?: string }) {
               type="button"
               onClick={() => setSheetOpen(false)}
               aria-label="닫기"
-              className="press grid h-9 w-9 shrink-0 place-items-center rounded-[var(--radius-full)] border-2 border-[var(--ink)] bg-white text-[#23201c] shadow-[var(--shadow-sm)] sm:h-11 sm:w-11"
+              className="press grid h-9 w-9 shrink-0 place-items-center rounded-[var(--radius-full)] border-2 border-[var(--ink)] bg-white text-[#23201c] shadow-[var(--shadow-sm)] sm:h-10 sm:w-10"
             >
               <Icon name="close" size={18} />
             </button>
@@ -2627,7 +2540,6 @@ function DashboardInner({ appKey }: { appKey?: string }) {
             {/* 안드로이드 등 설치 가능 환경에서 1-탭 홈 화면 추가 안내 */}
             <InstallHint />
 
-            {/* 숫자가 어디서 왔는지 — 메뉴가 아니라 내용 맨 아래의 안내 한 줄이다 */}
             <p className="px-5 pb-6 pt-2 text-[length:var(--text-xs)] text-[var(--text-muted)]">
               <Link href="/opendata" className="font-bold underline underline-offset-4">
                 이 정보는 어디서 왔나요?
@@ -2637,65 +2549,29 @@ function DashboardInner({ appKey }: { appKey?: string }) {
         </aside>
       )}
 
-      {/* 내용을 닫아 지도만 보고 있을 때 다시 펼치는 단추 */}
+      {/* 상세 서랍을 접어 지도를 넓게 보고 있을 때 다시 펼치거나 종료하는 최소 알약 */}
       {def && !sheetOpen && !bottomCard && (
-        <button
-          type="button"
-          onClick={() => setSheetOpen(true)}
-          className="glass press pop-in absolute bottom-[calc(var(--dock-h)+8px)] left-1/2 z-20 flex min-h-[42px] max-w-[calc(100vw-136px)] -translate-x-1/2 items-center gap-2 rounded-[var(--radius-full)] px-4 text-[13px] font-extrabold sm:bottom-[calc(var(--dock-h)+10px)] sm:min-h-[48px] sm:max-w-none sm:px-5 sm:text-[length:var(--text-sm)]"
-        >
-          <span className="flex shrink-0 items-center" style={{ color: MODE_ICON[def.id].color }}>
-            <Icon name={MODE_ICON[def.id].name} size={18} strokeWidth={2} />
-          </span>
-          <span className="truncate">{def.label} 다시 보기</span>
-        </button>
+        <div className="glass pop-in absolute bottom-[calc(var(--dock-h)+14px)] left-1/2 z-20 flex -translate-x-1/2 items-center overflow-hidden rounded-[var(--radius-full)]">
+          <button
+            type="button"
+            onClick={() => setSheetOpen(true)}
+            className="press flex min-h-[40px] items-center gap-2 pl-4 pr-3 text-[13px] font-extrabold hover:bg-[var(--surface-2)]"
+          >
+            <span className="flex shrink-0 items-center" style={{ color: MODE_ICON[def.id].color }}>
+              <Icon name={MODE_ICON[def.id].name} size={17} strokeWidth={2} />
+            </span>
+            <span className="max-w-[160px] truncate">{def.label} 보기</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setMode(null)}
+            aria-label={`${def.label} 닫기`}
+            className="grid h-10 w-9 place-items-center border-l border-[var(--border)] text-[var(--text-muted)] hover:bg-[var(--surface-2)] hover:text-[var(--text)]"
+          >
+            <Icon name="close" size={14} />
+          </button>
+        </div>
       )}
-
-      {/*
-        하단 메뉴 — 모바일에서는 슬림 1줄 가로 스냅 도크로 3D 지도 시야를 넓히고,
-        데스크톱에서는 8칸 한 줄로 모든 모드를 즉시 전환한다.
-      */}
-      <nav
-        aria-label="메뉴"
-        className="pointer-events-none absolute inset-x-0 bottom-0 z-40 flex justify-center px-2 pb-[calc(6px+env(safe-area-inset-bottom,0px))] sm:px-3 sm:pb-[calc(12px+env(safe-area-inset-bottom,0px))]"
-      >
-        <ul className="glass no-scrollbar scroll-fade-r pointer-events-auto flex w-full max-w-[640px] snap-x snap-mandatory gap-1 overflow-x-auto rounded-[var(--radius-xl)] p-1.5 sm:grid sm:w-auto sm:max-w-none sm:grid-cols-8 sm:gap-1.5 sm:overflow-visible sm:p-2">
-          {MODES.map((m) => {
-            const on = m.id === mode;
-            const spec = MODE_ICON[m.id];
-            return (
-              <li key={m.id} className="shrink-0 snap-start sm:shrink">
-                <button
-                  type="button"
-                  onClick={() => toggleMode(m.id)}
-                  aria-pressed={on}
-                  className={`press flex h-[54px] min-w-[68px] flex-col items-center justify-center gap-1 rounded-[var(--radius)] border-2 px-1.5 sm:h-[64px] sm:w-[70px] sm:min-w-0 sm:px-0 ${
-                    on
-                      ? "border-[var(--ink)] text-[#23201c] shadow-[var(--shadow-sm)]"
-                      : "border-transparent hover:bg-[var(--surface-2)]"
-                  }`}
-                  style={on ? { background: m.tint } : undefined}
-                >
-                  <span
-                    aria-hidden
-                    key={on ? "on" : "off"}
-                    className={`grid h-7 w-7 place-items-center rounded-lg sm:h-8 sm:w-8 ${on ? "wiggle" : ""}`}
-                    style={{
-                      color: on ? "#23201c" : spec.color,
-                      background: on ? "rgba(255,255,255,0.68)" : `${spec.color}16`,
-                    }}
-                  >
-                    <Icon name={spec.name} size={18} strokeWidth={2} />
-                  </span>
-                  <span className="whitespace-nowrap text-[11px] font-extrabold leading-none tracking-tight sm:text-[12px]">
-                    {m.label}
-                  </span>
-                </button>
-              </li>
-            );
-          })}
-        </ul>
-      </nav>
     </div>
   );
 }

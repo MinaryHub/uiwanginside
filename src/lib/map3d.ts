@@ -314,10 +314,10 @@ export const DEFAULT_LAYERS_3D: PublicLayerState = {
   dong3d: false,
   traffic: true,
   transit: true,
-  medical: false,
-  ev: false,
+  medical: true,
+  ev: true,
   factories: false,
-  civic: false,
+  civic: true,
 };
 
 export type Dong3DMetric = "population" | "density" | "factories" | "ev";
