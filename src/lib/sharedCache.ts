@@ -109,6 +109,8 @@ export interface SharedCacheOptions<T> {
   staleMaxMs?: number;
   /** 상류 실패 후 stale 이 있을 때 재호출을 잠시 멈추는 쿨다운 (ms) */
   failCooldownMs?: number;
+  /** 공급자 전역 rate-limit 쿨다운 (ms). 미지정 시 최소 45초 */
+  providerCooldownMs?: number;
   /** 공급자 식별자(gbis/gg/data.go.kr/seoul/kakao/naver 등) — 429/99 시 연쇄 호출 차단 */
   provider?: string;
   /** Neon DB 공용 L2 캐시 사용 여부 (기본 true) */
@@ -125,6 +127,7 @@ export async function fetchWithSharedCache<T>(
     ttlMs,
     staleMaxMs = Math.max(ttlMs * 6, 30 * 60_000),
     failCooldownMs = 45_000,
+    providerCooldownMs,
     provider,
     useDb = true,
     fetcher,
@@ -213,7 +216,7 @@ export async function fetchWithSharedCache<T>(
     } catch (err) {
       failCooldown.set(key, Date.now());
       if (provider && isRateLimitError(err)) {
-        markProviderRateLimited(provider, Math.max(failCooldownMs, 45_000));
+        markProviderRateLimited(provider, providerCooldownMs ?? Math.max(failCooldownMs, 45_000));
       }
       if (staleBackup) {
         const staleMinutes = Math.max(1, Math.round((Date.now() - staleBackup.at) / 60_000));

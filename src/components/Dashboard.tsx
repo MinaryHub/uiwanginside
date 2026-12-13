@@ -13,7 +13,7 @@ import { DONG_BBOX, type LatLngBox } from "@/lib/dong-boundaries";
 import { MODES, MODE_MAP, type ModeId, type CardId } from "@/lib/modes";
 import type { CategoryKey } from "@/lib/uiwang";
 import type { LatLng } from "@/lib/busPath";
-import { pickFleet, EMPTY_FLEET } from "@/lib/busFleet";
+import { pickFleet, EMPTY_FLEET, UIWANG_CORE_CANDIDATES } from "@/lib/busFleet";
 import { playArrivalChime, type BusAlertTarget, type FiredBusAlert } from "@/lib/busAlert";
 import { useMyLocation } from "@/lib/useMyLocation";
 import {
@@ -163,8 +163,8 @@ const POLL = {
   traffic: 90_000,
   transit: 30_000,
   news: 5 * 60_000,
-  // GBIS 는 16초에 한 번만 새 값을 준다. 동시 접속 여유를 두고 20초로 맞춘다.
-  busPositions: 20_000,
+  // 서버 공용 캐시(10초)에 맞춰 12초마다 갱신해 실시간 주행감을 유지한다.
+  busPositions: 12_000,
 };
 
 /**
@@ -590,10 +590,12 @@ function DashboardInner({ appKey }: { appKey?: string }) {
         }
       }
     }
-    return [...seen.entries()]
+    const near = [...seen.entries()]
       .sort((a, b) => a[1].sec - b[1].sec)
       .map(([id, v]) => `${id}:${v.name}`)
       .join(",");
+    // 공원·산지 등으로 지도를 옮겨 근처 정류소 도착예정이 비어 있어도 의왕 핵심 노선을 유지한다
+    return near ? `${near},${UIWANG_CORE_CANDIDATES}` : UIWANG_CORE_CANDIDATES;
   }, [busLayerActive, tracked, transit.data]);
 
   /** 지금 지도에 띄우고 있는 노선. 쉽게 바뀌지 않는다 */
@@ -611,8 +613,10 @@ function DashboardInner({ appKey }: { appKey?: string }) {
     {
       refreshInterval: POLL.busPositions,
       keepPreviousData: true,
-      focusThrottleInterval: 20_000,
-      dedupingInterval: 15_000,
+      revalidateOnFocus: true,
+      revalidateOnReconnect: true,
+      focusThrottleInterval: 12_000,
+      dedupingInterval: 8_000,
     },
   );
 
@@ -637,8 +641,10 @@ function DashboardInner({ appKey }: { appKey?: string }) {
     {
       refreshInterval: POLL.busPositions,
       keepPreviousData: true,
-      focusThrottleInterval: 20_000,
-      dedupingInterval: 15_000,
+      revalidateOnFocus: true,
+      revalidateOnReconnect: true,
+      focusThrottleInterval: 12_000,
+      dedupingInterval: 8_000,
     },
   );
 

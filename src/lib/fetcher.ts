@@ -70,16 +70,16 @@ export function kstDateParts(offsetMs = 0) {
  * stale-if-error 로 캐시된 정상 응답을 유지해 동시 접속 폭발을 흡수한다.
  * 브라우저는 캐시하지 않아 새로고침 시 항상 최신을 받는다.
  */
-function cacheHeader(maxAge?: number) {
+function cacheHeader(maxAge?: number, swrOverride?: number) {
   if (!maxAge || maxAge <= 0) return "no-store";
-  const swr = Math.min(86_400, maxAge * 2);
-  const sie = Math.min(86_400, maxAge * 6);
+  const swr = swrOverride != null ? Math.max(0, swrOverride) : Math.min(86_400, maxAge * 2);
+  const sie = Math.min(86_400, Math.max(maxAge * 6, 120));
   return `public, max-age=0, s-maxage=${maxAge}, stale-while-revalidate=${swr}, stale-if-error=${sie}`;
 }
 
-export function ok<T>(data: T, notice?: string, maxAge?: number) {
+export function ok<T>(data: T, notice?: string, maxAge?: number, swrSec?: number) {
   return Response.json({ ok: true, data, notice } satisfies ApiEnvelope<T>, {
-    headers: { "Cache-Control": cacheHeader(maxAge) },
+    headers: { "Cache-Control": cacheHeader(maxAge, swrSec) },
   });
 }
 

@@ -53,15 +53,16 @@ export async function fetchGbisPositions(
 ): Promise<GbisLocationResult> {
   const cached = await fetchWithSharedCache<GbisLocationResult>({
     key: `gbis:pos:${routeId}`,
-    ttlMs: 18_000,
+    ttlMs: 10_000,
     staleMaxMs: 3 * 60_000,
-    failCooldownMs: 25_000,
-    provider: "gbis",
+    failCooldownMs: 12_000,
+    providerCooldownMs: 12_000,
+    provider: "gbis-bus",
     fetcher: async () => {
       const url = `${GBIS_LOCATION}?serviceKey=${normalizeServiceKey(serviceKey)}&routeId=${routeId}&format=json`;
       const [json, stationIndex] = await Promise.all([
         retryTransient(async () => {
-          const res = await timedFetch(url, {}, 12_000);
+          const res = await timedFetch(url, {}, 6_500);
           return parseDataGoKr(await res.text()) as {
             response?: {
               msgHeader?: { resultCode?: number };

@@ -194,3 +194,40 @@ export function snapWithHeading(
   const segB = path[anchor.seg + 1];
   return { pos, heading: bearingDeg(segA, segB) };
 }
+
+/**
+ * 마지막 확인 정류소(pos)에서 실제 노선 폴리라인을 따라 전방 distanceM(m) 만큼
+ * 부드럽게 전진한 좌표와 도로 접선 방위각을 구한다.
+ * 정류소 통과 사이의 공백(30~60초) 동안 버스가 도로 위에서 멈춰 보이지 않도록
+ * 제한된 거리(최대 ~180m) 안에서만 자연스럽게 주행한다.
+ */
+export function advanceAlongPath(
+  path: LatLng[],
+  p: LatLng,
+  distanceM: number,
+): { pos: LatLng; heading: number } | null {
+  if (path.length < 2) return null;
+  const anchor = snap(path, p);
+  if (!anchor || anchor.off > MAX_OFF) return null;
+  let cur = at(path, anchor);
+  let remaining = Math.max(0, distanceM);
+
+  for (let i = anchor.seg + 1; i < path.length; i++) {
+    const next = path[i];
+    const segLen = mx(cur, next);
+    if (segLen >= remaining) {
+      const ratio = segLen === 0 ? 0 : remaining / segLen;
+      const pos: LatLng = [
+        cur[0] + (next[0] - cur[0]) * ratio,
+        cur[1] + (next[1] - cur[1]) * ratio,
+      ];
+      return { pos, heading: bearingDeg(cur, next) };
+    }
+    remaining -= segLen;
+    cur = next;
+  }
+
+  const lastA = path[path.length - 2];
+  const lastB = path[path.length - 1];
+  return { pos: lastB, heading: bearingDeg(lastA, lastB) };
+}
