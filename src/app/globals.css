@@ -206,49 +206,74 @@ a {
   display: none;
 }
 
-/* ── 카툰 패널 ─────────────────────────────────────────────
-   지도 위에 떠 있는 것(상단 바·메뉴·지도 버튼)과 카드. 이름(.glass)은
-   예전 그대로 둔다. */
+/* ── 지도 HUD 패널 ──────────────────────────────────────────
+   지도 위에 떠 있는 검색창·필터·컨트롤·카드.
+   과도한 굵은 외곽선 대신 1px 경계와 은은한 블러·그림자로 지도가 주인공이 되게 한다. */
 .glass {
-  background: var(--glass);
-  border: 2px solid var(--frame);
-  box-shadow: var(--shadow-md);
+  background: color-mix(in srgb, var(--glass) 92%, transparent);
+  backdrop-filter: blur(14px) saturate(140%);
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
+  border: 1px solid color-mix(in srgb, var(--ink) 14%, transparent);
+  box-shadow:
+    0 2px 6px rgba(15, 23, 42, 0.08),
+    0 8px 24px rgba(15, 23, 42, 0.08);
+}
+
+@media (prefers-color-scheme: dark) {
+  .glass {
+    background: color-mix(in srgb, var(--glass) 90%, transparent);
+    border-color: rgba(255, 255, 255, 0.14);
+    box-shadow:
+      0 2px 8px rgba(0, 0, 0, 0.34),
+      0 10px 28px rgba(0, 0, 0, 0.28);
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .glass {
+    background: var(--glass);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
 }
 
 /* 지도 위 동그란 버튼 */
 .map-btn {
   display: grid;
   place-items: center;
-  width: 48px;
-  height: 48px;
+  width: 44px;
+  height: 44px;
   border-radius: var(--radius-full);
   color: var(--text);
-  font-weight: 800;
-  font-size: var(--text-lg);
+  font-weight: 700;
+  font-size: var(--text-base);
 }
 
 /* 선택된 것 */
 .brand-fill {
-  background: var(--brand-2);
-  color: var(--ink);
+  background: var(--ink);
+  color: #ffffff;
   border-color: var(--ink);
 }
 
-/* 누르면 그림자만큼 내려앉는다 */
+@media (prefers-color-scheme: dark) {
+  .brand-fill {
+    background: var(--brand);
+    color: #1a1626;
+    border-color: var(--brand);
+  }
+}
+
+/* 깔끔한 눌림 피드백 */
 .press {
   transition:
     transform 0.12s var(--ease-out),
-    box-shadow 0.12s var(--ease-out),
-    background-color 0.15s;
-}
-@media (hover: hover) {
-  .press:hover {
-    transform: translate(-1px, -1px);
-  }
+    background-color 0.15s,
+    border-color 0.15s,
+    color 0.15s;
 }
 .press:active {
-  transform: translate(2px, 2px);
-  box-shadow: 0 0 0 var(--ink) !important;
+  transform: scale(0.97);
 }
 
 /* 통 튀어나오는 등장 */

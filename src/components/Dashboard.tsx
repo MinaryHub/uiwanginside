@@ -66,7 +66,7 @@ import {
   type SavedStop,
 } from "@/lib/preferences";
 import Link from "next/link";
-import Icon, { MODE_ICON, MOOD_ICON } from "@/components/Icon";
+import Icon, { MODE_ICON } from "@/components/Icon";
 import { overallGrade } from "@/lib/air";
 import SummaryStrip, { type InfoTab } from "@/components/SummaryStrip";
 import PlaceDetailCard from "@/components/PlaceDetailCard";
@@ -77,7 +77,7 @@ import DongCard from "@/components/DongCard";
 import MapCard from "@/components/MapCard";
 import BuildingCard from "@/components/BuildingCard";
 import LayerControl3D from "@/components/LayerControl3D";
-import QuickLayerBar from "@/components/QuickLayerBar";
+import QuickLayerBar, { CORE_FILTER_LAYERS } from "@/components/QuickLayerBar";
 import Map3DLegend from "@/components/Map3DLegend";
 import InstallHint from "@/components/InstallHint";
 import PlacesPanel from "@/components/panels/PlacesPanel";
@@ -102,8 +102,6 @@ import LocalCurrencyPanel from "@/components/panels/LocalCurrencyPanel";
 import {
   CAMERA_PRESETS,
   DEFAULT_LAYERS_3D,
-  MOOD_SPECS,
-  resolveLightingMood,
   spanToZoom3D,
   type CameraPreset,
   type Dong3DMetric,
@@ -378,24 +376,24 @@ function DashboardInner({ appKey }: { appKey?: string }) {
   // ── 데이터 ────────────────────────────────────────────
   const needs = (c: CardId) => !!def?.cards.includes(c);
 
-  /** 3D 지도에서는 하단 모드와 사용자의 개별 공공데이터 레이어 토글을 합쳐 표시한다 */
+  /** 핵심 5개 정보 필터는 사용자의 필터 바 선택을 그대로 따르고, 동3D·공장 분석만 모드와 연동한다 */
   const effectiveLayers = useMemo<PublicLayerState>(() => {
     const dong3dOn = layers3d.dong3d || mode === "dong";
     return {
       buildings: layers3d.buildings,
       terrain: layers3d.terrain,
       dong3d: dong3dOn,
-      traffic: layers3d.traffic || !!def?.layers.traffic,
-      transit: layers3d.transit || !!def?.layers.bus || !!busAlert,
-      medical: layers3d.medical || mode === "medical",
-      ev: layers3d.ev || mode === "transit" || (dong3dOn && dong3dMetric === "ev"),
+      traffic: layers3d.traffic,
+      transit: layers3d.transit || !!busAlert,
+      medical: layers3d.medical,
+      ev: layers3d.ev || (dong3dOn && dong3dMetric === "ev"),
       factories:
         layers3d.factories ||
         mode === "dong" ||
         (dong3dOn && dong3dMetric === "factories"),
-      civic: layers3d.civic || mode === "weather" || mode === "life" || mode === "food",
+      civic: layers3d.civic,
     };
-  }, [layers3d, def, busAlert, mode, dong3dMetric]);
+  }, [layers3d, busAlert, mode, dong3dMetric]);
   const is3d = mapEngine === "3d";
 
   const places = useSWR<ApiEnvelope<PlacesPayload>>(
@@ -504,7 +502,7 @@ function DashboardInner({ appKey }: { appKey?: string }) {
    * 아래에 있어 사실상 아무도 보지 못했다.
    */
   const news = useSWR<ApiEnvelope<NewsPayload>>(
-    `/api/news?q=${encodeURIComponent(newsQuery)}`,
+    needs("news") ? `/api/news?q=${encodeURIComponent(newsQuery)}` : null,
     swrFetcher,
     {
       refreshInterval: POLL.news,
@@ -1240,6 +1238,42 @@ function DashboardInner({ appKey }: { appKey?: string }) {
     setLayers3d((prev) => ({ ...prev, [id]: !prev[id] }));
   }, []);
 
+  /**
+   * 1-탭 직관 필터링:
+   * - '전체'가 켜진 상태에서 항목 하나를 누르면 그 항목만 단독 표시
+   * - 이미 필터링된 상태에서는 항목을 추가·해제 조합
+   * - 마지막 1개 활성 항목을 다시 누르면 자동으로 '전체' 복귀
+   */
+  const handleSelectFilter = useCallback((id: PublicLayerId) => {
+    setLayers3d((prev) => {
+      const coreIds = CORE_FILTER_LAYERS.map((c) => c.id);
+      const activeIds = coreIds.filter((k) => prev[k]);
+      const isAll = activeIds.length === coreIds.length;
+      const next = { ...prev };
+
+      if (isAll) {
+        for (const k of coreIds) next[k] = k === id;
+        return next;
+      }
+
+      if (prev[id] && activeIds.length === 1) {
+        for (const k of coreIds) next[k] = true;
+        return next;
+      }
+
+      next[id] = !prev[id];
+      return next;
+    });
+  }, []);
+
+  const handleResetAllFilters = useCallback(() => {
+    setLayers3d((prev) => {
+      const next = { ...prev };
+      for (const c of CORE_FILTER_LAYERS) next[c.id] = true;
+      return next;
+    });
+  }, []);
+
   const handlePickBuilding = useCallback(
     (building: PickedBuilding) => {
       setSelectedPlaceId(null);
@@ -1259,14 +1293,6 @@ function DashboardInner({ appKey }: { appKey?: string }) {
     const nextPitch = cameraPose.pitch < 20 ? 52 : cameraPose.pitch < 57 ? 62 : 0;
     setCameraCommand((cur) => ({ kind: "pitch", value: nextPitch, seq: (cur?.seq ?? 0) + 1 }));
   }, [cameraPose.pitch]);
-
-  const resolvedMood = resolveLightingMood(lightingMood);
-  const handleCycleMood = useCallback(() => {
-    const order: LightingMood[] = ["day", "sunset", "night"];
-    const cur = resolveLightingMood(lightingMood);
-    const next = order[(order.indexOf(cur) + 1) % order.length];
-    setLightingMood(next);
-  }, [lightingMood]);
 
   const handleResetNorth = useCallback(() => {
     setCameraCommand((cur) => ({ kind: "resetNorth", seq: (cur?.seq ?? 0) + 1 }));
@@ -1520,17 +1546,11 @@ function DashboardInner({ appKey }: { appKey?: string }) {
     toggleMode(TAB_MODE[t]);
   };
 
-  const liveBusCount = mapBusPositions.reduce((sum, r) => sum + r.positions.length, 0);
-
   const summary = (
     <SummaryStrip
       weather={weather.data}
       air={air.data}
       traffic={traffic.data}
-      medical={medical.data}
-      news={news.data}
-      busCount={liveBusCount}
-      subway={subway.data}
       openTab={openTab}
       onOpenInfo={openFromSummary}
     />
@@ -1669,7 +1689,6 @@ function DashboardInner({ appKey }: { appKey?: string }) {
         <div className="flex items-center gap-1.5 sm:gap-2">
           <UnifiedSearchBar
             center={center}
-            is3d={is3d}
             activeMode={mode}
             liveBusRoutes={busFleet.data?.ok ? busFleet.data.data.routes : NO_BUSES}
             busStops={allBusStops.data?.data.stops ?? NO_STOPS}
@@ -1687,11 +1706,17 @@ function DashboardInner({ appKey }: { appKey?: string }) {
               setTracked(null);
               setActiveDong(null);
               setLayerPanelOpen(false);
+              handleResetAllFilters();
             }}
             onOpenMode={(id) => {
               setLayerPanelOpen(false);
               setMode(id);
               setSheetOpen(true);
+              if (id === "transit") {
+                setLayers3d((prev) => ({ ...prev, transit: true, traffic: true }));
+              } else if (id === "medical") {
+                setLayers3d((prev) => ({ ...prev, medical: true }));
+              }
             }}
             onSelectPreset={handleSelectPreset}
             onTrackBus={(rid, name) => {
@@ -1742,39 +1767,37 @@ function DashboardInner({ appKey }: { appKey?: string }) {
             onPickPlace={pickSearched}
           />
 
-          <div className="glass pointer-events-auto ml-auto hidden h-12 min-w-0 max-w-[calc(100vw-480px)] items-center rounded-[var(--radius-full)] px-2 sm:flex">
+          <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
             {summary}
-          </div>
 
-          <button
-            type="button"
-            onClick={() => setLayerPanelOpen((o) => !o)}
-            title="지도 표시 설정 (건물·지형·동3D·조명·화질·2D)"
-            aria-label="지도 표시 설정"
-            aria-expanded={layerPanelOpen}
-            className="glass press pointer-events-auto grid h-11 w-11 shrink-0 place-items-center rounded-[var(--radius-full)] text-[var(--text)] sm:h-12 sm:w-12"
-            style={
-              layerPanelOpen
-                ? { background: "var(--brand-2)", color: "var(--ink)" }
-                : undefined
-            }
-          >
-            <Icon name="sliders" size={19} />
-          </button>
+            <button
+              type="button"
+              onClick={() => setLayerPanelOpen((o) => !o)}
+              title="지도 설정 (3D·2D · 건물 · 조명 · 화질)"
+              aria-label="지도 설정"
+              aria-expanded={layerPanelOpen}
+              className={`press pointer-events-auto grid h-11 w-11 shrink-0 place-items-center rounded-[var(--radius-full)] sm:h-12 sm:w-12 ${
+                layerPanelOpen ? "brand-fill shadow-sm" : "glass text-[var(--text)]"
+              }`}
+            >
+              <Icon name="sliders" size={18} />
+            </button>
+          </div>
         </div>
       </header>
 
-      {/* 검색창 바로 아래 5개 핵심 실시간 지도 필터 바 */}
+      {/* 검색창 바로 아래 1-탭 정보 필터 바 (전체 · 버스 · 교통·CCTV · 의료 · 충전 · 공공) */}
       <QuickLayerBar
         layers={effectiveLayers}
-        onToggleLayer={toggleLayer3d}
+        onSelectFilter={handleSelectFilter}
+        onResetAll={handleResetAllFilters}
         dongMetric={dong3dMetric}
         onChangeDongMetric={setDong3dMetric}
         counts={layerCounts3d}
         sheetOpen={!!def && sheetOpen}
       />
 
-      {/* 지도 표시 설정 팝오버 (건물·지형·동3D·공장·조명·시점·화질·2D 전환) */}
+      {/* 지도 설정 팝오버 (3D/2D · 표현 · 조명 · 화질) */}
       <LayerControl3D
         open={layerPanelOpen}
         onClose={() => setLayerPanelOpen(false)}
@@ -1784,7 +1807,6 @@ function DashboardInner({ appKey }: { appKey?: string }) {
         onChangeMood={setLightingMood}
         quality={quality3d}
         onChangeQuality={setQuality3d}
-        onSelectPreset={handleSelectPreset}
         mapEngine={mapEngine}
         onChangeMapEngine={(next) => {
           setMapEngine(next);
@@ -1792,11 +1814,7 @@ function DashboardInner({ appKey }: { appKey?: string }) {
         }}
       />
 
-      {/*
-        우하단 단일 슬림 지도 컨트롤 캡슐:
-        - 상단·우측 중앙 시야를 완전히 비우고 우하단 한곳에 직관적 조작만 모은다.
-        - 모바일에서 시트·카드가 열리면 깔끔히 숨겨 겹침을 원천 차단한다.
-      */}
+      {/* 우하단 순수 카메라 조작 캡슐 (중복 조명 버튼 제거, 시점·정북·내 위치·확대/축소만 유지) */}
       <div
         className={`absolute right-2.5 z-20 sm:right-3 ${
           bottomCard || sheetOpen
@@ -1809,9 +1827,9 @@ function DashboardInner({ appKey }: { appKey?: string }) {
             <button
               type="button"
               onClick={() => setMapEngine("3d")}
-              title="3D 입체 지도로 돌아가기"
-              aria-label="3D 입체 지도로 돌아가기"
-              className="grid h-10 w-10 place-items-center bg-[var(--brand-2)] text-[12px] font-black text-[var(--ink)] sm:h-11 sm:w-11"
+              title="3D 입체 지도로 전환"
+              aria-label="3D 입체 지도로 전환"
+              className="brand-fill grid h-10 w-10 place-items-center text-[12px] font-extrabold sm:h-11 sm:w-11"
             >
               3D
             </button>
@@ -1819,27 +1837,10 @@ function DashboardInner({ appKey }: { appKey?: string }) {
             <>
               <button
                 type="button"
-                onClick={handleCycleMood}
-                title={`3D 조명 전환 (현재: ${MOOD_SPECS[resolvedMood].label})`}
-                aria-label="3D 조명 분위기 전환"
-                className="grid h-10 w-10 place-items-center hover:bg-[var(--surface-2)] active:bg-[var(--surface-2)] sm:h-11 sm:w-11"
-                style={{
-                  color:
-                    resolvedMood === "night"
-                      ? "#4f46e5"
-                      : resolvedMood === "sunset"
-                        ? "#ea580c"
-                        : "#d97706",
-                }}
-              >
-                <Icon name={MOOD_ICON[resolvedMood]} size={18} />
-              </button>
-              <button
-                type="button"
                 onClick={handleCyclePitch}
                 title="3D 시점 각도 전환 (평면 0° / 조감 52° / 스카이라인 62°)"
                 aria-label="3D 시점 각도 전환"
-                className="tnum grid h-10 w-10 place-items-center text-[11px] font-extrabold text-[var(--text)] hover:bg-[var(--surface-2)] active:bg-[var(--surface-2)] sm:h-11 sm:w-11"
+                className="tnum grid h-10 w-10 place-items-center text-[11px] font-bold text-[var(--text)] hover:bg-[var(--surface-2)] active:bg-[var(--surface-2)] sm:h-11 sm:w-11"
               >
                 {cameraPose.pitch}°
               </button>
@@ -1853,7 +1854,7 @@ function DashboardInner({ appKey }: { appKey?: string }) {
                 >
                   <span
                     aria-hidden
-                    className="inline-block text-[13px] font-black leading-none text-[var(--danger)] transition-transform duration-150"
+                    className="inline-block text-[12px] font-black leading-none text-[var(--danger)] transition-transform duration-150"
                     style={{ transform: `rotate(${-cameraPose.bearing}deg)` }}
                   >
                     ▲
@@ -1868,14 +1869,13 @@ function DashboardInner({ appKey }: { appKey?: string }) {
               onClick={goToHomeDong}
               title={`내 동네 (${homeDong})로 이동`}
               aria-label={`내 동네 (${homeDong})로 이동`}
-              className="grid h-10 w-10 place-items-center text-[var(--text)] hover:bg-[var(--surface-2)] active:bg-[var(--surface-2)] sm:h-11 sm:w-11"
-              style={
+              className={`grid h-10 w-10 place-items-center sm:h-11 sm:w-11 ${
                 activeDong === homeDong
-                  ? { background: "var(--brand-2)", color: "var(--ink)" }
-                  : undefined
-              }
+                  ? "brand-fill"
+                  : "text-[var(--text)] hover:bg-[var(--surface-2)]"
+              }`}
             >
-              <Icon name="home" size={18} />
+              <Icon name="home" size={17} />
             </button>
           )}
           <button
@@ -1884,14 +1884,13 @@ function DashboardInner({ appKey }: { appKey?: string }) {
             disabled={myLocation.state.status === "asking"}
             title="내 위치로"
             aria-label="내 위치로"
-            className="grid h-10 w-10 place-items-center text-[var(--text)] hover:bg-[var(--surface-2)] active:bg-[var(--surface-2)] sm:h-11 sm:w-11"
-            style={
+            className={`grid h-10 w-10 place-items-center sm:h-11 sm:w-11 ${
               myLocation.state.status === "ok"
-                ? { background: "var(--brand-2)", color: "var(--ink)" }
-                : undefined
-            }
+                ? "brand-fill"
+                : "text-[var(--text)] hover:bg-[var(--surface-2)]"
+            }`}
           >
-            {myLocation.state.status === "asking" ? "…" : <Icon name="locate" size={19} />}
+            {myLocation.state.status === "asking" ? "…" : <Icon name="locate" size={18} />}
           </button>
           <button
             type="button"
@@ -1900,7 +1899,7 @@ function DashboardInner({ appKey }: { appKey?: string }) {
             title="확대"
             className="hidden h-11 w-11 place-items-center text-[var(--text)] hover:bg-[var(--surface-2)] sm:grid"
           >
-            <Icon name="plus" size={20} />
+            <Icon name="plus" size={18} />
           </button>
           <button
             type="button"
@@ -1909,7 +1908,7 @@ function DashboardInner({ appKey }: { appKey?: string }) {
             title="축소"
             className="hidden h-11 w-11 place-items-center text-[var(--text)] hover:bg-[var(--surface-2)] sm:grid"
           >
-            <Icon name="minus" size={20} />
+            <Icon name="minus" size={18} />
           </button>
         </div>
       </div>
