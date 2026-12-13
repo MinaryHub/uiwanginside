@@ -68,7 +68,7 @@ import {
 } from "@/lib/preferences";
 import Link from "next/link";
 import Logo from "@/components/Logo";
-import Icon from "@/components/Icon";
+import Icon, { MODE_ICON, MOOD_ICON, PRESET_ICON } from "@/components/Icon";
 import { overallGrade } from "@/lib/air";
 import SummaryStrip, { type InfoTab } from "@/components/SummaryStrip";
 import PlaceDetailCard from "@/components/PlaceDetailCard";
@@ -1722,9 +1722,7 @@ function DashboardInner({ appKey }: { appKey?: string }) {
                 : undefined
             }
           >
-            <span aria-hidden className="text-[1.05rem] leading-none sm:text-[1.15rem]">
-              🎛️
-            </span>
+            <Icon name="sliders" size={19} />
           </button>
         </div>
 
@@ -1792,9 +1790,17 @@ function DashboardInner({ appKey }: { appKey?: string }) {
                 type="button"
                 onClick={handleCycleMood}
                 aria-label="3D 조명 분위기 전환"
-                className="grid h-10 w-10 place-items-center text-[1rem] active:bg-[var(--surface-2)]"
+                className="grid h-10 w-10 place-items-center active:bg-[var(--surface-2)]"
+                style={{
+                  color:
+                    resolvedMood === "night"
+                      ? "#4f46e5"
+                      : resolvedMood === "sunset"
+                        ? "#ea580c"
+                        : "#d97706",
+                }}
               >
-                <span aria-hidden>{MOOD_SPECS[resolvedMood].emoji}</span>
+                <Icon name={MOOD_ICON[resolvedMood]} size={18} />
               </button>
               <button
                 type="button"
@@ -1827,14 +1833,14 @@ function DashboardInner({ appKey }: { appKey?: string }) {
               type="button"
               onClick={goToHomeDong}
               aria-label={`내 동네 (${homeDong})로 이동`}
-              className="grid h-10 w-10 place-items-center text-[1rem] active:bg-[var(--surface-2)]"
+              className="grid h-10 w-10 place-items-center text-[var(--text)] active:bg-[var(--surface-2)]"
               style={
                 activeDong === homeDong
                   ? { background: "var(--brand-2)", color: "var(--ink)" }
                   : undefined
               }
             >
-              <span aria-hidden>🏠</span>
+              <Icon name="home" size={18} />
             </button>
           )}
           <button
@@ -1874,10 +1880,16 @@ function DashboardInner({ appKey }: { appKey?: string }) {
                 title={`3D 조명 전환 (현재: ${MOOD_SPECS[resolvedMood].label})`}
                 aria-label="3D 조명 분위기 전환"
                 className={mapBtn}
+                style={{
+                  color:
+                    resolvedMood === "night"
+                      ? "#4f46e5"
+                      : resolvedMood === "sunset"
+                        ? "#ea580c"
+                        : "#d97706",
+                }}
               >
-                <span aria-hidden className="text-[1.15rem] leading-none">
-                  {MOOD_SPECS[resolvedMood].emoji}
-                </span>
+                <Icon name={MOOD_ICON[resolvedMood]} size={21} />
               </button>
               <button
                 type="button"
@@ -1922,9 +1934,7 @@ function DashboardInner({ appKey }: { appKey?: string }) {
                   : undefined
               }
             >
-              <span aria-hidden className="text-[1.2rem] leading-none">
-                🏠
-              </span>
+              <Icon name="home" size={20} />
             </button>
           )}
           <button
@@ -1970,10 +1980,14 @@ function DashboardInner({ appKey }: { appKey?: string }) {
                 key={preset.id}
                 type="button"
                 onClick={() => handleSelectPreset(preset)}
-                className="glass press flex h-8 shrink-0 items-center gap-1 rounded-[var(--radius-full)] px-2.5 text-[11.5px] font-extrabold text-[var(--text)] sm:h-9 sm:px-3 sm:text-[12px]"
+                className="glass press flex h-8 shrink-0 items-center gap-1.5 rounded-[var(--radius-full)] px-2.5 text-[11.5px] font-extrabold text-[var(--text)] sm:h-9 sm:px-3 sm:text-[12px]"
                 title={`${preset.label} 3D 시점으로 이동`}
               >
-                <span aria-hidden>{preset.emoji}</span>
+                <Icon
+                  name={PRESET_ICON[preset.id] ?? "map"}
+                  size={14}
+                  className="shrink-0 text-[var(--brand)]"
+                />
                 <span>{preset.label}</span>
               </button>
             ))}
@@ -2005,9 +2019,7 @@ function DashboardInner({ appKey }: { appKey?: string }) {
             onClick={() => setFiredAlert(null)}
             className="pop-in pointer-events-auto flex max-w-[420px] items-center gap-2.5 rounded-[var(--radius-full)] border-2 border-[var(--ink)] bg-[var(--brand)] px-4 py-2.5 text-left text-[length:var(--text-sm)] font-extrabold text-white shadow-[var(--shadow-lg)]"
           >
-            <span aria-hidden className="text-lg leading-none">
-              🔔
-            </span>
+            <Icon name="bell" size={18} className="shrink-0" />
             <span className="min-w-0 flex-1">
               {firedAlert.stationName} · {firedAlert.routeName}번{" "}
               {firedAlert.predictSec < 60
@@ -2028,7 +2040,7 @@ function DashboardInner({ appKey }: { appKey?: string }) {
               onClick={() => setTracked(null)}
               className="glass press pop-in pointer-events-auto inline-flex min-h-[36px] items-center gap-1.5 rounded-[var(--radius-full)] px-3.5 text-[length:var(--text-xs)] font-extrabold"
             >
-              <span aria-hidden>🚍</span>
+              <Icon name="bus" size={15} className="text-[#1d4ed8]" />
               <span>{tracked.name}번 경로 표시 중</span>
               <span className="text-[var(--text-faint)]">✕</span>
             </button>
@@ -2039,7 +2051,7 @@ function DashboardInner({ appKey }: { appKey?: string }) {
               onClick={() => setBusAlert(null)}
               className="glass press pop-in pointer-events-auto inline-flex min-h-[36px] items-center gap-1.5 rounded-[var(--radius-full)] px-3.5 text-[length:var(--text-xs)] font-extrabold"
             >
-              <span aria-hidden>🔔</span>
+              <Icon name="bell" size={15} className="text-[var(--brand)]" />
               <span>
                 {busAlert.routeName}번 {Math.round(busAlert.thresholdSec / 60)}분 전 알림 대기
               </span>
@@ -2542,9 +2554,10 @@ function DashboardInner({ appKey }: { appKey?: string }) {
           >
             <span
               aria-hidden
-              className="grid h-9 w-9 shrink-0 place-items-center rounded-[var(--radius)] border-2 border-[var(--ink)] bg-white text-[1.25rem] shadow-[var(--shadow-sm)] sm:h-12 sm:w-12 sm:text-[1.6rem]"
+              className="grid h-9 w-9 shrink-0 place-items-center rounded-[var(--radius)] border-2 border-[var(--ink)] bg-white shadow-[var(--shadow-sm)] sm:h-12 sm:w-12"
+              style={{ color: MODE_ICON[def.id].color }}
             >
-              {def.icon}
+              <Icon name={MODE_ICON[def.id].name} size={22} strokeWidth={2} />
             </span>
             <div className="min-w-0 flex-1 text-[#23201c]">
               <h1 className="text-[15px] font-extrabold leading-tight sm:text-[length:var(--text-lg)]">
@@ -2616,7 +2629,9 @@ function DashboardInner({ appKey }: { appKey?: string }) {
           onClick={() => setSheetOpen(true)}
           className="glass press pop-in absolute bottom-[calc(var(--dock-h)+8px)] left-1/2 z-20 flex min-h-[42px] max-w-[calc(100vw-136px)] -translate-x-1/2 items-center gap-2 rounded-[var(--radius-full)] px-4 text-[13px] font-extrabold sm:bottom-[calc(var(--dock-h)+10px)] sm:min-h-[48px] sm:max-w-none sm:px-5 sm:text-[length:var(--text-sm)]"
         >
-          <span aria-hidden>{def.icon}</span>
+          <span className="flex shrink-0 items-center" style={{ color: MODE_ICON[def.id].color }}>
+            <Icon name={MODE_ICON[def.id].name} size={18} strokeWidth={2} />
+          </span>
           <span className="truncate">{def.label} 다시 보기</span>
         </button>
       )}
@@ -2632,13 +2647,14 @@ function DashboardInner({ appKey }: { appKey?: string }) {
         <ul className="glass no-scrollbar scroll-fade-r pointer-events-auto flex w-full max-w-[640px] snap-x snap-mandatory gap-1 overflow-x-auto rounded-[var(--radius-xl)] p-1.5 sm:grid sm:w-auto sm:max-w-none sm:grid-cols-8 sm:gap-1.5 sm:overflow-visible sm:p-2">
           {MODES.map((m) => {
             const on = m.id === mode;
+            const spec = MODE_ICON[m.id];
             return (
               <li key={m.id} className="shrink-0 snap-start sm:shrink">
                 <button
                   type="button"
                   onClick={() => toggleMode(m.id)}
                   aria-pressed={on}
-                  className={`press flex h-[54px] min-w-[68px] flex-col items-center justify-center gap-0.5 rounded-[var(--radius)] border-2 px-1.5 sm:h-[64px] sm:w-[68px] sm:min-w-0 sm:px-0 ${
+                  className={`press flex h-[54px] min-w-[68px] flex-col items-center justify-center gap-1 rounded-[var(--radius)] border-2 px-1.5 sm:h-[64px] sm:w-[70px] sm:min-w-0 sm:px-0 ${
                     on
                       ? "border-[var(--ink)] text-[#23201c] shadow-[var(--shadow-sm)]"
                       : "border-transparent hover:bg-[var(--surface-2)]"
@@ -2648,11 +2664,15 @@ function DashboardInner({ appKey }: { appKey?: string }) {
                   <span
                     aria-hidden
                     key={on ? "on" : "off"}
-                    className={`text-[1.3rem] leading-none sm:text-[1.6rem] ${on ? "wiggle" : ""}`}
+                    className={`grid h-7 w-7 place-items-center rounded-lg sm:h-8 sm:w-8 ${on ? "wiggle" : ""}`}
+                    style={{
+                      color: on ? "#23201c" : spec.color,
+                      background: on ? "rgba(255,255,255,0.68)" : `${spec.color}16`,
+                    }}
                   >
-                    {m.icon}
+                    <Icon name={spec.name} size={18} strokeWidth={2} />
                   </span>
-                  <span className="whitespace-nowrap text-[11px] font-extrabold tracking-tight sm:text-[length:var(--text-2xs)]">
+                  <span className="whitespace-nowrap text-[11px] font-extrabold leading-none tracking-tight sm:text-[12px]">
                     {m.label}
                   </span>
                 </button>

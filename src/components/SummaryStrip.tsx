@@ -1,7 +1,7 @@
 "use client";
 
 import { overallGrade } from "@/lib/air";
-import { weatherIcon } from "@/lib/format";
+import Icon, { weatherIconName } from "@/components/Icon";
 import { useEffect, useState } from "react";
 /** 요약줄 칸. 누르면 하단 메뉴의 같은 항목이 열린다 */
 export type InfoTab = "news" | "weather" | "air" | "traffic" | "medical";
@@ -132,7 +132,7 @@ export default function SummaryStrip({
     ? medical.data.places.filter((p) => p.openNow === true).length
     : null;
 
-  const icon = weatherIcon(now?.sky ?? "", now?.precipitation ?? "없음");
+  const wIcon = weatherIconName(now?.sky ?? "", now?.precipitation ?? "없음");
 
   const alerts = weather?.data.alerts ?? [];
   /*
@@ -172,13 +172,13 @@ export default function SummaryStrip({
           title={`${new Date(a.since).toLocaleString("ko-KR", { timeZone: "Asia/Seoul" })} 발효 · 기상청`}
         >
           <span
-            className="rounded-[var(--radius)] px-1.5 py-0.5 text-[length:var(--text-xs)] font-bold"
+            className="inline-flex items-center gap-1 rounded-[var(--radius)] px-1.5 py-0.5 text-[length:var(--text-xs)] font-bold"
             style={{
               background: a.level === "warning" ? "var(--danger)" : "var(--warn)",
               color: "var(--surface)",
             }}
           >
-            <span aria-hidden>⚠ </span>
+            <Icon name="alert" size={13} strokeWidth={2.2} />
             {a.kind}
           </span>
         </Item>
@@ -197,7 +197,7 @@ export default function SummaryStrip({
           onClick={() => onOpenInfo("news")}
           title={headline.title}
         >
-          <span aria-hidden className="shrink-0 text-[1.05rem]">📰</span>
+          <Icon name="newspaper" size={15} className="shrink-0 text-[#be185d]" />
           {/* key 를 바꿔 제목이 갈릴 때마다 살짝 떠오르게 한다 */}
           <span
             key={headline.link}
@@ -226,7 +226,17 @@ export default function SummaryStrip({
           onClick={() => onOpenInfo("weather")}
           title="날씨 상세 보기"
         >
-          <span aria-hidden>{icon}</span>
+          <Icon
+            name={wIcon}
+            size={16}
+            className={
+              wIcon === "sun" || wIcon === "cloudSun"
+                ? "text-[#d97706]"
+                : wIcon === "cloudRain" || wIcon === "cloudSnow"
+                  ? "text-[#1d4ed8]"
+                  : "text-[#64748b]"
+            }
+          />
           <span>{now.temp}°</span>
         </Item>
       )}

@@ -1,6 +1,6 @@
 "use client";
 
-import Icon from "@/components/Icon";
+import Icon, { MOOD_ICON, PRESET_ICON } from "@/components/Icon";
 import {
   CAMERA_PRESETS,
   MOOD_SPECS,
@@ -28,11 +28,11 @@ const QUALITY_OPTIONS: { id: QualityTier; label: string }[] = [
   { id: "low", label: "절전" },
 ];
 
-const MOOD_OPTIONS: { id: LightingMood; label: string; emoji: string }[] = [
-  { id: "auto", label: "자동", emoji: "🕒" },
-  { id: "day", label: "낮", emoji: "☀️" },
-  { id: "sunset", label: "노을", emoji: "🌅" },
-  { id: "night", label: "야경", emoji: "🌙" },
+const MOOD_OPTIONS: { id: LightingMood; label: string }[] = [
+  { id: "auto", label: "자동" },
+  { id: "day", label: "낮" },
+  { id: "sunset", label: "노을" },
+  { id: "night", label: "야경" },
 ];
 
 /**
@@ -74,8 +74,8 @@ export default function LayerControl3D({
     >
       <div className="flex items-center justify-between border-b-2 border-[var(--border)] px-3.5 py-2.5">
         <div className="flex items-center gap-2">
-          <span aria-hidden className="text-base leading-none">
-            🧊
+          <span className="grid h-7 w-7 place-items-center rounded-lg bg-[var(--brand-soft)] text-[var(--brand)]">
+            <Icon name="cube" size={16} />
           </span>
           <h2 className="text-[length:var(--text-sm)] font-extrabold">3D 지도 스튜디오</h2>
         </div>
@@ -116,7 +116,11 @@ export default function LayerControl3D({
                       : "text-[var(--text-muted)]"
                   }`}
                 >
-                  <span aria-hidden>{opt.emoji}</span>
+                  <Icon
+                    name={MOOD_ICON[opt.id]}
+                    size={14}
+                    className={active ? "text-[var(--brand)]" : "opacity-75"}
+                  />
                   <span>{opt.label}</span>
                 </button>
               );
@@ -135,9 +139,13 @@ export default function LayerControl3D({
                 key={p.id}
                 type="button"
                 onClick={() => onSelectPreset(p)}
-                className="press flex items-center justify-center gap-1 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface-2)] px-2 py-2 text-[11.5px] font-bold text-[var(--text)] hover:border-[var(--ink)]"
+                className="press flex items-center justify-center gap-1.5 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface-2)] px-2 py-2 text-[11.5px] font-bold text-[var(--text)] hover:border-[var(--ink)]"
               >
-                <span aria-hidden>{p.emoji}</span>
+                <Icon
+                  name={PRESET_ICON[p.id] ?? "map"}
+                  size={14}
+                  className="shrink-0 text-[var(--brand)]"
+                />
                 <span className="truncate">{p.label}</span>
               </button>
             ))}
@@ -186,8 +194,11 @@ export default function LayerControl3D({
             }}
             className="press flex w-full items-center justify-between rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface-2)] px-3 py-2 text-[12px] font-bold text-[var(--text-muted)] hover:border-[var(--ink)] hover:text-[var(--text)]"
           >
-            <span>
-              {mapEngine === "3d" ? "보조 2D 카카오맵으로 보기" : "🧊 3D 입체 지도로 돌아가기"}
+            <span className="flex items-center gap-1.5">
+              <Icon name={mapEngine === "3d" ? "map" : "cube"} size={15} />
+              <span>
+                {mapEngine === "3d" ? "보조 2D 카카오맵으로 보기" : "3D 입체 지도로 돌아가기"}
+              </span>
             </span>
             <span aria-hidden>→</span>
           </button>
