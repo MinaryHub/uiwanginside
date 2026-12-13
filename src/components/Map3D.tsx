@@ -97,7 +97,8 @@ async function loadBaseStyle(): Promise<StyleSpecification> {
   const raw = await cachedStylePromise;
   const cloned = structuredClone(raw);
 
-  // 모든 심볼 레이어가 한글(name:ko / name:nonlatin)을 우선 표시하도록 정리
+  // 모든 심볼 레이어가 한글(name:ko / name:nonlatin)을 우선 표시하도록 정리하고
+  // OpenFreeMap 기본 스타일을 의왕시 전용 에디토리얼 3D 카토그래피 팔레트로 세밀하게 다듬는다.
   for (const layer of cloned.layers) {
     if (layer.type === "symbol" && layer.layout && "text-field" in layer.layout) {
       const tf = (layer.layout as Record<string, unknown>)["text-field"];
@@ -111,21 +112,130 @@ async function loadBaseStyle(): Promise<StyleSpecification> {
         ];
       }
     }
+
+    const paint = (layer.paint ?? {}) as Record<string, unknown>;
+    switch (layer.id) {
+      case "background":
+        paint["background-color"] = "#f6f4ef";
+        break;
+      case "landcover_wood":
+        paint["fill-color"] = "#c6e3c1";
+        paint["fill-opacity"] = 0.82;
+        break;
+      case "park":
+        paint["fill-color"] = "#d4ebd0";
+        paint["fill-opacity"] = 0.86;
+        break;
+      case "park_outline":
+        paint["line-color"] = "#7eb97c";
+        paint["line-opacity"] = 0.55;
+        break;
+      case "landcover_grass":
+        paint["fill-color"] = "#dff0d8";
+        paint["fill-opacity"] = 0.72;
+        break;
+      case "landuse_residential":
+        paint["fill-color"] = "#f0ede6";
+        break;
+      case "landuse_school":
+        paint["fill-color"] = "#eef3fa";
+        break;
+      case "landuse_hospital":
+        paint["fill-color"] = "#fdf2f2";
+        break;
+      case "water":
+        paint["fill-color"] = "#84c3f5";
+        paint["fill-outline-color"] = "#569ee0";
+        break;
+      case "waterway_river":
+      case "waterway_other":
+        paint["line-color"] = "#6cb4ee";
+        break;
+      case "road_motorway":
+      case "bridge_motorway":
+      case "road_motorway_link":
+      case "bridge_motorway_link":
+        paint["line-color"] = "#f8cf86";
+        break;
+      case "road_motorway_casing":
+      case "bridge_motorway_casing":
+      case "road_motorway_link_casing":
+      case "bridge_motorway_link_casing":
+        paint["line-color"] = "#cfa055";
+        break;
+      case "road_trunk_primary":
+      case "bridge_trunk_primary":
+        paint["line-color"] = "#ffffff";
+        break;
+      case "road_trunk_primary_casing":
+      case "bridge_trunk_primary_casing":
+        paint["line-color"] = "#c5d0de";
+        break;
+      case "road_secondary_tertiary":
+      case "bridge_secondary_tertiary":
+        paint["line-color"] = "#fcfbfa";
+        break;
+      case "road_secondary_tertiary_casing":
+      case "bridge_secondary_tertiary_casing":
+        paint["line-color"] = "#d4dde6";
+        break;
+      case "road_minor":
+      case "bridge_street":
+        paint["line-color"] = "#ffffff";
+        break;
+      case "road_minor_casing":
+      case "bridge_street_casing":
+        paint["line-color"] = "#dfe6ee";
+        break;
+      case "poi_r20":
+      case "poi_r7":
+      case "poi_transit":
+        // 과도한 기본 OSM 아이콘 노이즈를 고배율로 미뤄 의왕 3D 건축·공공데이터 시인성을 높인다
+        layer.minzoom = 15.4;
+        paint["text-opacity"] = 0.78;
+        paint["icon-opacity"] = 0.72;
+        break;
+      case "poi_r1":
+        layer.minzoom = 14.5;
+        paint["text-opacity"] = 0.82;
+        break;
+      default:
+        break;
+    }
+    if (Object.keys(paint).length > 0) {
+      layer.paint = paint as typeof layer.paint;
+    }
   }
 
   // 기존 단순 회색 3D 건물 레이어를 제거하고 높이별 건축 톤을 입힌 커스텀 레이어로 교체한다
   cloned.layers = cloned.layers.filter((l) => l.id !== "building-3d");
 
-  // 바닥 건물 풋프린트 윤곽을 또렷하게 다듬어 3D 건물 아래 접지감을 준다
-  for (const layer of cloned.layers) {
-    if (layer.id === "building" && layer.type === "fill") {
-      layer.minzoom = 12.5;
-      layer.paint = {
-        ...(layer.paint ?? {}),
-        "fill-color": "#e9dfd0",
-        "fill-outline-color": "rgba(92, 78, 62, 0.42)",
-      };
-    }
+  // 바닥 건물 풋프린트 윤곽을 또렷하게 다듬고, 바로 아래에 부드러운 접지 그림자 레이어를 삽입한다
+  const buildingFillIdx = cloned.layers.findIndex(
+    (l) => l.id === "building" && l.type === "fill",
+  );
+  if (buildingFillIdx >= 0) {
+    const bLayer = cloned.layers[buildingFillIdx];
+    bLayer.minzoom = 12.0;
+    bLayer.paint = {
+      ...(bLayer.paint ?? {}),
+      "fill-color": "#eae4da",
+      "fill-outline-color": "rgba(51, 65, 85, 0.42)",
+    };
+    const buildingShadowLayer: StyleSpecification["layers"][number] = {
+      id: "uiwang-buildings-shadow",
+      type: "fill",
+      source: "openmaptiles",
+      "source-layer": "building",
+      minzoom: 12.2,
+      paint: {
+        "fill-color": "#0f172a",
+        "fill-opacity": ["interpolate", ["linear"], ["zoom"], 12.2, 0, 13.6, 0.14],
+        "fill-translate": [2.8, 2.8],
+        "fill-translate-anchor": "map",
+      },
+    };
+    cloned.layers.splice(buildingFillIdx, 0, buildingShadowLayer);
   }
 
   // SRTM 고도 타일(AWS Terrarium) — 청계산·백운산·모락산·광교산 실측 지형
@@ -137,21 +247,21 @@ async function loadBaseStyle(): Promise<StyleSpecification> {
     maxzoom: 14,
   };
 
-  // 산악 음영(hillshade)은 도로·건물 아래에 깔아 지형 기복이 자연스럽게 비치게 한다
+  // 산악 음영(hillshade)은 도로·건물 아래에 깔아 지형 기복이 조각처럼 또렷이 비치게 한다
   const firstRoadIdx = cloned.layers.findIndex(
-    (l) => l.id.includes("road") || l.id.includes("tunnel") || l.id === "building",
+    (l) => l.id.includes("road") || l.id.includes("tunnel") || l.id === "uiwang-buildings-shadow",
   );
   const hillshadeLayer: StyleSpecification["layers"][number] = {
     id: "uiwang-hillshade",
     type: "hillshade",
     source: "terrain-dem",
     paint: {
-      "hillshade-exaggeration": 0.48,
+      "hillshade-exaggeration": 0.56,
       "hillshade-illumination-anchor": "map",
       "hillshade-illumination-direction": 315,
-      "hillshade-highlight-color": "#fff8e6",
-      "hillshade-shadow-color": "#4f5d6b",
-      "hillshade-accent-color": "#6c7a89",
+      "hillshade-highlight-color": "#fffdf5",
+      "hillshade-shadow-color": "#3e536b",
+      "hillshade-accent-color": "#5c738c",
     },
   };
   if (firstRoadIdx >= 0) {
@@ -167,51 +277,51 @@ async function loadBaseStyle(): Promise<StyleSpecification> {
     type: "fill-extrusion",
     source: "openmaptiles",
     "source-layer": "building",
-    minzoom: 12.8,
+    minzoom: 12.0,
     filter: ["!", ["has", "hide_3d"]],
     paint: {
-      // 높이별 건축 자재 톤 (저층 크림·중층 샌드스톤·아파트 아이보리슬레이트·고층 스카이글래스)
+      // 높이별 건축 자재 톤 (저층 알라바스터·중층 트래버틴·아파트 콘크리트·고층 스카이글래스)
       "fill-extrusion-color": [
         "interpolate",
         ["linear"],
         ["coalesce", ["get", "render_height"], 10],
         0,
-        "#efe2cd",
+        "#f6f0e6",
         10,
-        "#e0d0b8",
+        "#ebe3d5",
         22,
-        "#d2dbe6",
+        "#dce5f0",
         42,
-        "#bcd0e5",
+        "#bfd4ea",
         70,
-        "#9fbce0",
+        "#97bce3",
       ],
       "fill-extrusion-base": [
         "interpolate",
         ["linear"],
         ["zoom"],
-        12.8,
+        12.0,
         0,
-        13.5,
+        13.0,
         ["coalesce", ["get", "render_min_height"], 0],
       ],
       "fill-extrusion-height": [
         "interpolate",
         ["linear"],
         ["zoom"],
-        12.8,
+        12.0,
         0,
-        13.5,
+        13.0,
         ["coalesce", ["get", "render_height"], 10],
       ],
       "fill-extrusion-opacity": [
         "interpolate",
         ["linear"],
         ["zoom"],
-        12.8,
-        0.55,
-        13.4,
-        0.95,
+        12.0,
+        0.52,
+        13.0,
+        0.96,
       ],
       "fill-extrusion-vertical-gradient": true,
     },
@@ -644,15 +754,15 @@ export default function Map3D(props: Map3DProps) {
             beforeBuildings,
           );
 
-          // ── 시 경계 바깥 음영 & 의왕시 외곽선 ──
+          // ── 시 경계 바깥 스포트라이트 음영 & 4중 발광 의왕시 외곽 경계 ──
           map.addLayer(
             {
               id: "uiwang-mask-fill",
               type: "fill",
               source: "uiwang-mask-src",
               paint: {
-                "fill-color": "#16202b",
-                "fill-opacity": latestRef.current.dimOutside ? 0.14 : 0.05,
+                "fill-color": "#0f1b2d",
+                "fill-opacity": latestRef.current.dimOutside ? 0.36 : 0.22,
               },
             },
             beforeBuildings,
@@ -660,13 +770,29 @@ export default function Map3D(props: Map3DProps) {
 
           map.addLayer(
             {
+              id: "uiwang-border-outer-glow",
+              type: "line",
+              source: "uiwang-border-src",
+              layout: { "line-join": "round", "line-cap": "round" },
+              paint: {
+                "line-color": "#ff7a1a",
+                "line-width": ["interpolate", ["linear"], ["zoom"], 10, 12, 14, 22, 17, 28],
+                "line-blur": 9,
+                "line-opacity": 0.44,
+              },
+            },
+            beforeBuildings,
+          );
+          map.addLayer(
+            {
               id: "uiwang-border-casing",
               type: "line",
               source: "uiwang-border-src",
+              layout: { "line-join": "round", "line-cap": "round" },
               paint: {
                 "line-color": "#ffffff",
-                "line-width": 5,
-                "line-opacity": 0.72,
+                "line-width": ["interpolate", ["linear"], ["zoom"], 10, 6.5, 14, 10.5, 17, 13],
+                "line-opacity": 0.98,
               },
             },
             beforeBuildings,
@@ -676,14 +802,28 @@ export default function Map3D(props: Map3DProps) {
               id: "uiwang-border-line",
               type: "line",
               source: "uiwang-border-src",
+              layout: { "line-join": "round", "line-cap": "round" },
               paint: {
-                "line-color": "#c84600",
-                "line-width": 2.6,
-                "line-opacity": 0.92,
+                "line-color": "#d9480f",
+                "line-width": ["interpolate", ["linear"], ["zoom"], 10, 3.6, 14, 6.0, 17, 7.5],
+                "line-opacity": 1,
               },
             },
             beforeBuildings,
           );
+
+          // 고층 건물에 가리지 않도록 건물 레이어 위에도 얇은 발광 시 경계 보조선을 얹는다
+          map.addLayer({
+            id: "uiwang-border-top-accent",
+            type: "line",
+            source: "uiwang-border-src",
+            layout: { "line-join": "round", "line-cap": "round" },
+            paint: {
+              "line-color": "#ff6b1a",
+              "line-width": ["interpolate", ["linear"], ["zoom"], 10, 1.6, 15, 2.6],
+              "line-opacity": 0.78,
+            },
+          });
 
           // ── 6개 행정동 경계 & 3D 프리즘 ──
           map.addLayer(
@@ -700,14 +840,27 @@ export default function Map3D(props: Map3DProps) {
           );
           map.addLayer(
             {
+              id: "dong-outline-casing",
+              type: "line",
+              source: "dong-polys-src",
+              paint: {
+                "line-color": "#ffffff",
+                "line-width": ["case", ["get", "active"], 5.5, 3.2],
+                "line-opacity": ["case", ["get", "active"], 0.9, 0.55],
+              },
+            },
+            beforeBuildings,
+          );
+          map.addLayer(
+            {
               id: "dong-outline",
               type: "line",
               source: "dong-polys-src",
               paint: {
-                "line-color": ["case", ["get", "active"], "#c84600", "#5e574d"],
-                "line-width": ["case", ["get", "active"], 3, 1.4],
-                "line-dasharray": [3, 2],
-                "line-opacity": ["case", ["get", "active"], 0.95, 0.45],
+                "line-color": ["case", ["get", "active"], "#d9480f", "#475569"],
+                "line-width": ["case", ["get", "active"], 3.2, 1.6],
+                "line-dasharray": [4, 2.5],
+                "line-opacity": ["case", ["get", "active"], 0.98, 0.58],
               },
             },
             beforeBuildings,
@@ -1879,12 +2032,19 @@ export default function Map3D(props: Map3DProps) {
       map.setPaintProperty("building", "fill-color", moodSpec.footprintFill);
       map.setPaintProperty("building", "fill-outline-color", moodSpec.footprintOutline);
     }
+    if (map.getLayer("uiwang-buildings-shadow")) {
+      map.setLayoutProperty(
+        "uiwang-buildings-shadow",
+        "visibility",
+        p.activeLayers.buildings ? "visible" : "none",
+      );
+    }
 
     // 4) 산악 3D 지형(Terrain) & 음영(Hillshade)
     const terrainOn = p.activeLayers.terrain && spec.terrain;
     const currentTerrain = map.getTerrain();
     if (terrainOn && !currentTerrain) {
-      map.setTerrain({ source: "terrain-dem", exaggeration: 1.35 });
+      map.setTerrain({ source: "terrain-dem", exaggeration: 1.45 });
     } else if (!terrainOn && currentTerrain) {
       map.setTerrain(null);
     }
@@ -1921,7 +2081,7 @@ export default function Map3D(props: Map3DProps) {
       /* 구형 WebGL 컨텍스트에서 스카이 미지원 시 무시 */
     }
 
-    // 6) 시간대 지면 베일 및 시 경계 바깥 음영
+    // 6) 시간대 지면 베일 · 시 경계 스포트라이트 음영 · 4중 발광 경계선 동기화
     if (map.getLayer("uiwang-mood-veil")) {
       map.setPaintProperty(
         "uiwang-mood-veil",
@@ -1931,7 +2091,7 @@ export default function Map3D(props: Map3DProps) {
       map.setPaintProperty(
         "uiwang-mood-veil",
         "fill-opacity",
-        moodSpec.id === "night" ? 0.58 : moodSpec.id === "sunset" ? 0.06 : 0,
+        moodSpec.id === "night" ? 0.56 : moodSpec.id === "sunset" ? 0.05 : 0,
       );
     }
     if (map.getLayer("uiwang-mask-fill")) {
@@ -1941,6 +2101,18 @@ export default function Map3D(props: Map3DProps) {
         "fill-opacity",
         p.dimOutside ? moodSpec.maskOpacityDim : moodSpec.maskOpacitySoft,
       );
+    }
+    if (map.getLayer("uiwang-border-outer-glow")) {
+      map.setPaintProperty("uiwang-border-outer-glow", "line-color", moodSpec.borderGlow);
+    }
+    if (map.getLayer("uiwang-border-casing")) {
+      map.setPaintProperty("uiwang-border-casing", "line-color", moodSpec.borderCasing);
+    }
+    if (map.getLayer("uiwang-border-line")) {
+      map.setPaintProperty("uiwang-border-line", "line-color", moodSpec.borderCore);
+    }
+    if (map.getLayer("uiwang-border-top-accent")) {
+      map.setPaintProperty("uiwang-border-top-accent", "line-color", moodSpec.borderGlow);
     }
   };
 
