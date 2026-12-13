@@ -3,13 +3,12 @@
 import Icon from "@/components/Icon";
 import {
   CAMERA_PRESETS,
-  DONG_METRIC_META,
-  PUBLIC_LAYERS,
+  MOOD_SPECS,
+  resolveLightingMood,
   resolveQuality,
   type CameraPreset,
-  type Dong3DMetric,
-  type PublicLayerId,
-  type PublicLayerState,
+  type LightingMood,
+  type MapEngineMode,
   type QualityTier,
 } from "@/lib/map3d";
 
@@ -29,235 +28,171 @@ const QUALITY_OPTIONS: { id: QualityTier; label: string }[] = [
   { id: "low", label: "절전" },
 ];
 
+const MOOD_OPTIONS: { id: LightingMood; label: string; emoji: string }[] = [
+  { id: "auto", label: "자동", emoji: "🕒" },
+  { id: "day", label: "낮", emoji: "☀️" },
+  { id: "sunset", label: "노을", emoji: "🌅" },
+  { id: "night", label: "야경", emoji: "🌙" },
+];
+
 /**
- * 3D 공공데이터 레이어 · 명소 시점 · 화질 제어 패널.
+ * 3D 스튜디오 설정 팝오버.
  *
- * 지도를 가리지 않도록 평상시에는 작은 알약 버튼 하나로 접혀 있고,
- * 누르면 9개 공공데이터 레이어 토글·행정동 3D 지표·의왕 3D 시점·성능 화질을 한 곳에서 조작한다.
+ * 상단 레이어 바에서 레이어를 바로 켜고 끄는 대신, 여기서는
+ * 3D 조명 분위기(낮·노을·야경)·의왕 3D 명소 시점·렌더링 화질·보조 2D 전환을 다룬다.
  */
 export default function LayerControl3D({
   open,
-  onToggleOpen,
-  layers,
-  onToggleLayer,
-  dongMetric,
-  onChangeDongMetric,
+  onClose,
+  mood,
+  onChangeMood,
   quality,
   onChangeQuality,
   onSelectPreset,
-  counts,
-  offsetForAirBadge,
+  mapEngine,
+  onChangeMapEngine,
 }: {
   open: boolean;
-  onToggleOpen: () => void;
-  layers: PublicLayerState;
-  onToggleLayer: (id: PublicLayerId) => void;
-  dongMetric: Dong3DMetric;
-  onChangeDongMetric: (m: Dong3DMetric) => void;
+  onClose: () => void;
+  mood: LightingMood;
+  onChangeMood: (m: LightingMood) => void;
   quality: QualityTier;
   onChangeQuality: (q: QualityTier) => void;
   onSelectPreset: (preset: CameraPreset) => void;
-  counts: LayerCounts;
-  /** 좌측 상단 공기 배지가 떠 있으면 그 아래로 자연스럽게 비켜 선다 */
-  offsetForAirBadge: boolean;
+  mapEngine: MapEngineMode;
+  onChangeMapEngine: (next: MapEngineMode) => void;
 }) {
-  const activeCount = Object.values(layers).filter(Boolean).length;
-  const resolved = resolveQuality(quality);
+  if (!open) return null;
 
-  const countFor = (id: PublicLayerId): number | undefined => {
-    if (id === "traffic") return counts.traffic;
-    if (id === "transit") return counts.transit;
-    if (id === "medical") return counts.medical;
-    if (id === "ev") return counts.ev;
-    if (id === "factories") return counts.factories;
-    if (id === "civic") return counts.civic;
-    return undefined;
-  };
-
-  const topClass = offsetForAirBadge
-    ? "top-[calc(182px+env(safe-area-inset-top,0px))] sm:top-[146px]"
-    : "top-[calc(114px+env(safe-area-inset-top,0px))] sm:top-[76px]";
+  const resolvedQuality = resolveQuality(quality);
+  const resolvedMood = resolveLightingMood(mood);
 
   return (
-    <div className={`pointer-events-none absolute left-3 z-25 ${topClass}`}>
-      {!open ? (
-        <button
-          type="button"
-          onClick={onToggleOpen}
-          className="glass press pointer-events-auto flex min-h-[42px] items-center gap-2 rounded-[var(--radius-full)] px-3.5 py-2 text-[length:var(--text-xs)] font-extrabold text-[var(--text)]"
-          title="3D 공공데이터 레이어 및 화질 설정"
-        >
+    <section
+      aria-label="3D 스튜디오 설정"
+      className="glass pop-in absolute right-3 top-[calc(112px+env(safe-area-inset-top,0px))] z-40 w-[min(324px,calc(100vw-24px))] overflow-hidden rounded-[var(--radius-xl)] sm:top-[68px]"
+    >
+      <div className="flex items-center justify-between border-b-2 border-[var(--border)] px-3.5 py-2.5">
+        <div className="flex items-center gap-2">
           <span aria-hidden className="text-base leading-none">
             🧊
           </span>
-          <span>3D 레이어</span>
-          <span className="tnum inline-flex h-5 min-w-[20px] items-center justify-center rounded-full bg-[var(--brand)] px-1.5 text-[11px] font-extrabold text-[var(--on-brand)]">
-            {activeCount}
-          </span>
-        </button>
-      ) : (
-        <section
-          aria-label="3D 공공데이터 레이어 설정"
-          className="glass pop-in pointer-events-auto w-[min(334px,calc(100vw-24px))] overflow-hidden rounded-[var(--radius-xl)]"
+          <h2 className="text-[length:var(--text-sm)] font-extrabold">3D 지도 스튜디오</h2>
+        </div>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="3D 설정 닫기"
+          className="press grid h-9 w-9 place-items-center rounded-full text-[var(--text-muted)] hover:bg-[var(--surface-2)]"
         >
-          <div className="flex items-center justify-between border-b-2 border-[var(--border)] px-3.5 py-2.5">
-            <div className="flex items-center gap-2">
-              <span aria-hidden className="text-base leading-none">
-                🧊
-              </span>
-              <h2 className="text-[length:var(--text-sm)] font-extrabold">
-                3D 공공데이터 레이어
-              </h2>
-              <span className="tnum rounded-full bg-[var(--brand-soft)] px-2 py-0.5 text-[11px] font-extrabold text-[var(--brand)]">
-                {activeCount}/{PUBLIC_LAYERS.length}
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={onToggleOpen}
-              aria-label="레이어 패널 닫기"
-              className="press grid h-9 w-9 place-items-center rounded-full text-[var(--text-muted)] hover:bg-[var(--surface-2)]"
-            >
-              <Icon name="close" size={16} />
-            </button>
+          <Icon name="close" size={16} />
+        </button>
+      </div>
+
+      <div className="thin-scroll max-h-[min(62dvh,480px)] space-y-4 overflow-y-auto overscroll-contain p-3.5">
+        {/* 1. 3D 조명·시간대 분위기 */}
+        <div>
+          <div className="mb-1.5 flex items-center justify-between">
+            <span className="text-[11px] font-extrabold uppercase tracking-wide text-[var(--text-faint)]">
+              3D 조명 분위기
+            </span>
+            <span className="text-[11px] font-bold text-[var(--brand)]">
+              {mood === "auto"
+                ? `자동(${MOOD_SPECS[resolvedMood].label})`
+                : MOOD_SPECS[resolvedMood].label}
+            </span>
           </div>
-
-          <div className="thin-scroll max-h-[min(56dvh,470px)] space-y-3.5 overflow-y-auto overscroll-contain p-3.5">
-            {/* 1. 공공데이터 레이어 그리드 */}
-            <div>
-              <div className="mb-1.5 flex items-center justify-between">
-                <span className="text-[11px] font-extrabold uppercase tracking-wide text-[var(--text-faint)]">
-                  공공데이터 레이어 (중복 켜기 가능)
-                </span>
-              </div>
-              <div className="grid grid-cols-2 gap-1.5">
-                {PUBLIC_LAYERS.map((layer) => {
-                  const on = layers[layer.id];
-                  const cnt = countFor(layer.id);
-                  return (
-                    <button
-                      key={layer.id}
-                      type="button"
-                      onClick={() => onToggleLayer(layer.id)}
-                      aria-pressed={on}
-                      title={`${layer.desc} (${layer.source})`}
-                      className="press flex flex-col items-start rounded-[var(--radius)] border-2 px-2.5 py-2 text-left transition-colors"
-                      style={{
-                        borderColor: on ? layer.color : "var(--border)",
-                        background: on
-                          ? `color-mix(in srgb, ${layer.color} 14%, var(--surface))`
-                          : "var(--surface)",
-                      }}
-                    >
-                      <div className="flex w-full items-center justify-between gap-1">
-                        <span className="flex items-center gap-1 text-[12px] font-extrabold text-[var(--text)]">
-                          <span aria-hidden>{layer.emoji}</span>
-                          <span className="truncate">{layer.label}</span>
-                        </span>
-                        <span
-                          className="h-2.5 w-2.5 shrink-0 rounded-full border border-[var(--ink)]"
-                          style={{ background: on ? layer.color : "transparent" }}
-                        />
-                      </div>
-                      <div className="mt-1 flex w-full items-center justify-between gap-1 text-[10.5px] font-semibold text-[var(--text-faint)]">
-                        <span className="truncate">{layer.source}</span>
-                        {on && cnt != null && cnt > 0 && (
-                          <span
-                            className="tnum shrink-0 font-extrabold"
-                            style={{ color: layer.color }}
-                          >
-                            {cnt.toLocaleString("ko-KR")}
-                          </span>
-                        )}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-
-              {/* 행정동 3D 프리즘 지표 선택 */}
-              {layers.dong3d && (
-                <div className="mt-2 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface-2)] p-2">
-                  <div className="mb-1.5 text-[11px] font-extrabold text-[var(--text-muted)]">
-                    행정동 3D 높이·색상 기준
-                  </div>
-                  <div className="grid grid-cols-4 gap-1">
-                    {(Object.keys(DONG_METRIC_META) as Dong3DMetric[]).map((m) => {
-                      const active = dongMetric === m;
-                      return (
-                        <button
-                          key={m}
-                          type="button"
-                          onClick={() => onChangeDongMetric(m)}
-                          className={`press rounded-lg px-1.5 py-1.5 text-[11px] font-extrabold ${
-                            active
-                              ? "brand-fill border border-[var(--ink)]"
-                              : "bg-[var(--surface)] text-[var(--text-muted)]"
-                          }`}
-                        >
-                          {DONG_METRIC_META[m].label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* 2. 의왕 3D 명소 시점 프리셋 */}
-            <div>
-              <div className="mb-1.5 text-[11px] font-extrabold uppercase tracking-wide text-[var(--text-faint)]">
-                의왕 3D 시점 바로가기
-              </div>
-              <div className="grid grid-cols-3 gap-1.5">
-                {CAMERA_PRESETS.map((p) => (
-                  <button
-                    key={p.id}
-                    type="button"
-                    onClick={() => onSelectPreset(p)}
-                    className="press flex items-center justify-center gap-1 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface-2)] px-2 py-1.5 text-[11.5px] font-bold text-[var(--text)] hover:border-[var(--ink)]"
-                  >
-                    <span aria-hidden>{p.emoji}</span>
-                    <span className="truncate">{p.label}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* 3. 브라우저 성능·화질 프리셋 */}
-            <div>
-              <div className="mb-1.5 flex items-center justify-between">
-                <span className="text-[11px] font-extrabold uppercase tracking-wide text-[var(--text-faint)]">
-                  3D 렌더링 화질 (성능)
-                </span>
-                <span className="text-[11px] font-bold text-[var(--brand)]">
-                  {quality === "auto" ? `자동(${resolved.label})` : resolved.label}
-                </span>
-              </div>
-              <div className="grid grid-cols-4 gap-1 rounded-[var(--radius)] bg-[var(--surface-2)] p-1">
-                {QUALITY_OPTIONS.map((opt) => {
-                  const active = quality === opt.id;
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => onChangeQuality(opt.id)}
-                      className={`press rounded-lg py-1.5 text-[11.5px] font-extrabold transition-colors ${
-                        active
-                          ? "border border-[var(--ink)] bg-[var(--surface)] text-[var(--text)] shadow-[1px_1px_0_var(--ink)]"
-                          : "text-[var(--text-muted)]"
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  );
-                })}
-              </div>
-              <p className="mt-1 text-[11px] text-[var(--text-faint)]">{resolved.desc}</p>
-            </div>
+          <div className="grid grid-cols-4 gap-1 rounded-[var(--radius)] bg-[var(--surface-2)] p-1">
+            {MOOD_OPTIONS.map((opt) => {
+              const active = mood === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => onChangeMood(opt.id)}
+                  className={`press flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11.5px] font-extrabold transition-colors ${
+                    active
+                      ? "border border-[var(--ink)] bg-[var(--surface)] text-[var(--text)] shadow-[1px_1px_0_var(--ink)]"
+                      : "text-[var(--text-muted)]"
+                  }`}
+                >
+                  <span aria-hidden>{opt.emoji}</span>
+                  <span>{opt.label}</span>
+                </button>
+              );
+            })}
           </div>
-        </section>
-      )}
-    </div>
+        </div>
+
+        {/* 2. 의왕 3D 명소 시점 바로가기 */}
+        <div>
+          <div className="mb-1.5 text-[11px] font-extrabold uppercase tracking-wide text-[var(--text-faint)]">
+            의왕 3D 명소 시점
+          </div>
+          <div className="grid grid-cols-3 gap-1.5">
+            {CAMERA_PRESETS.map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                onClick={() => onSelectPreset(p)}
+                className="press flex items-center justify-center gap-1 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface-2)] px-2 py-2 text-[11.5px] font-bold text-[var(--text)] hover:border-[var(--ink)]"
+              >
+                <span aria-hidden>{p.emoji}</span>
+                <span className="truncate">{p.label}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* 3. 브라우저 성능·화질 프리셋 */}
+        <div>
+          <div className="mb-1.5 flex items-center justify-between">
+            <span className="text-[11px] font-extrabold uppercase tracking-wide text-[var(--text-faint)]">
+              렌더링 화질 (성능)
+            </span>
+            <span className="text-[11px] font-bold text-[var(--brand)]">
+              {quality === "auto" ? `자동(${resolvedQuality.label})` : resolvedQuality.label}
+            </span>
+          </div>
+          <div className="grid grid-cols-4 gap-1 rounded-[var(--radius)] bg-[var(--surface-2)] p-1">
+            {QUALITY_OPTIONS.map((opt) => {
+              const active = quality === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => onChangeQuality(opt.id)}
+                  className={`press rounded-lg py-1.5 text-[11.5px] font-extrabold transition-colors ${
+                    active
+                      ? "border border-[var(--ink)] bg-[var(--surface)] text-[var(--text)] shadow-[1px_1px_0_var(--ink)]"
+                      : "text-[var(--text-muted)]"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+          <p className="mt-1 text-[11px] text-[var(--text-faint)]">{resolvedQuality.desc}</p>
+        </div>
+
+        {/* 4. 보조 2D 카카오맵 전환 */}
+        <div className="border-t border-[var(--border)] pt-2.5">
+          <button
+            type="button"
+            onClick={() => {
+              onChangeMapEngine(mapEngine === "3d" ? "2d" : "3d");
+              onClose();
+            }}
+            className="press flex w-full items-center justify-between rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface-2)] px-3 py-2 text-[12px] font-bold text-[var(--text-muted)] hover:border-[var(--ink)] hover:text-[var(--text)]"
+          >
+            <span>
+              {mapEngine === "3d" ? "보조 2D 카카오맵으로 보기" : "🧊 3D 입체 지도로 돌아가기"}
+            </span>
+            <span aria-hidden>→</span>
+          </button>
+        </div>
+      </div>
+    </section>
   );
 }

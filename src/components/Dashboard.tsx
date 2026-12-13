@@ -69,7 +69,7 @@ import {
 import Link from "next/link";
 import Logo from "@/components/Logo";
 import Icon from "@/components/Icon";
-import { AIR_STYLE, overallGrade } from "@/lib/air";
+import { overallGrade } from "@/lib/air";
 import SummaryStrip, { type InfoTab } from "@/components/SummaryStrip";
 import PlaceDetailCard from "@/components/PlaceDetailCard";
 import StopCard from "@/components/StopCard";
@@ -79,6 +79,7 @@ import DongCard from "@/components/DongCard";
 import MapCard from "@/components/MapCard";
 import BuildingCard from "@/components/BuildingCard";
 import LayerControl3D from "@/components/LayerControl3D";
+import QuickLayerBar from "@/components/QuickLayerBar";
 import InstallHint from "@/components/InstallHint";
 import PlacesPanel from "@/components/panels/PlacesPanel";
 import WeatherPanel from "@/components/panels/WeatherPanel";
@@ -100,9 +101,15 @@ import DongComparePanel from "@/components/panels/DongComparePanel";
 import SubwayPanel from "@/components/panels/SubwayPanel";
 import LocalCurrencyPanel from "@/components/panels/LocalCurrencyPanel";
 import {
+  CAMERA_PRESETS,
   DEFAULT_LAYERS_3D,
+  MOOD_SPECS,
+  resolveLightingMood,
+  spanToZoom3D,
   type CameraPreset,
   type Dong3DMetric,
+  type FocusTarget3D,
+  type LightingMood,
   type MapEngineMode,
   type PickedBuilding,
   type PublicLayerId,
@@ -200,6 +207,8 @@ export default function Dashboard({ appKey }: { appKey?: string }) {
   const [layerPanelOpen, setLayerPanelOpen] = useState(false);
   const [dong3dMetric, setDong3dMetric] = useState<Dong3DMetric>("population");
   const [quality3d, setQuality3d] = useState<QualityTier>("auto");
+  const [lightingMood, setLightingMood] = useState<LightingMood>("auto");
+  const [focusTarget, setFocusTarget] = useState<FocusTarget3D | null>(null);
   const [cameraPreset, setCameraPreset] = useState<{ preset: CameraPreset; seq: number } | null>(
     null,
   );
@@ -208,7 +217,7 @@ export default function Dashboard({ appKey }: { appKey?: string }) {
     value?: number;
     seq: number;
   } | null>(null);
-  const [cameraPose, setCameraPose] = useState({ pitch: 48, bearing: -12, zoom: 13.5 });
+  const [cameraPose, setCameraPose] = useState({ pitch: 54, bearing: -16, zoom: 14.0 });
   const savedStops = useSavedStops();
   const homeDong = useHomeDong();
   const [tracked, setTracked] = useState<{ id: string; name: string } | null>(null);
@@ -351,23 +360,23 @@ export default function Dashboard({ appKey }: { appKey?: string }) {
   const needs = (c: CardId) => !!def?.cards.includes(c);
 
   /** 3D 지도에서는 하단 모드와 사용자의 개별 공공데이터 레이어 토글을 합쳐 표시한다 */
-  const effectiveLayers = useMemo<PublicLayerState>(
-    () => ({
+  const effectiveLayers = useMemo<PublicLayerState>(() => {
+    const dong3dOn = layers3d.dong3d || mode === "dong";
+    return {
       buildings: layers3d.buildings,
       terrain: layers3d.terrain,
-      dong3d: layers3d.dong3d,
+      dong3d: dong3dOn,
       traffic: layers3d.traffic || !!def?.layers.traffic,
       transit: layers3d.transit || !!def?.layers.bus || !!busAlert,
       medical: layers3d.medical || mode === "medical",
-      ev: layers3d.ev || mode === "transit" || (layers3d.dong3d && dong3dMetric === "ev"),
+      ev: layers3d.ev || mode === "transit" || (dong3dOn && dong3dMetric === "ev"),
       factories:
         layers3d.factories ||
         mode === "dong" ||
-        (layers3d.dong3d && dong3dMetric === "factories"),
+        (dong3dOn && dong3dMetric === "factories"),
       civic: layers3d.civic || mode === "weather" || mode === "life" || mode === "food",
-    }),
-    [layers3d, def, busAlert, mode, dong3dMetric],
-  );
+    };
+  }, [layers3d, def, busAlert, mode, dong3dMetric]);
   const is3d = mapEngine === "3d";
 
   const places = useSWR<ApiEnvelope<PlacesPayload>>(
@@ -626,17 +635,29 @@ export default function Dashboard({ appKey }: { appKey?: string }) {
    * 세 번째 값은 확대 수준이 아니라 "가운데에서 몇 미터까지 보일지" 다.
    * 지도가 알아서 그에 맞는 확대 수준을 고른다.
    */
-  const focus = useCallback((lat: number, lng: number, spanM = 400) => {
-    const dLat = spanM / 111_000;
-    // 위도 37도에서 경도 1도는 약 88km
-    const dLng = spanM / 88_000;
-    setFitBounds({
-      minLat: lat - dLat,
-      maxLat: lat + dLat,
-      minLng: lng - dLng,
-      maxLng: lng + dLng,
-    });
-  }, []);
+  const focus = useCallback(
+    (lat: number, lng: number, spanM = 400) => {
+      if (is3d) {
+        setFocusTarget((cur) => ({
+          lat,
+          lng,
+          zoom: spanToZoom3D(spanM),
+          seq: (cur?.seq ?? 0) + 1,
+        }));
+        return;
+      }
+      const dLat = spanM / 111_000;
+      // 위도 37도에서 경도 1도는 약 88km
+      const dLng = spanM / 88_000;
+      setFitBounds({
+        minLat: lat - dLat,
+        maxLat: lat + dLat,
+        minLng: lng - dLng,
+        maxLng: lng + dLng,
+      });
+    },
+    [is3d],
+  );
 
   /**
    * 휴대폰에서는 시트가 화면을 다 덮는다.
@@ -648,20 +669,44 @@ export default function Dashboard({ appKey }: { appKey?: string }) {
   }, []);
 
   /** 같은 모드를 다시 누르면 해제되어 둘러보기로 돌아간다 */
-  const toggleMode = useCallback((next: ModeId) => {
-    setMode((cur) => {
-      const off = cur === next;
-      setSheetOpen(!off);
-      setSheetSnap("half");
-      setSelectedPlaceId(null);
-      setMarker(null);
-      setTracked(null);
-      // 모드가 바뀌면 좁히기를 푼다 — 이전 모드의 종류는 여기 없다
-      setOnly(null);
-      setIndustryFilter(null);
-      return off ? null : next;
-    });
-  }, []);
+  const toggleMode = useCallback(
+    (next: ModeId) => {
+      setLayerPanelOpen(false);
+      setMode((cur) => {
+        const off = cur === next;
+        setSheetOpen(!off);
+        setSheetSnap("half");
+        setSelectedPlaceId(null);
+        setMarker(null);
+        setTracked(null);
+        // 모드가 바뀌면 좁히기를 푼다 — 이전 모드의 종류는 여기 없다
+        setOnly(null);
+        setIndustryFilter(null);
+        // 3D 중심 모드 연출: '우리 동네'는 6개 동 3D 프리즘이 한눈에 들어오는 광역 3D 시점으로 이동
+        if (!off && is3d) {
+          if (next === "dong") {
+            setCameraPreset((p) => ({ preset: CAMERA_PRESETS[0], seq: (p?.seq ?? 0) + 1 }));
+          } else if (next === "weather") {
+            setCameraPreset((p) => ({
+              preset: {
+                id: "weather-view",
+                label: "의왕 산악",
+                emoji: "⛰️",
+                lat: 37.355,
+                lng: 126.982,
+                zoom: 12.8,
+                pitch: 56,
+                bearing: -22,
+              },
+              seq: (p?.seq ?? 0) + 1,
+            }));
+          }
+        }
+        return off ? null : next;
+      });
+    },
+    [is3d],
+  );
 
   const toggleDong = useCallback(
     (d: { name: string }) => {
@@ -1202,9 +1247,17 @@ export default function Dashboard({ appKey }: { appKey?: string }) {
   }, []);
 
   const handleCyclePitch = useCallback(() => {
-    const nextPitch = cameraPose.pitch < 20 ? 48 : cameraPose.pitch < 55 ? 60 : 0;
+    const nextPitch = cameraPose.pitch < 20 ? 52 : cameraPose.pitch < 57 ? 62 : 0;
     setCameraCommand((cur) => ({ kind: "pitch", value: nextPitch, seq: (cur?.seq ?? 0) + 1 }));
   }, [cameraPose.pitch]);
+
+  const resolvedMood = resolveLightingMood(lightingMood);
+  const handleCycleMood = useCallback(() => {
+    const order: LightingMood[] = ["day", "sunset", "night"];
+    const cur = resolveLightingMood(lightingMood);
+    const next = order[(order.indexOf(cur) + 1) % order.length];
+    setLightingMood(next);
+  }, [lightingMood]);
 
   const handleResetNorth = useCallback(() => {
     setCameraCommand((cur) => ({ kind: "resetNorth", seq: (cur?.seq ?? 0) + 1 }));
@@ -1507,10 +1560,12 @@ export default function Dashboard({ appKey }: { appKey?: string }) {
             activeLayers={effectiveLayers}
             dong3dMetric={dong3dMetric}
             quality={quality3d}
+            lightingMood={lightingMood}
             airGrade={airGrade}
             weatherPrecip={weather.data?.ok ? (weather.data.data.now?.precipitation ?? null) : null}
             cameraPreset={cameraPreset}
             cameraCommand={cameraCommand}
+            focusTarget={focusTarget}
             pickedBuilding={marker?.kind === "building" ? marker.building : null}
             onSelectPlace={handleSelectPlace}
             onSelectMedical={selectMedical}
@@ -1589,9 +1644,7 @@ export default function Dashboard({ appKey }: { appKey?: string }) {
       </div>
 
       {/*
-        상단 — 이름, 오늘 요약, 찾기. 이것뿐이다.
-        요약 칸을 누르면 하단 메뉴의 같은 항목이 열린다. 따로 뜨는 창이
-        없으니 길을 잃을 일이 없다.
+        상단 — 3D 브랜드, 실시간 요약, 찾기, 3D 스튜디오 설정.
       */}
       <header className="pointer-events-none absolute inset-x-0 top-0 z-40 px-2.5 pb-2 pt-[calc(10px+env(safe-area-inset-top,0px))] sm:p-3">
         <div className="flex items-center gap-2">
@@ -1603,28 +1656,52 @@ export default function Dashboard({ appKey }: { appKey?: string }) {
                 setSheetOpen(false);
                 setSelectedPlaceId(null);
                 setMarker(null);
+                setLayerPanelOpen(false);
               }}
-              className="flex shrink-0 items-center gap-2 rounded-[var(--radius-full)] py-1 pl-1 pr-2"
-              title="처음 화면으로"
+              className="flex shrink-0 items-center gap-1.5 rounded-[var(--radius-full)] py-1 pl-1 pr-1.5"
+              title="의왕 3D 처음 화면으로"
             >
               <Logo size={32} />
               <span className="text-[length:var(--text-base)] font-extrabold tracking-tight">
                 의왕 인사이드
               </span>
+              <span className="rounded-full border border-[var(--ink)] bg-[var(--brand-2)] px-1.5 py-0.5 text-[10px] font-black leading-none text-[#23201c]">
+                {is3d ? "3D" : "2D"}
+              </span>
             </button>
-            {/* 좁은 화면에서는 요약을 아래 자기 줄로 내린다 — 여기선 기온 하나만 들어간다 */}
             <span className="hidden h-6 w-[2px] shrink-0 rounded-full bg-[var(--border)] sm:block" />
             <div className="hidden min-w-0 flex-1 sm:block">{summary}</div>
           </div>
 
           <button
             type="button"
-            onClick={() => setSearchOpen(true)}
+            onClick={() => {
+              setLayerPanelOpen(false);
+              setSearchOpen(true);
+            }}
             title="이름으로 찾기"
             aria-label="이름으로 찾기"
             className={`pointer-events-auto ${mapBtn}`}
           >
             <Icon name="search" size={22} />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setLayerPanelOpen((o) => !o)}
+            title="3D 스튜디오 설정 (조명·시점·화질)"
+            aria-label="3D 스튜디오 설정"
+            aria-expanded={layerPanelOpen}
+            className={`pointer-events-auto ${mapBtn}`}
+            style={
+              layerPanelOpen
+                ? { background: "var(--brand-2)", color: "var(--ink)" }
+                : undefined
+            }
+          >
+            <span aria-hidden className="text-[1.15rem] leading-none">
+              🎛️
+            </span>
           </button>
         </div>
 
@@ -1633,64 +1710,97 @@ export default function Dashboard({ appKey }: { appKey?: string }) {
         </div>
       </header>
 
+      {/* 항상 접근 가능한 1줄 3D 공공데이터 퀵 레이어 바 */}
+      {is3d && (
+        <QuickLayerBar
+          layers={effectiveLayers}
+          onToggleLayer={toggleLayer3d}
+          dongMetric={dong3dMetric}
+          onChangeDongMetric={setDong3dMetric}
+          counts={layerCounts3d}
+          sheetOpen={!!def && sheetOpen}
+        />
+      )}
+
+      {/* 3D 스튜디오 팝오버 (조명·명소 시점·화질·2D 보조 전환) */}
+      <LayerControl3D
+        open={layerPanelOpen}
+        onClose={() => setLayerPanelOpen(false)}
+        mood={lightingMood}
+        onChangeMood={setLightingMood}
+        quality={quality3d}
+        onChangeQuality={setQuality3d}
+        onSelectPreset={handleSelectPreset}
+        mapEngine={mapEngine}
+        onChangeMapEngine={(next) => {
+          setMapEngine(next);
+          setLayerPanelOpen(false);
+        }}
+      />
+
       {/*
-        지도 컨트롤 — 3D/2D 전환, 각도·나침반, 내 위치, 확대·축소.
-        모바일에서는 하단 카드/시트가 없을 때 오른손 엄지 닿는 위치(하단 메뉴 바로 위)에 두고,
-        바텀시트나 상세 카드가 열리면 지도가 보이는 위쪽 우측으로 자연스럽게 올린다.
+        우측 3D 카메라 컨트롤 — 조명, 기울기 각도, 정북 나침반, 내 동네/위치, 확대·축소.
       */}
       <div
-        className={`absolute right-3 z-20 flex flex-col gap-2 sm:bottom-auto sm:top-[76px] sm:gap-2.5 ${
+        className={`absolute right-3 z-20 flex flex-col gap-2 sm:bottom-auto sm:top-[122px] sm:gap-2.5 ${
           !bottomCard && !sheetOpen
-            ? "bottom-[calc(var(--dock-h)+14px)]"
-            : "top-[calc(114px+env(safe-area-inset-top,0px))]"
+            ? "bottom-[calc(var(--dock-h)+56px)]"
+            : "top-[calc(162px+env(safe-area-inset-top,0px))]"
         }`}
       >
-        <button
-          type="button"
-          onClick={() => {
-            setMapEngine((cur) => (cur === "3d" ? "2d" : "3d"));
-            setLayerPanelOpen(false);
-          }}
-          title={is3d ? "2D 카카오맵으로 전환" : "3D 입체 지도로 전환"}
-          aria-label={is3d ? "2D 지도로 전환" : "3D 지도로 전환"}
-          className={mapBtn}
-          style={
-            is3d
-              ? { background: "var(--brand-2)", color: "var(--ink)" }
-              : undefined
-          }
-        >
-          <span className="text-[13px] font-black tracking-tight">{is3d ? "3D" : "2D"}</span>
-        </button>
-        {is3d && (
+        {!is3d ? (
           <button
             type="button"
-            onClick={handleCyclePitch}
-            title="3D 시점 각도 전환 (평면 ↔ 조감 ↔ 스카이라인)"
-            aria-label="3D 시점 각도 전환"
+            onClick={() => setMapEngine("3d")}
+            title="3D 입체 지도로 돌아가기"
+            aria-label="3D 입체 지도로 돌아가기"
             className={mapBtn}
+            style={{ background: "var(--brand-2)", color: "var(--ink)" }}
           >
-            <span className="tnum text-[11.5px] font-extrabold leading-none">
-              {cameraPose.pitch}°
-            </span>
+            <span className="text-[13px] font-black tracking-tight">3D</span>
           </button>
-        )}
-        {is3d && Math.abs(cameraPose.bearing) > 3 && (
-          <button
-            type="button"
-            onClick={handleResetNorth}
-            title="정북 방향으로 맞추기"
-            aria-label="정북 방향으로 맞추기"
-            className={mapBtn}
-          >
-            <span
-              aria-hidden
-              className="inline-block text-[15px] font-black leading-none text-[var(--danger)] transition-transform duration-150"
-              style={{ transform: `rotate(${-cameraPose.bearing}deg)` }}
+        ) : (
+          <>
+            <button
+              type="button"
+              onClick={handleCycleMood}
+              title={`3D 조명 전환 (현재: ${MOOD_SPECS[resolvedMood].label})`}
+              aria-label="3D 조명 분위기 전환"
+              className={mapBtn}
             >
-              ▲
-            </span>
-          </button>
+              <span aria-hidden className="text-[1.15rem] leading-none">
+                {MOOD_SPECS[resolvedMood].emoji}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={handleCyclePitch}
+              title="3D 시점 각도 전환 (평면 0° ↔ 조감 52° ↔ 스카이라인 62°)"
+              aria-label="3D 시점 각도 전환"
+              className={mapBtn}
+            >
+              <span className="tnum text-[11.5px] font-extrabold leading-none">
+                {cameraPose.pitch}°
+              </span>
+            </button>
+            {Math.abs(cameraPose.bearing) > 3 && (
+              <button
+                type="button"
+                onClick={handleResetNorth}
+                title="정북 방향으로 맞추기"
+                aria-label="정북 방향으로 맞추기"
+                className={mapBtn}
+              >
+                <span
+                  aria-hidden
+                  className="inline-block text-[15px] font-black leading-none text-[var(--danger)] transition-transform duration-150"
+                  style={{ transform: `rotate(${-cameraPose.bearing}deg)` }}
+                >
+                  ▲
+                </span>
+              </button>
+            )}
+          </>
         )}
         {homeDong && (
           <button
@@ -1748,51 +1858,24 @@ export default function Dashboard({ appKey }: { appKey?: string }) {
         </button>
       </div>
 
-      {/*
-        오늘 공기 — 첫 화면에서 메뉴를 열지 않아도 보인다.
-        얼굴과 한마디가 먼저, 누르면 날씨·공기 메뉴가 열린다.
-        내용 카드·하단 카드·상단 추적/알림 배너가 떠 있을 때는 비켜 준다.
-      */}
-      {airGrade && !sheetOpen && !bottomCard && !tracked && !busAlert && !locNotice && !firedAlert && (
-        <button
-          type="button"
-          onClick={() => {
-            setSummaryWeatherTab("air");
-            toggleMode("weather");
-          }}
-          title="공기 자세히 보기"
-          className="glass press pop-in absolute left-3 top-[calc(114px+env(safe-area-inset-top,0px))] z-20 flex items-center gap-2 rounded-[var(--radius-lg)] py-2 pl-2.5 pr-3.5 text-left sm:top-[76px]"
-          style={{ background: AIR_STYLE[airGrade].tint, color: "#23201c" }}
-        >
-          <span aria-hidden className="text-[1.9rem] leading-none">
-            {AIR_STYLE[airGrade].emoji}
-          </span>
-          <span className="leading-tight">
-            <span className="block text-[length:var(--text-2xs)] font-bold opacity-75">
-              의왕 공기
-            </span>
-            <span className="block text-[length:var(--text-base)] font-extrabold">{airGrade}</span>
-          </span>
-        </button>
-      )}
-
-      {/* 3D 공공데이터 레이어 · 시점 · 화질 컨트롤 */}
-      {is3d && !sheetOpen && !bottomCard && (
-        <LayerControl3D
-          open={layerPanelOpen}
-          onToggleOpen={() => setLayerPanelOpen((o) => !o)}
-          layers={effectiveLayers}
-          onToggleLayer={toggleLayer3d}
-          dongMetric={dong3dMetric}
-          onChangeDongMetric={setDong3dMetric}
-          quality={quality3d}
-          onChangeQuality={setQuality3d}
-          onSelectPreset={handleSelectPreset}
-          counts={layerCounts3d}
-          offsetForAirBadge={
-            !!airGrade && !tracked && !busAlert && !locNotice && !firedAlert
-          }
-        />
+      {/* 둘러보기 3D 명소 퀵 투어 바 — 하단 메뉴 바로 위에서 1탭 3D 비행 */}
+      {is3d && !sheetOpen && !bottomCard && !activeDong && (
+        <div className="pointer-events-none absolute inset-x-3 bottom-[calc(var(--dock-h)+8px)] z-20 flex justify-center">
+          <div className="no-scrollbar pointer-events-auto flex max-w-full items-center gap-1.5 overflow-x-auto py-0.5">
+            {CAMERA_PRESETS.map((preset) => (
+              <button
+                key={preset.id}
+                type="button"
+                onClick={() => handleSelectPreset(preset)}
+                className="glass press flex h-9 shrink-0 items-center gap-1 rounded-[var(--radius-full)] px-3 text-[12px] font-extrabold text-[var(--text)]"
+                title={`${preset.label} 3D 시점으로 이동`}
+              >
+                <span aria-hidden>{preset.emoji}</span>
+                <span>{preset.label}</span>
+              </button>
+            ))}
+          </div>
+        </div>
       )}
 
       {/*

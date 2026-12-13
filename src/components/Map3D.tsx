@@ -21,12 +21,16 @@ import { industryGroup } from "@/lib/factories";
 import { UIWANG_STATION } from "@/lib/subway";
 import {
   DONG_METRIC_META,
+  MOOD_SPECS,
   isWebGLSupported,
   kakaoLevelToZoom,
+  resolveLightingMood,
   resolveQuality,
   zoomToKakaoLevel,
   type CameraPreset,
   type Dong3DMetric,
+  type FocusTarget3D,
+  type LightingMood,
   type PickedBuilding,
   type PublicLayerState,
   type QualityTier,
@@ -376,10 +380,12 @@ export interface Map3DProps {
   activeLayers: PublicLayerState;
   dong3dMetric: Dong3DMetric;
   quality: QualityTier;
+  lightingMood: LightingMood;
   airGrade: AirGrade | null;
   weatherPrecip: string | null;
   cameraPreset: { preset: CameraPreset; seq: number } | null;
   cameraCommand: { kind: "pitch" | "resetNorth"; value?: number; seq: number } | null;
+  focusTarget: FocusTarget3D | null;
   pickedBuilding: PickedBuilding | null;
   onSelectPlace: (p: Place) => void;
   onSelectMedical?: (m: MedicalPlace) => void;
@@ -436,10 +442,12 @@ export default function Map3D(props: Map3DProps) {
     activeLayers,
     dong3dMetric,
     quality,
+    lightingMood,
     airGrade,
     weatherPrecip,
     cameraPreset,
     cameraCommand,
+    focusTarget,
     pickedBuilding,
   } = props;
 
@@ -549,6 +557,7 @@ export default function Map3D(props: Map3DProps) {
           map.addSource("dong-polys-src", { type: "geojson", data: emptyFC() });
           map.addSource("dong-labels-src", { type: "geojson", data: emptyFC() });
           map.addSource("picked-building-src", { type: "geojson", data: emptyFC() });
+          map.addSource("hover-building-src", { type: "geojson", data: emptyFC() });
           map.addSource("traffic-src", { type: "geojson", data: emptyFC() });
           map.addSource("tracked-route-src", { type: "geojson", data: emptyFC() });
           map.addSource("stops-src", { type: "geojson", data: emptyFC() });
@@ -585,6 +594,44 @@ export default function Map3D(props: Map3DProps) {
           const beforeBuildings = map.getLayer("uiwang-buildings-3d")
             ? "uiwang-buildings-3d"
             : undefined;
+
+          // ── 시간대 분위기 지면 베일 (노을·야경 시 지면을 자연스럽게 어둡혀 3D 건물·데이터 레이어 강조) ──
+          map.addSource("uiwang-world-src", {
+            type: "geojson",
+            data: {
+              type: "FeatureCollection",
+              features: [
+                {
+                  type: "Feature",
+                  properties: {},
+                  geometry: {
+                    type: "Polygon",
+                    coordinates: [
+                      [
+                        [124, 34],
+                        [131, 34],
+                        [131, 40],
+                        [124, 40],
+                        [124, 34],
+                      ],
+                    ],
+                  },
+                },
+              ],
+            },
+          });
+          map.addLayer(
+            {
+              id: "uiwang-mood-veil",
+              type: "fill",
+              source: "uiwang-world-src",
+              paint: {
+                "fill-color": "#0b1324",
+                "fill-opacity": 0,
+              },
+            },
+            beforeBuildings,
+          );
 
           // ── 시 경계 바깥 음영 & 의왕시 외곽선 ──
           map.addLayer(
@@ -688,7 +735,18 @@ export default function Map3D(props: Map3DProps) {
             },
           });
 
-          // ── 클릭된 3D 건물 강조 하이라이트 ──
+          // ── 호버·클릭된 3D 건물 강조 하이라이트 ──
+          map.addLayer({
+            id: "uiwang-building-hover",
+            type: "fill-extrusion",
+            source: "hover-building-src",
+            paint: {
+              "fill-extrusion-color": "#ffad5c",
+              "fill-extrusion-base": ["coalesce", ["get", "minHeight"], 0],
+              "fill-extrusion-height": ["coalesce", ["get", "height"], 11],
+              "fill-extrusion-opacity": 0.45,
+            },
+          });
           map.addLayer({
             id: "uiwang-building-picked",
             type: "fill-extrusion",
@@ -1168,11 +1226,56 @@ export default function Map3D(props: Map3DProps) {
             "dong-3d-prism",
           ];
 
+          const finePointer =
+            typeof window !== "undefined" && window.matchMedia?.("(pointer: fine)").matches;
+          let lastHoverId: string | number | null = null;
+          let lastHoverCheck = 0;
+
           map.on("mousemove", (e) => {
             if (!map) return;
+            const nowMs = performance.now();
+            if (nowMs - lastHoverCheck < 50) return;
+            lastHoverCheck = nowMs;
+
             const existing = interactiveLayers.filter((id) => map!.getLayer(id));
             const hits = map.queryRenderedFeatures(e.point, { layers: existing });
             map.getCanvas().style.cursor = hits.length > 0 ? "pointer" : "";
+
+            if (!finePointer) return;
+            const hoverSrc = map.getSource("hover-building-src") as GeoJSONSource | undefined;
+            if (!hoverSrc) return;
+            const top = hits[0];
+            if (
+              top &&
+              top.layer.id === "uiwang-buildings-3d" &&
+              (top.geometry.type === "Polygon" || top.geometry.type === "MultiPolygon")
+            ) {
+              const fid =
+                top.id ??
+                `${e.lngLat.lat.toFixed(4)},${e.lngLat.lng.toFixed(4)}`;
+              if (fid !== lastHoverId) {
+                lastHoverId = fid;
+                const propsObj = (top.properties ?? {}) as Record<string, unknown>;
+                const h = Number(propsObj.render_height ?? propsObj.height);
+                const minH = Number(propsObj.render_min_height ?? propsObj.min_height);
+                hoverSrc.setData({
+                  type: "FeatureCollection",
+                  features: [
+                    {
+                      type: "Feature",
+                      properties: {
+                        height: (Number.isFinite(h) && h > 0 ? h : 10) + 0.4,
+                        minHeight: Number.isFinite(minH) && minH >= 0 ? minH : 0,
+                      },
+                      geometry: top.geometry,
+                    },
+                  ],
+                });
+              }
+            } else if (lastHoverId !== null) {
+              lastHoverId = null;
+              hoverSrc.setData(emptyFC());
+            }
           });
 
           map.on("click", (e) => {
@@ -1378,12 +1481,13 @@ export default function Map3D(props: Map3DProps) {
     };
   }, []);
 
-  // ── 2. 품질·지형·대기·3D 건물 레이어 가시성 동기화 ─────────────────
+  // ── 2. 품질·조명·지형·대기·3D 건물 레이어 가시성 동기화 ───────────
   const applyQualityAndEnv = () => {
     const map = mapRef.current;
     if (!map || !readyRef.current) return;
     const p = latestRef.current;
     const spec = resolveQuality(p.quality);
+    const moodSpec = MOOD_SPECS[resolveLightingMood(p.lightingMood)];
 
     // 1) PixelRatio 동적 조정 (성능 최적화)
     const targetPr = Math.min(window.devicePixelRatio || 1, spec.maxPixelRatio);
@@ -1391,7 +1495,15 @@ export default function Map3D(props: Map3DProps) {
       map.setPixelRatio(targetPr);
     }
 
-    // 2) 3D 건물 가시성 및 줌 임계값 조정
+    // 2) 방향광 (낮·노을·야경 조명)
+    map.setLight({
+      anchor: "viewport",
+      color: moodSpec.lightColor,
+      intensity: moodSpec.lightIntensity,
+      position: moodSpec.lightPosition,
+    });
+
+    // 3) 3D 건물 가시성 · 줌 임계값 · 조명별 건축 팔레트
     if (map.getLayer("uiwang-buildings-3d")) {
       map.setLayoutProperty(
         "uiwang-buildings-3d",
@@ -1409,13 +1521,34 @@ export default function Map3D(props: Map3DProps) {
         ["coalesce", ["get", "render_height"], 10],
       ];
       map.setPaintProperty("uiwang-buildings-3d", "fill-extrusion-height", hExpr);
+      const [c0, c1, c2, c3, c4] = moodSpec.buildingColors;
+      const colorExpr: ExpressionSpecification = [
+        "interpolate",
+        ["linear"],
+        ["coalesce", ["get", "render_height"], 10],
+        0,
+        c0,
+        10,
+        c1,
+        22,
+        c2,
+        42,
+        c3,
+        70,
+        c4,
+      ];
+      map.setPaintProperty("uiwang-buildings-3d", "fill-extrusion-color", colorExpr);
+    }
+    if (map.getLayer("building")) {
+      map.setPaintProperty("building", "fill-color", moodSpec.footprintFill);
+      map.setPaintProperty("building", "fill-outline-color", moodSpec.footprintOutline);
     }
 
-    // 3) 산악 3D 지형(Terrain) & 음영(Hillshade)
+    // 4) 산악 3D 지형(Terrain) & 음영(Hillshade)
     const terrainOn = p.activeLayers.terrain && spec.terrain;
     const currentTerrain = map.getTerrain();
     if (terrainOn && !currentTerrain) {
-      map.setTerrain({ source: "terrain-dem", exaggeration: 1.32 });
+      map.setTerrain({ source: "terrain-dem", exaggeration: 1.35 });
     } else if (!terrainOn && currentTerrain) {
       map.setTerrain(null);
     }
@@ -1426,20 +1559,24 @@ export default function Map3D(props: Map3DProps) {
         "visibility",
         p.activeLayers.terrain && spec.hillshade ? "visible" : "none",
       );
+      map.setPaintProperty("uiwang-hillshade", "hillshade-highlight-color", moodSpec.hillshadeHighlight);
+      map.setPaintProperty("uiwang-hillshade", "hillshade-shadow-color", moodSpec.hillshadeShadow);
+      map.setPaintProperty("uiwang-hillshade", "hillshade-accent-color", moodSpec.hillshadeAccent);
     }
 
-    // 4) 실시간 날씨·미세먼지를 반영한 대기 스카이 톤
+    // 5) 실시간 날씨·미세먼지·시간대 조명을 반영한 대기 스카이 톤
     try {
       if (spec.sky) {
-        const badAir = p.airGrade === "나쁨" || p.airGrade === "매우나쁨";
-        const rainy = !!p.weatherPrecip && p.weatherPrecip !== "없음";
+        const isDay = moodSpec.id === "day";
+        const badAir = isDay && (p.airGrade === "나쁨" || p.airGrade === "매우나쁨");
+        const rainy = isDay && !!p.weatherPrecip && p.weatherPrecip !== "없음";
         map.setSky({
-          "sky-color": rainy ? "#8fa1b3" : badAir ? "#c9b89c" : "#7cb8eb",
-          "horizon-color": rainy ? "#cfd8e3" : badAir ? "#e8d6b9" : "#eef6ff",
-          "fog-color": rainy ? "#d8e0e8" : badAir ? "#ede0cb" : "#f5f8fc",
-          "sky-horizon-blend": 0.6,
-          "horizon-fog-blend": 0.7,
-          "fog-ground-blend": 0.85,
+          "sky-color": rainy ? "#8fa1b3" : badAir ? "#c9b89c" : moodSpec.skyColor,
+          "horizon-color": rainy ? "#cfd8e3" : badAir ? "#e8d6b9" : moodSpec.horizonColor,
+          "fog-color": rainy ? "#d8e0e8" : badAir ? "#ede0cb" : moodSpec.fogColor,
+          "sky-horizon-blend": 0.62,
+          "horizon-fog-blend": 0.72,
+          "fog-ground-blend": moodSpec.id === "night" ? 0.55 : 0.85,
         });
       } else {
         map.setSky({ "atmosphere-blend": 0 });
@@ -1448,9 +1585,26 @@ export default function Map3D(props: Map3DProps) {
       /* 구형 WebGL 컨텍스트에서 스카이 미지원 시 무시 */
     }
 
-    // 5) 시 경계 바깥 음영
+    // 6) 시간대 지면 베일 및 시 경계 바깥 음영
+    if (map.getLayer("uiwang-mood-veil")) {
+      map.setPaintProperty(
+        "uiwang-mood-veil",
+        "fill-color",
+        moodSpec.id === "sunset" ? "#8c421d" : "#0b1324",
+      );
+      map.setPaintProperty(
+        "uiwang-mood-veil",
+        "fill-opacity",
+        moodSpec.id === "night" ? 0.62 : moodSpec.id === "sunset" ? 0.14 : 0,
+      );
+    }
     if (map.getLayer("uiwang-mask-fill")) {
-      map.setPaintProperty("uiwang-mask-fill", "fill-opacity", p.dimOutside ? 0.14 : 0.05);
+      map.setPaintProperty("uiwang-mask-fill", "fill-color", moodSpec.maskColor);
+      map.setPaintProperty(
+        "uiwang-mask-fill",
+        "fill-opacity",
+        p.dimOutside ? moodSpec.maskOpacityDim : moodSpec.maskOpacitySoft,
+      );
     }
   };
 
@@ -1908,13 +2062,14 @@ export default function Map3D(props: Map3DProps) {
     }
   };
 
-  // 품질·환경·레이어 가시성 변경 반영
+  // 품질·조명·환경·레이어 가시성 변경 반영
   useEffect(() => {
     if (!mapReady) return;
     applyQualityAndEnv();
   }, [
     mapReady,
     quality,
+    lightingMood,
     activeLayers.buildings,
     activeLayers.terrain,
     airGrade,
@@ -1959,7 +2114,14 @@ export default function Map3D(props: Map3DProps) {
     syncBuses();
   }, [mapReady, busPositions, busPaths, activeLayers.transit]);
 
-  // ── 5. 외부 카메라 이동 명령 동기화 (center / level / fitBounds / preset / angle) ──
+  // ── 5. 외부 카메라 이동 명령 동기화 (center / level / fitBounds / focusTarget / preset / angle) ──
+  const viewPadding = () => ({
+    top: 122,
+    left: sheetRef.current && window.innerWidth >= 640 ? 420 : 32,
+    right: 64,
+    bottom: sheetRef.current && window.innerWidth < 640 ? 280 : 120,
+  });
+
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !readyRef.current) return;
@@ -1982,17 +2144,15 @@ export default function Map3D(props: Map3DProps) {
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !readyRef.current || !fitBounds) return;
-    const padRight = sheetRef.current && window.innerWidth >= 640 ? 410 : 40;
-    const padBottom = sheetRef.current && window.innerWidth < 640 ? 280 : 120;
     map.fitBounds(
       [
         [fitBounds.minLng, fitBounds.minLat],
         [fitBounds.maxLng, fitBounds.maxLat],
       ],
       {
-        padding: { top: 96, left: 40, right: padRight, bottom: padBottom },
+        padding: viewPadding(),
         maxZoom: 16.4,
-        duration: 620,
+        duration: 650,
       },
     );
     map.once("moveend", () => {
@@ -2005,6 +2165,26 @@ export default function Map3D(props: Map3DProps) {
 
   useEffect(() => {
     const map = mapRef.current;
+    if (!map || !readyRef.current || !focusTarget) return;
+    const targetPitch = focusTarget.pitch ?? Math.max(52, Math.round(map.getPitch()));
+    map.flyTo({
+      center: [focusTarget.lng, focusTarget.lat],
+      zoom: focusTarget.zoom,
+      pitch: targetPitch,
+      padding: viewPadding(),
+      duration: 780,
+      essential: true,
+    });
+    map.once("moveend", () => {
+      const c = map.getCenter();
+      const lv = zoomToKakaoLevel(map.getZoom());
+      ownViewRef.current = { lat: c.lat, lng: c.lng, level: lv };
+      latestRef.current.onViewFitted({ lat: c.lat, lng: c.lng }, lv);
+    });
+  }, [focusTarget]);
+
+  useEffect(() => {
+    const map = mapRef.current;
     if (!map || !readyRef.current || !cameraPreset) return;
     const { preset } = cameraPreset;
     map.flyTo({
@@ -2012,7 +2192,8 @@ export default function Map3D(props: Map3DProps) {
       zoom: preset.zoom,
       pitch: preset.pitch,
       bearing: preset.bearing,
-      duration: 1100,
+      padding: viewPadding(),
+      duration: 1050,
       essential: true,
     });
   }, [cameraPreset]);
