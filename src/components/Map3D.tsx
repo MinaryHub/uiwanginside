@@ -240,12 +240,13 @@ async function loadBaseStyle(): Promise<StyleSpecification> {
   }
 
   // SRTM 고도 타일(AWS Terrarium) — 청계산·백운산·모락산·광교산 실측 지형
+  // maxzoom 12(원본 ~30m 해상도)로 제한해 도심 지붕 위 거친 DEM 계단 노이즈를 방지한다
   cloned.sources["terrain-dem"] = {
     type: "raster-dem",
     tiles: [TERRARIUM_TILES],
     encoding: "terrarium",
     tileSize: 256,
-    maxzoom: 14,
+    maxzoom: 12,
   };
 
   // 산악 음영(hillshade)은 도로·건물 아래에 깔아 지형 기복이 조각처럼 또렷이 비치게 한다
@@ -257,7 +258,7 @@ async function loadBaseStyle(): Promise<StyleSpecification> {
     type: "hillshade",
     source: "terrain-dem",
     paint: {
-      "hillshade-exaggeration": 0.56,
+      "hillshade-exaggeration": 0.62,
       "hillshade-illumination-anchor": "map",
       "hillshade-illumination-direction": 315,
       "hillshade-highlight-color": "#fffdf5",
@@ -271,8 +272,16 @@ async function loadBaseStyle(): Promise<StyleSpecification> {
     cloned.layers.push(hillshadeLayer);
   }
 
-  // 높이별 건축 3D 익스트루전 레이어 (심볼 라벨 바로 아래에 삽입해 지명이 가리지 않게 함)
-  const firstSymbolIdx = cloned.layers.findIndex((l) => l.type === "symbol");
+  // 높이별 건축 3D 익스트루전 레이어.
+  // OpenFreeMap 스타일에는 road_one_way_arrow(symbol) 뒤에 교량·2D 건물 풋프린트(building)·경계선(line)이
+  // 이어진다. 반드시 모든 바닥 fill/line 레이어보다 뒤에 배치해야 3D 지형(RTT) 패스가 3D 건물을 덮지 않는다.
+  let lastGroundIdx = -1;
+  for (let i = 0; i < cloned.layers.length; i++) {
+    const t = cloned.layers[i].type;
+    if (t === "background" || t === "fill" || t === "line" || t === "raster" || t === "hillshade") {
+      lastGroundIdx = i;
+    }
+  }
   const building3dLayer: StyleSpecification["layers"][number] = {
     id: "uiwang-buildings-3d",
     type: "fill-extrusion",
@@ -313,23 +322,16 @@ async function loadBaseStyle(): Promise<StyleSpecification> {
         12.0,
         0,
         13.0,
-        ["coalesce", ["get", "render_height"], 10],
+        ["max", ["coalesce", ["get", "render_height"], 10], 8],
       ],
-      "fill-extrusion-opacity": [
-        "interpolate",
-        ["linear"],
-        ["zoom"],
-        12.0,
-        0.52,
-        13.0,
-        0.96,
-      ],
+      // 불투명(1) 단일 패스 깊이 쓰기로 지형과 반투명 겹침(bleed-through)을 제거하고 GPU 성능도 향상
+      "fill-extrusion-opacity": 1,
       "fill-extrusion-vertical-gradient": true,
     },
   };
 
-  if (firstSymbolIdx >= 0) {
-    cloned.layers.splice(firstSymbolIdx, 0, building3dLayer);
+  if (lastGroundIdx >= 0) {
+    cloned.layers.splice(lastGroundIdx + 1, 0, building3dLayer);
   } else {
     cloned.layers.push(building3dLayer);
   }
@@ -829,18 +831,21 @@ export default function Map3D(props: Map3DProps) {
             beforeBuildings,
           );
 
-          // 고층 건물에 가리지 않도록 건물 레이어 위에도 얇은 발광 시 경계 보조선을 얹는다
-          map.addLayer({
-            id: "uiwang-border-top-accent",
-            type: "line",
-            source: "uiwang-border-src",
-            layout: { "line-join": "round", "line-cap": "round" },
-            paint: {
-              "line-color": "#ff6b1a",
-              "line-width": ["interpolate", ["linear"], ["zoom"], 10, 1.6, 15, 2.6],
-              "line-opacity": 0.78,
+          // 시 경계 상단 하이라이트 라인 (3D 건물 아래 지형 패스에 포함시켜 지형 RTT가 건물을 덮지 않도록 함)
+          map.addLayer(
+            {
+              id: "uiwang-border-top-accent",
+              type: "line",
+              source: "uiwang-border-src",
+              layout: { "line-join": "round", "line-cap": "round" },
+              paint: {
+                "line-color": "#ff6b1a",
+                "line-width": ["interpolate", ["linear"], ["zoom"], 10, 1.8, 15, 2.8],
+                "line-opacity": 0.9,
+              },
             },
-          });
+            beforeBuildings,
+          );
 
           // ── 6개 행정동 경계 & 3D 프리즘 ──
           map.addLayer(
@@ -2021,7 +2026,13 @@ export default function Map3D(props: Map3DProps) {
       position: moodSpec.lightPosition,
     });
 
+    const terrainOn = p.activeLayers.terrain && spec.terrain;
+    const terrainLiftM = terrainOn ? 3.5 : 0;
+
     // 3) 3D 건물 가시성 · 줌 임계값 · 조명별 건축 팔레트
+    // MapLibre 는 건물 중심점(centroid) 고도 하나를 기준으로 지붕 높이를 계산한다.
+    // 경사면 넓은 건물(시청·도서관·학교 등)이 오르막 지형에 파묻히지 않도록
+    // 3D 지형 활성 시 지붕 여유고(+3.5m)를 두고 바닥 base=0 으로 -10m 스커트를 유지한다.
     if (map.getLayer("uiwang-buildings-3d")) {
       map.setLayoutProperty(
         "uiwang-buildings-3d",
@@ -2029,6 +2040,10 @@ export default function Map3D(props: Map3DProps) {
         p.activeLayers.buildings ? "visible" : "none",
       );
       map.setLayerZoomRange("uiwang-buildings-3d", spec.buildingMinZoom, 24);
+      const targetHeight: ExpressionSpecification =
+        terrainLiftM > 0
+          ? ["+", ["max", ["coalesce", ["get", "render_height"], 10], 8], terrainLiftM]
+          : ["max", ["coalesce", ["get", "render_height"], 10], 6];
       const hExpr: ExpressionSpecification = [
         "interpolate",
         ["linear"],
@@ -2036,9 +2051,24 @@ export default function Map3D(props: Map3DProps) {
         spec.buildingMinZoom,
         0,
         spec.buildingFadeZoom,
-        ["coalesce", ["get", "render_height"], 10],
+        targetHeight,
       ];
       map.setPaintProperty("uiwang-buildings-3d", "fill-extrusion-height", hExpr);
+      map.setPaintProperty(
+        "uiwang-buildings-3d",
+        "fill-extrusion-base",
+        terrainOn
+          ? 0
+          : [
+              "interpolate",
+              ["linear"],
+              ["zoom"],
+              spec.buildingMinZoom,
+              0,
+              spec.buildingFadeZoom,
+              ["coalesce", ["get", "render_min_height"], 0],
+            ],
+      );
       const [c0, c1, c2, c3, c4] = moodSpec.buildingColors;
       const colorExpr: ExpressionSpecification = [
         "interpolate",
@@ -2057,6 +2087,34 @@ export default function Map3D(props: Map3DProps) {
       ];
       map.setPaintProperty("uiwang-buildings-3d", "fill-extrusion-color", colorExpr);
     }
+    if (map.getLayer("uiwang-building-hover")) {
+      map.setPaintProperty(
+        "uiwang-building-hover",
+        "fill-extrusion-height",
+        terrainLiftM > 0
+          ? ["+", ["max", ["coalesce", ["get", "height"], 11], 8], terrainLiftM + 0.4]
+          : ["coalesce", ["get", "height"], 11],
+      );
+      map.setPaintProperty(
+        "uiwang-building-hover",
+        "fill-extrusion-base",
+        terrainOn ? 0 : ["coalesce", ["get", "minHeight"], 0],
+      );
+    }
+    if (map.getLayer("uiwang-building-picked")) {
+      map.setPaintProperty(
+        "uiwang-building-picked",
+        "fill-extrusion-height",
+        terrainLiftM > 0
+          ? ["+", ["max", ["coalesce", ["get", "height"], 12], 8], terrainLiftM + 0.6]
+          : ["coalesce", ["get", "height"], 12],
+      );
+      map.setPaintProperty(
+        "uiwang-building-picked",
+        "fill-extrusion-base",
+        terrainOn ? 0 : ["coalesce", ["get", "minHeight"], 0],
+      );
+    }
     if (map.getLayer("building")) {
       map.setPaintProperty("building", "fill-color", moodSpec.footprintFill);
       map.setPaintProperty("building", "fill-outline-color", moodSpec.footprintOutline);
@@ -2070,10 +2128,10 @@ export default function Map3D(props: Map3DProps) {
     }
 
     // 4) 산악 3D 지형(Terrain) & 음영(Hillshade)
-    const terrainOn = p.activeLayers.terrain && spec.terrain;
+    // 과도한 과장(1.45)은 경사면 건물을 파묻으므로 0.85 로 자연스러운 산악 입체감과 건물 정합을 균형 있게 유지
     const currentTerrain = map.getTerrain();
     if (terrainOn && !currentTerrain) {
-      map.setTerrain({ source: "terrain-dem", exaggeration: 1.45 });
+      map.setTerrain({ source: "terrain-dem", exaggeration: 0.85 });
     } else if (!terrainOn && currentTerrain) {
       map.setTerrain(null);
     }
