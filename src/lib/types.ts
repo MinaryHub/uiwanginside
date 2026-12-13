@@ -187,6 +187,13 @@ export interface BusPosition {
   lng: number;
   /** 정류소 순번 기반 주행 방위각 (도, 0=북·시계방향) */
   heading?: number | null;
+  /** GBIS 차량 상태 코드 (0=통과, 1=정류소 도착, 2=정류소 출발·운행중) */
+  stateCd?: number | null;
+  /** 다음 정류소 좌표 (실시간 전방 보정 상한 계산용) */
+  nextLat?: number | null;
+  nextLng?: number | null;
+  /** 현재 정류소 → 다음 정류소 간격 (m) */
+  stopGapM?: number | null;
   /** 혼잡도 1=여유 2=보통 3=혼잡 4=매우혼잡. GBIS 만 제공 */
   crowded?: number | null;
   remainSeats?: number | null;
@@ -205,6 +212,8 @@ export interface BusPositionsPayload {
   source: "gbis" | "tago";
   /** 운행 중이지만 좌표를 못 구한 대수 (수도권 밖 구간) */
   unresolved: number;
+  /** 상류 API 에서 실제 관측·수신한 시각 (Unix ms — 실시간 위치 지연 보정용) */
+  observedAt?: number;
   updatedAt: string;
 }
 
@@ -215,6 +224,8 @@ export interface BusFleetPayload {
   totalRoutes?: number;
   /** 의왕 경계 내부 실시간 운행 버스 총 대수 */
   totalBuses?: number;
+  /** 스냅샷 실제 관측 시각 (Unix ms) */
+  observedAt?: number;
   updatedAt: string;
 }
 
