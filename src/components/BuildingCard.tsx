@@ -88,7 +88,7 @@ export default function BuildingCard({
         <div className="rounded-[var(--radius)] bg-[var(--surface-2)] px-2.5 py-2 text-center">
           <div className="text-[11px] font-bold text-[var(--text-faint)]">지반 고도</div>
           <div className="tnum mt-0.5 text-[length:var(--text-base)] font-extrabold">
-            {building.elevationM != null ? `해발 ${Math.round(building.elevationM)}m` : "—"}
+            {building.elevationM != null ? `해발 ${Math.round(building.elevationM)}m` : "미상"}
           </div>
         </div>
       </div>

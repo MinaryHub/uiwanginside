@@ -597,12 +597,13 @@ function DashboardInner({ appKey }: { appKey?: string }) {
     busLayerActive && !tracked ? "/api/bus-positions?all=1" : null,
     swrFetcher,
     {
-      refreshInterval: 30_000,
+      refreshInterval: 22_000,
       keepPreviousData: true,
       refreshWhenHidden: false,
-      revalidateOnFocus: false,
+      revalidateOnFocus: true,
+      focusThrottleInterval: 15_000,
       revalidateOnReconnect: true,
-      dedupingInterval: 15_000,
+      dedupingInterval: 10_000,
     },
   );
 

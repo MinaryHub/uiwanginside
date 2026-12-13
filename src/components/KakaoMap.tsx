@@ -8,13 +8,22 @@ import { LEVEL_COLOR, type TrafficLevel, type TrafficSegment } from "@/lib/traff
 import "leaflet/dist/leaflet.css";
 import {
   collapseCenterlineForDisplay,
+  distM,
   planRun,
   snapWithHeading,
   walk,
+  type LatLng,
   type PathAnchor,
   type PathRun,
   type RouteSegments,
 } from "@/lib/busPath";
+import {
+  catchupDurationMs,
+  computeCalibratedBusPos,
+  defaultBusSpeedMps,
+  resolveObservedAtMs,
+  updateBusSpeedEma,
+} from "@/lib/busCalibration";
 import type { Cctv } from "@/lib/cctvTypes";
 import type {
   Place,
@@ -28,21 +37,6 @@ import type {
   LibraryItem,
 } from "@/lib/types";
 
-/**
- * 버스를 두 관측 지점 사이로 옮기는 데 쓰는 시간.
- *
- * 예전에는 16초로 고정했다 (GBIS 갱신 주기). 그런데 GBIS 가 주는 것은
- * GPS 가 아니라 "몇 번째 정류소에 있다" 이고, 버스가 정류소를 옮기는
- * 간격은 30초~1분이 흔하다. 16초 만에 도착해 놓고 한참 서 있다가 다시
- * 튀어 나가, 가다 서다를 되풀이했다.
- *
- * 이제 버스마다 실제로 정류소를 옮긴 간격을 재어 그만큼에 걸쳐 움직인다.
- * 다음 관측이 올 즈음 닿으므로 멈추지 않고 이어 간다. 처음 한 번은 잴 수
- * 없어 기본값을 쓴다.
- */
-const BUS_TWEEN_DEFAULT_MS = 20_000;
-const BUS_TWEEN_MIN_MS = 8_000;
-const BUS_TWEEN_MAX_MS = 60_000;
 /** 사라질 때 흐려지는 시간 */
 const BUS_FADE_MS = 400;
 
@@ -488,6 +482,7 @@ export default function KakaoMap({
    * 버스는 차량번호로 들고 있는다. 갱신마다 지웠다 만들면 방금 지나간
    * 위치를 이어 붙일 수 없고, 마커가 깜빡인다.
    */
+  const busPathsRef = useRef(busPaths);
   const busMarks = useRef(
     new Map<
       string,
@@ -495,31 +490,34 @@ export default function KakaoMap({
         ov: kakao.maps.CustomOverlay;
         routeId: string;
         routeName: string;
+        category?: "city" | "village" | "express" | "airport";
         /** 이번 구간의 출발점 — 새 관측이 왔을 때 화면에 있던 자리 */
         from: { lat: number; lng: number };
-        /** 방금 관측된 위치 */
+        /** 지연 보정 목표 위치 */
         to: { lat: number; lng: number };
+        /** 확인된 정류소 도로 스냅 좌표 */
+        stopPos: LatLng;
+        stopAnchor: PathAnchor | null;
+        /** 상류 실제 관측 시각 (Unix ms) */
+        observedAtMs: number;
+        lastPollObsMs: number;
+        stallCount: number;
+        stateCd: number | null;
+        stopGapM: number | null;
+        speedMps: number;
+        preferredHeading: number | null;
         /** to 를 받은 시각 */
         at: number;
         /** 이번 구간에 걸리는 시간 (ms) */
         dur: number;
         /** 지금 화면에 그려진 자리 */
         shown: { lat: number; lng: number };
-        /** 이 버스가 정류소를 옮겨 다닌 간격 (지수평균, ms). 아직 모르면 null */
-        gap: number | null;
         /** 가는 쪽 (도, 북=0 시계방향). 아직 모르면 null */
         heading: number | null;
-        /**
-         * 가는 쪽을 마지막으로 잰 자리. 한 프레임에 0.2m 남짓 움직이므로
-         * 프레임끼리 비교하면 늘 너무 짧다 — 몇 미터 쌓인 뒤에 잰다.
-         */
+        /** 가는 쪽을 마지막으로 잰 자리 */
         headFrom: { lat: number; lng: number };
-        /** 구간 끝에 닿아 더 옮길 것이 없다 */
+        /** 추격 구간 완료 여부 (완료 후에는 실시간 속도로 도로 위를 부드럽게 전진) */
         done: boolean;
-        /**
-         * 노선 경로를 따라 걷는 구간. 경로가 없거나 붙이기가 어긋나면
-         * null 이고, 그때는 두 점을 직선으로 잇는다.
-         */
         run: PathRun | null;
         anchor: PathAnchor | null;
         sig: string;
@@ -1226,17 +1224,52 @@ export default function KakaoMap({
     const step = () => {
       const now = Date.now();
       let anyActive = false;
+      const paths = busPathsRef.current;
       for (const m of busMarks.current.values()) {
-        if (m.done) continue;
-        const raw = Math.min(1, (now - m.at) / m.dur);
-        const t = busEase(raw);
-        // 경로를 따라 걷는다. 붙이지 못한 구간만 직선으로 잇는다.
-        const [lat, lng] = m.run
-          ? walk(m.run, t)
-          : [
-              m.from.lat + (m.to.lat - m.from.lat) * t,
-              m.from.lng + (m.to.lng - m.from.lng) * t,
-            ];
+        let lat = m.shown.lat;
+        let lng = m.shown.lng;
+        if (!m.done) {
+          const raw = Math.min(1, (now - m.at) / m.dur);
+          const t = busEase(raw);
+          [lat, lng] = m.run
+            ? walk(m.run, t)
+            : [
+                m.from.lat + (m.to.lat - m.from.lat) * t,
+                m.from.lng + (m.to.lng - m.from.lng) * t,
+              ];
+          if (raw >= 1) {
+            m.done = true;
+            if (m.run) m.anchor = m.run.toAnchor;
+            if (paths[m.routeId]?.length && m.stopAnchor) anyActive = true;
+          } else {
+            anyActive = true;
+          }
+        } else {
+          const segs = paths[m.routeId];
+          if (segs && segs.length > 0 && m.stopAnchor) {
+            const cal = computeCalibratedBusPos({
+              segs,
+              stopPos: m.stopPos,
+              anchor: m.stopAnchor,
+              preferredHeading: m.preferredHeading,
+              observedAtMs: m.observedAtMs,
+              nowWallMs: now,
+              speedMps: m.speedMps,
+              stateCd: m.stateCd,
+              stopGapM: m.stopGapM,
+              stallCount: m.stallCount,
+            });
+            const stepForward =
+              distM(m.stopPos, cal.pos) >= distM(m.stopPos, [m.shown.lat, m.shown.lng]) - 1.5;
+            if (stepForward) {
+              lat = cal.pos[0];
+              lng = cal.pos[1];
+            }
+            if (!cal.saturated) anyActive = true;
+          } else {
+            continue;
+          }
+        }
 
         // 가는 쪽 — 6m 는 움직여야 잰다. 정류소 앞 미세한 떨림에 화살표가 돌지 않게
         const dy = (lat - m.headFrom.lat) * 111_000;
@@ -1253,8 +1286,6 @@ export default function KakaoMap({
 
         m.shown = { lat, lng };
         m.ov.setPosition(new window.kakao.maps.LatLng(lat, lng));
-        if (raw >= 1) m.done = true;
-        else anyActive = true;
       }
       busRaf.current = anyActive ? requestAnimationFrame(step) : null;
     };
@@ -1267,7 +1298,7 @@ export default function KakaoMap({
 
     // 이미 움직여야 할 버스가 있다면 즉시 시작
     for (const m of busMarks.current.values()) {
-      if (!m.done) {
+      if (!m.done || m.stopAnchor) {
         startBusLoopRef.current();
         break;
       }
@@ -1281,31 +1312,17 @@ export default function KakaoMap({
   }, [ready]);
 
   /**
-   * 운행 중인 버스.
-   *
-   * GBIS 는 16초에 한 번만 새 위치를 준다 (실측 15.7·15.9·15.7초).
-   * 그대로 찍으면 버스가 16초마다 뚝 뛴다. 관측된 두 지점 사이를 그
-   * 시간에 걸쳐 이어 움직인다.
-   *
-   * 지어내지 않기 위해 지키는 것들.
-   *  - 실제로 관측된 두 점 사이만 움직인다. 최신 지점을 지나 앞질러
-   *    가지 않는다 — 그건 없는 위치를 만드는 것이다.
-   *  - 처음 본 차량은 애니메이션 없이 그 자리에 놓는다. 이어 붙일
-   *    직전 위치가 없다.
-   *  - 16초에 2km 를 넘는 도약은 잇지 않고 건너뛴다. 차고지 회차나
-   *    자료 오류이고, 이으면 버스가 시내를 가로지르는 것처럼 보인다.
+   * 운행 중인 버스 (실시간 지연 보정 적용).
+   * 상류 관측 시각(observedAt)과 차량별 실측 이동 속도로 실제 도로 위 예상 위치를 보정하되,
+   * 다음 정류소 간격의 82% 앞에서 자연스럽게 감속·대기해 미확인 정류소를 넘지 않게 보호한다.
    */
   useEffect(() => {
+    busPathsRef.current = busPaths;
     if (!ready || !mapRef.current) return;
     const map = mapRef.current;
     const live = busMarks.current;
     const now = Date.now();
 
-    /*
-     * 자세히 보일지. 확대했거나, 화면에 버스가 한 대뿐일 때다.
-     * 노선 수가 아니라 버스 수로 센다 — 서버가 빈 노선도 돌려주므로
-     * 노선 수는 버스가 몇 대인지 말해주지 않는다.
-     */
     const buses = busPositions.reduce((n, r) => n + r.positions.length, 0);
     const detailed = level <= 3 || buses <= 1;
     const seen = new Set<string>();
@@ -1325,22 +1342,42 @@ export default function KakaoMap({
     };
 
     for (const r of busPositions) {
+      const segs = busPaths[r.routeId];
+      const hasSegs = Boolean(segs && segs.length > 0);
+      const routeObsMs = resolveObservedAtMs(r.observedAt, r.updatedAt, now);
+
       for (const b of r.positions) {
         const key = b.vehicleNo || `${r.routeId}:${b.nodeName}:${b.lat},${b.lng}`;
         seen.add(key);
         const label = r.routeName || "버스";
         const sig = `${detailed}|${label}|${b.crowded ?? ""}|${b.nodeName}`;
         const cur = live.get(key);
-
-        const segs = busPaths[r.routeId];
-        const hasSegs = Boolean(segs && segs.length > 0);
+        const stateCd = b.stateCd ?? null;
+        const stopGapM = b.stopGapM ?? null;
 
         if (!cur) {
           const snappedInit = hasSegs
             ? snapWithHeading(segs!, [b.lat, b.lng], b.heading)
             : null;
-          const initLat = snappedInit ? snappedInit.pos[0] : b.lat;
-          const initLng = snappedInit ? snappedInit.pos[1] : b.lng;
+          const stopPos: LatLng = snappedInit ? snappedInit.pos : [b.lat, b.lng];
+          const stopAnchor = snappedInit ? snappedInit.anchor : null;
+          const initSpeed = defaultBusSpeedMps(r.category);
+          const cal =
+            hasSegs && stopAnchor
+              ? computeCalibratedBusPos({
+                  segs: segs!,
+                  stopPos,
+                  anchor: stopAnchor,
+                  preferredHeading: b.heading,
+                  observedAtMs: routeObsMs,
+                  nowWallMs: now,
+                  speedMps: initSpeed,
+                  stateCd,
+                  stopGapM,
+                })
+              : null;
+          const initLat = cal ? cal.pos[0] : stopPos[0];
+          const initLng = cal ? cal.pos[1] : stopPos[1];
           const ov = new window.kakao.maps.CustomOverlay({
             position: new window.kakao.maps.LatLng(initLat, initLng),
             content: makeBusNode(key, label, b),
@@ -1353,51 +1390,91 @@ export default function KakaoMap({
             ov,
             routeId: r.routeId,
             routeName: label,
+            category: r.category,
             from: { lat: initLat, lng: initLng },
             to: { lat: initLat, lng: initLng },
+            stopPos,
+            stopAnchor,
+            observedAtMs: routeObsMs,
+            lastPollObsMs: routeObsMs,
+            stallCount: 0,
+            stateCd,
+            stopGapM,
+            speedMps: initSpeed,
+            preferredHeading: b.heading ?? null,
             at: now,
-            dur: BUS_TWEEN_DEFAULT_MS,
+            dur: 2_200,
             shown: { lat: initLat, lng: initLng },
-            gap: null,
-            heading: snappedInit ? snappedInit.heading : (b.heading ?? null),
+            heading: cal ? cal.heading : snappedInit ? snappedInit.heading : (b.heading ?? null),
             headFrom: { lat: initLat, lng: initLng },
             done: true,
             run: null,
-            anchor: snappedInit ? snappedInit.anchor : null,
+            anchor: stopAnchor,
             sig,
           });
+          if (hasSegs && stopAnchor) needsAnim = true;
           continue;
         }
 
         cur.routeId = r.routeId;
         cur.routeName = label;
+        cur.category = r.category ?? cur.category;
+        cur.stateCd = stateCd;
+        cur.stopGapM = stopGapM ?? cur.stopGapM;
+        if (b.heading != null) cur.preferredHeading = b.heading;
 
         const snapped = hasSegs
-          ? snapWithHeading(segs!, [b.lat, b.lng], b.heading, cur.anchor)
+          ? snapWithHeading(segs!, [b.lat, b.lng], cur.preferredHeading, cur.stopAnchor ?? cur.anchor)
           : null;
-        const nextLat = snapped ? snapped.pos[0] : b.lat;
-        const nextLng = snapped ? snapped.pos[1] : b.lng;
+        const newStopPos: LatLng = snapped ? snapped.pos : [b.lat, b.lng];
+        const newStopAnchor = snapped ? snapped.anchor : null;
 
-        // 같은 자리면 새 구간을 열지 않는다 — 정차 중인 버스가 떨지 않게
-        const moved = Math.hypot((nextLat - cur.to.lat) * 111_000, (nextLng - cur.to.lng) * 88_000) > 3;
+        const moved = distM(cur.stopPos, newStopPos) > 3;
         if (moved) {
-          const jump = Math.hypot((nextLat - cur.shown.lat) * 111_000, (nextLng - cur.shown.lng) * 88_000);
-          // 정류소를 옮긴 간격을 잰다. 너무 짧거나 긴 것(누락·정차 대기)은 버린다
-          const sample = now - cur.at;
-          if (sample >= 5_000 && sample <= 180_000) {
-            cur.gap = cur.gap === null ? sample : cur.gap * 0.6 + sample * 0.4;
-          }
-          cur.dur = Math.max(
-            BUS_TWEEN_MIN_MS,
-            Math.min(BUS_TWEEN_MAX_MS, cur.gap ?? BUS_TWEEN_DEFAULT_MS),
-          );
+          const dtObsSec = Math.max(1, (routeObsMs - cur.observedAtMs) / 1000);
+          const stopToStopRun =
+            hasSegs && cur.stopAnchor
+              ? planRun(segs!, cur.stopPos, newStopPos, {
+                  preferredHeading: cur.preferredHeading,
+                  prevAnchor: cur.stopAnchor,
+                })
+              : null;
+          const measuredRoadM = stopToStopRun
+            ? stopToStopRun.length
+            : distM(cur.stopPos, newStopPos);
+          cur.speedMps = updateBusSpeedEma(cur.speedMps, measuredRoadM, dtObsSec, cur.category);
+          cur.stopPos = newStopPos;
+          cur.stopAnchor = newStopAnchor;
+          cur.observedAtMs = routeObsMs;
+          cur.lastPollObsMs = routeObsMs;
+          cur.stallCount = 0;
+
+          const cal =
+            hasSegs && newStopAnchor
+              ? computeCalibratedBusPos({
+                  segs: segs!,
+                  stopPos: newStopPos,
+                  anchor: newStopAnchor,
+                  preferredHeading: cur.preferredHeading,
+                  observedAtMs: routeObsMs,
+                  nowWallMs: now,
+                  speedMps: cur.speedMps,
+                  stateCd,
+                  stopGapM: cur.stopGapM,
+                  stallCount: 0,
+                })
+              : null;
+          const nextLat = cal ? cal.pos[0] : newStopPos[0];
+          const nextLng = cal ? cal.pos[1] : newStopPos[1];
+          const jump = distM([cur.shown.lat, cur.shown.lng], [nextLat, nextLng]);
+
           cur.from = { ...cur.shown };
           cur.to = { lat: nextLat, lng: nextLng };
           cur.at = now;
 
           const run = hasSegs
             ? planRun(segs!, [cur.from.lat, cur.from.lng], [nextLat, nextLng], {
-                preferredHeading: b.heading,
+                preferredHeading: cur.preferredHeading,
                 prevAnchor: cur.anchor,
               })
             : null;
@@ -1405,29 +1482,47 @@ export default function KakaoMap({
           if (run) {
             cur.run = run;
             cur.anchor = run.toAnchor;
-            cur.done = false;
-            needsAnim = true;
-          } else if (jump <= 35) {
-            cur.run = null;
-            cur.anchor = snapped ? snapped.anchor : cur.anchor;
-            cur.dur = 2_500;
+            cur.dur = catchupDurationMs(run.length);
             cur.done = false;
             needsAnim = true;
           } else {
-            // 도로 연속 경로가 확인되지 않는 큰 이동(회차·경계 재진입 등)은 건물 위로 직선 비행시키지 않고 즉시 스냅
-            cur.run = null;
-            cur.anchor = snapped ? snapped.anchor : null;
-            cur.from = { lat: nextLat, lng: nextLng };
-            cur.shown = { lat: nextLat, lng: nextLng };
-            cur.headFrom = { lat: nextLat, lng: nextLng };
-            cur.heading = snapped ? snapped.heading : (b.heading ?? cur.heading);
-            cur.done = true;
-            cur.ov.setPosition(new window.kakao.maps.LatLng(nextLat, nextLng));
+            const revRun =
+              hasSegs && jump <= 95
+                ? planRun(segs!, [nextLat, nextLng], [cur.shown.lat, cur.shown.lng], {
+                    preferredHeading: cur.preferredHeading,
+                    prevAnchor: newStopAnchor,
+                  })
+                : null;
+            if (revRun && revRun.length <= 95) {
+              cur.run = null;
+              cur.anchor = newStopAnchor ?? cur.anchor;
+              cur.done = true;
+              needsAnim = true;
+            } else if (jump <= 35) {
+              cur.run = null;
+              cur.anchor = newStopAnchor ?? cur.anchor;
+              cur.dur = 2_000;
+              cur.done = false;
+              needsAnim = true;
+            } else {
+              cur.run = null;
+              cur.anchor = newStopAnchor;
+              cur.from = { lat: nextLat, lng: nextLng };
+              cur.shown = { lat: nextLat, lng: nextLng };
+              cur.headFrom = { lat: nextLat, lng: nextLng };
+              cur.heading = cal ? cal.heading : snapped ? snapped.heading : (b.heading ?? cur.heading);
+              cur.done = true;
+              cur.ov.setPosition(new window.kakao.maps.LatLng(nextLat, nextLng));
+              if (hasSegs && newStopAnchor) needsAnim = true;
+            }
           }
+        } else if (routeObsMs > cur.lastPollObsMs + 5_000) {
+          cur.lastPollObsMs = routeObsMs;
+          cur.stallCount = Math.min(6, cur.stallCount + 1);
+          if (hasSegs && cur.stopAnchor) needsAnim = true;
         }
         if (cur.sig !== sig) {
           const el = makeBusNode(key, label, b);
-          // 내용을 갈아도 가던 방향은 그대로 — 화살표가 매번 처음으로 돌아가지 않게
           aimArrow(el, cur.heading, false);
           el.style.animation = "none";
           cur.ov.setContent(el);

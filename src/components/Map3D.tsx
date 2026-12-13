@@ -17,7 +17,6 @@ import { DONG_POPULATION, density as calcDensity } from "@/lib/population";
 import { dongFor } from "@/lib/geo";
 import { LEVEL_COLOR, type TrafficSegment } from "@/lib/traffic";
 import {
-  advanceAlongPath,
   bearingDeg,
   collapseCenterlineForDisplay,
   distM,
@@ -55,6 +54,20 @@ import {
   type PublicLayerState,
   type QualityTier,
 } from "@/lib/map3d";
+import {
+  BUILDING_CAT_LABEL,
+  buildArchitecturalColorExpr,
+  buildRoofColorExpr,
+  loadUiwangBuildings3D,
+  type BuildingCatCode,
+} from "@/lib/buildings3d";
+import {
+  catchupDurationMs,
+  computeCalibratedBusPos,
+  defaultBusSpeedMps,
+  resolveObservedAtMs,
+  updateBusSpeedEma,
+} from "@/lib/busCalibration";
 import type { Cctv } from "@/lib/cctvTypes";
 import type { LandmarkItem } from "@/components/KakaoMap";
 import type {
@@ -75,10 +88,6 @@ import type {
 
 const OPENFREEMAP_STYLE_URL = "https://tiles.openfreemap.org/styles/liberty";
 const TERRARIUM_TILES = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png";
-
-const BUS_TWEEN_DEFAULT_MS = 14_000;
-const BUS_TWEEN_MIN_MS = 6_000;
-const BUS_TWEEN_MAX_MS = 60_000;
 
 function busEase(t: number): number {
   return 0.5 * t + 0.5 * (0.5 - 0.5 * Math.cos(Math.PI * t));
@@ -601,15 +610,28 @@ export default function Map3D(props: Map3DProps) {
         to: LatLng;
         rawTo: LatLng;
         shown: LatLng;
-        coastBase: LatLng;
+        /** 확인된 정류소 도로 스냅 좌표 (지연 보정 기준점) */
+        stopPos: LatLng;
+        /** 확인된 정류소 도로 앵커 */
+        stopAnchor: PathAnchor | null;
         heading: number;
         preferredHeading: number | null;
         anchor: PathAnchor | null;
         snappedToRoad: boolean;
+        /** 상류 관측 시각 (Unix ms) */
+        observedAtMs: number;
+        /** 직전 폴링에서 확인한 관측 시각 (같은 정류소 정체 판별용) */
+        lastPollObsMs: number;
+        /** 동일 정류소 연속 정체 횟수 */
+        stallCount: number;
+        /** GBIS 차량 상태 코드 (0=통과, 1=도착, 2=출발) */
+        stateCd: number | null;
+        /** 다음 정류소까지 간격 (m) */
+        stopGapM: number | null;
+        /** 차량별 실측 이동 속도 EMA (m/s) */
+        speedMps: number;
         at: number;
-        confirmedAt: number;
         dur: number;
-        gap: number | null;
         done: boolean;
         run: PathRun | null;
       }
@@ -641,6 +663,11 @@ export default function Map3D(props: Map3DProps) {
 
     (async () => {
       try {
+        // 스타일과 의왕시 전역 Overture 3D 건축물(5,800+동)을 병렬로 내려받아 초기 로딩 지연을 없앤다
+        const overturePromise = loadUiwangBuildings3D().catch((err) => {
+          console.warn("[Map3D] Overture 3D 건물 데이터 로드 생략(기본 OSM 유지):", err);
+          return null;
+        });
         const style = await loadBaseStyle();
         if (cancelled || !containerRef.current) return;
 
@@ -671,7 +698,7 @@ export default function Map3D(props: Map3DProps) {
         mlMap.addControl(
           new maplibregl.AttributionControl({
             compact: true,
-            customAttribution: "의왕시 공공데이터 · OpenFreeMap · OSM · SRTM",
+            customAttribution: "의왕시 공공데이터 · Overture Maps · OpenFreeMap · OSM · SRTM",
           }),
           "bottom-left",
         );
@@ -687,12 +714,24 @@ export default function Map3D(props: Map3DProps) {
           // 따뜻한 햇빛 방향광으로 3D 건물 벽면·지붕 명암 강조
           map.setLight({
             anchor: "viewport",
-            color: "#fff8eb",
-            intensity: 0.48,
-            position: [1.3, 210, 35],
+            color: "#fffaf0",
+            intensity: 0.66,
+            position: [1.45, 215, 34],
           });
 
           // ── 공용 GeoJSON 소스 등록 ──
+          map.addSource("uiwang-overture-buildings-src", {
+            type: "geojson",
+            data: emptyFC(),
+            maxzoom: 16,
+            tolerance: 0.45,
+          });
+          map.addSource("uiwang-overture-roofs-src", {
+            type: "geojson",
+            data: emptyFC(),
+            maxzoom: 16,
+            tolerance: 0.5,
+          });
           map.addSource("uiwang-mask-src", { type: "geojson", data: buildMaskGeoJSON() });
           map.addSource("uiwang-border-src", { type: "geojson", data: buildCityBorderGeoJSON() });
           map.addSource("dong-polys-src", { type: "geojson", data: emptyFC() });
@@ -895,6 +934,127 @@ export default function Map3D(props: Map3DProps) {
             },
             beforeBuildings,
           );
+
+          // ── 의왕시 전역 Overture 3D 건축물 바닥 그림자·풋프린트·윤곽선 (3D 건물 아래 지형 패스) ──
+          const initBldVis = latestRef.current.activeLayers.buildings ? "visible" : "none";
+          map.addLayer(
+            {
+              id: "uiwang-overture-shadow",
+              type: "fill",
+              source: "uiwang-overture-buildings-src",
+              minzoom: 12.0,
+              layout: { visibility: initBldVis },
+              paint: {
+                "fill-color": "#0f172a",
+                "fill-opacity": ["interpolate", ["linear"], ["zoom"], 12.0, 0, 13.4, 0.16],
+                "fill-translate": [3.4, 3.0],
+                "fill-translate-anchor": "map",
+              },
+            },
+            beforeBuildings,
+          );
+          map.addLayer(
+            {
+              id: "uiwang-overture-footprint",
+              type: "fill",
+              source: "uiwang-overture-buildings-src",
+              minzoom: 11.4,
+              layout: { visibility: initBldVis },
+              paint: {
+                "fill-color": "#eae4da",
+                "fill-opacity": ["interpolate", ["linear"], ["zoom"], 11.4, 0.35, 13.0, 0.92],
+              },
+            },
+            beforeBuildings,
+          );
+          map.addLayer(
+            {
+              id: "uiwang-overture-outline",
+              type: "line",
+              source: "uiwang-overture-buildings-src",
+              minzoom: 13.4,
+              layout: { visibility: initBldVis },
+              paint: {
+                "line-color": "rgba(51, 65, 85, 0.44)",
+                "line-width": ["interpolate", ["linear"], ["zoom"], 13.4, 0.6, 16.5, 1.3],
+              },
+            },
+            beforeBuildings,
+          );
+
+          // ── 의왕시 전역 Overture 3D 건축물 본체 & 고층 옥탑 코어 (LoD 1.5) ──
+          map.addLayer({
+            id: "uiwang-overture-buildings-3d",
+            type: "fill-extrusion",
+            source: "uiwang-overture-buildings-src",
+            minzoom: initSpec.buildingMinZoom,
+            layout: { visibility: initBldVis },
+            paint: {
+              "fill-extrusion-color": buildArchitecturalColorExpr(
+                resolveLightingMood(latestRef.current.lightingMood),
+              ),
+              "fill-extrusion-base": [
+                "interpolate",
+                ["linear"],
+                ["zoom"],
+                initSpec.buildingMinZoom,
+                0,
+                initSpec.buildingFadeZoom,
+                ["coalesce", ["get", "mh"], 0],
+              ],
+              "fill-extrusion-height": [
+                "interpolate",
+                ["linear"],
+                ["zoom"],
+                initSpec.buildingMinZoom,
+                0,
+                initSpec.buildingFadeZoom,
+                ["coalesce", ["get", "h"], 9],
+              ],
+              "fill-extrusion-opacity": 1,
+              "fill-extrusion-vertical-gradient": true,
+            },
+          });
+          map.addLayer({
+            id: "uiwang-overture-roofs-3d",
+            type: "fill-extrusion",
+            source: "uiwang-overture-roofs-src",
+            minzoom: 13.8,
+            layout: { visibility: initBldVis },
+            paint: {
+              "fill-extrusion-color": buildRoofColorExpr(
+                resolveLightingMood(latestRef.current.lightingMood),
+              ),
+              "fill-extrusion-base": ["coalesce", ["get", "base"], 22],
+              "fill-extrusion-height": ["coalesce", ["get", "h"], 24.5],
+              "fill-extrusion-opacity": 1,
+              "fill-extrusion-vertical-gradient": true,
+            },
+          });
+
+          // Overture 건축물 데이터 주입 및 의왕 경계 내부 openmaptiles 중복 건물 제거(Z-fighting 차단)
+          overturePromise.then((decoded) => {
+            if (cancelled || !map || !decoded) return;
+            const bSrc = map.getSource("uiwang-overture-buildings-src") as GeoJSONSource | undefined;
+            const rSrc = map.getSource("uiwang-overture-roofs-src") as GeoJSONSource | undefined;
+            bSrc?.setData(decoded.buildings);
+            rSrc?.setData(decoded.roofs);
+
+            const outsideClipFilter = ["!", ["within", decoded.clipPolygon]] as ExpressionSpecification;
+            if (map.getLayer("uiwang-buildings-3d")) {
+              map.setFilter("uiwang-buildings-3d", [
+                "all",
+                ["!", ["has", "hide_3d"]],
+                outsideClipFilter,
+              ]);
+            }
+            if (map.getLayer("uiwang-buildings-shadow")) {
+              map.setFilter("uiwang-buildings-shadow", outsideClipFilter);
+            }
+            if (map.getLayer("building")) {
+              map.setFilter("building", outsideClipFilter);
+            }
+          });
 
           map.addLayer({
             id: "dong-3d-prism",
@@ -1652,6 +1812,7 @@ export default function Map3D(props: Map3DProps) {
             "currency-clusters",
             "factories-points",
             "factories-clusters",
+            "uiwang-overture-buildings-3d",
             "uiwang-buildings-3d",
             "dong-3d-prism",
           ];
@@ -1680,17 +1841,19 @@ export default function Map3D(props: Map3DProps) {
             if (
               hoverSrc &&
               top &&
-              top.layer.id === "uiwang-buildings-3d" &&
+              (top.layer.id === "uiwang-overture-buildings-3d" ||
+                top.layer.id === "uiwang-buildings-3d") &&
               (top.geometry.type === "Polygon" || top.geometry.type === "MultiPolygon")
             ) {
               const fid =
-                top.id ??
-                `${e.lngLat.lat.toFixed(4)},${e.lngLat.lng.toFixed(4)}`;
+                `${top.layer.id}:${top.id ?? `${e.lngLat.lat.toFixed(4)},${e.lngLat.lng.toFixed(4)}`}`;
               if (fid !== lastHoverId) {
                 lastHoverId = fid;
                 const propsObj = (top.properties ?? {}) as Record<string, unknown>;
-                const h = Number(propsObj.render_height ?? propsObj.height);
-                const minH = Number(propsObj.render_min_height ?? propsObj.min_height);
+                const h = Number(propsObj.h ?? propsObj.render_height ?? propsObj.height);
+                const minH = Number(
+                  propsObj.mh ?? propsObj.render_min_height ?? propsObj.min_height,
+                );
                 hoverSrc.setData({
                   type: "FeatureCollection",
                   features: [
@@ -1788,21 +1951,27 @@ export default function Map3D(props: Map3DProps) {
                 subtitle: "클릭해 상세 안내 확인",
                 accent: "#dc2626",
               });
-            } else if (lid === "uiwang-buildings-3d") {
-              const rawH = Number(propsObj.render_height ?? propsObj.height);
+            } else if (lid === "uiwang-overture-buildings-3d" || lid === "uiwang-buildings-3d") {
+              const rawH = Number(propsObj.h ?? propsObj.render_height ?? propsObj.height);
               const hM = Number.isFinite(rawH) && rawH > 0 ? Math.round(rawH) : 10;
-              const floors = Math.max(1, Math.round(hM / 3.1));
+              const rawF = Number(propsObj.f);
+              const floors =
+                Number.isFinite(rawF) && rawF > 0 ? Math.round(rawF) : Math.max(1, Math.round(hM / 3.1));
+              const catCode = typeof propsObj.c === "string" ? (propsObj.c as BuildingCatCode) : null;
+              const catLabel = catCode && catCode in BUILDING_CAT_LABEL ? BUILDING_CAT_LABEL[catCode] : null;
+              const overtureName = typeof propsObj.n === "string" && propsObj.n ? propsObj.n : null;
               const bName =
-                typeof propsObj["name:ko"] === "string"
+                overtureName ??
+                (typeof propsObj["name:ko"] === "string"
                   ? propsObj["name:ko"]
                   : typeof propsObj.name === "string"
                     ? propsObj.name
-                    : `${dongFor(e.lngLat.lat, e.lngLat.lng) ?? "의왕시"} 건물`;
+                    : `${dongFor(e.lngLat.lat, e.lngLat.lng) ?? "의왕시"} ${catLabel ?? "건물"}`);
               setHoverTip({
                 x,
                 y,
                 title: bName,
-                subtitle: `약 ${floors}층 (${hM}m) · 클릭해 상세 조회`,
+                subtitle: `${catLabel ? `${catLabel} · ` : ""}약 ${floors}층 (${hM}m) · 클릭해 상세 조회`,
                 accent: "#ea580c",
               });
             } else if (lid === "dong-3d-prism") {
@@ -1944,32 +2113,46 @@ export default function Map3D(props: Map3DProps) {
             }
 
             // 3D 건물 클릭 → 건물 실측 높이·층수·해발고도·주소·주변 공공시설 카드 표시
-            if (lid === "uiwang-buildings-3d") {
-              const rawH = Number(propsObj.render_height ?? propsObj.height);
-              const rawMinH = Number(propsObj.render_min_height ?? propsObj.min_height);
+            if (lid === "uiwang-overture-buildings-3d" || lid === "uiwang-buildings-3d") {
+              const rawH = Number(propsObj.h ?? propsObj.render_height ?? propsObj.height);
+              const rawMinH = Number(
+                propsObj.mh ?? propsObj.render_min_height ?? propsObj.min_height,
+              );
               const heightM = Number.isFinite(rawH) && rawH > 0 ? rawH : 8;
               const minHeightM = Number.isFinite(rawMinH) && rawMinH >= 0 ? rawMinH : 0;
+              const rawF = Number(propsObj.f);
+              const estimatedFloors =
+                Number.isFinite(rawF) && rawF > 0
+                  ? Math.round(rawF)
+                  : Math.max(1, Math.round((heightM - minHeightM) / 3.1));
               const elev = map.queryTerrainElevation?.(e.lngLat);
+              const catCode = typeof propsObj.c === "string" ? (propsObj.c as BuildingCatCode) : null;
+              const catLabel =
+                catCode && catCode in BUILDING_CAT_LABEL ? BUILDING_CAT_LABEL[catCode] : null;
+              const overtureName =
+                typeof propsObj.n === "string" && propsObj.n ? propsObj.n : null;
               const building: PickedBuilding = {
                 lat: e.lngLat.lat,
                 lng: e.lngLat.lng,
                 heightM,
                 minHeightM,
-                estimatedFloors: Math.max(1, Math.round((heightM - minHeightM) / 3.1)),
+                estimatedFloors,
                 elevationM: typeof elev === "number" && Number.isFinite(elev) ? elev : null,
                 dong: dongFor(e.lngLat.lat, e.lngLat.lng),
                 osmName:
-                  typeof propsObj["name:ko"] === "string"
+                  overtureName ??
+                  (typeof propsObj["name:ko"] === "string"
                     ? propsObj["name:ko"]
                     : typeof propsObj.name === "string"
                       ? propsObj.name
-                      : null,
+                      : null),
                 buildingClass:
-                  typeof propsObj.class === "string"
+                  catLabel ??
+                  (typeof propsObj.class === "string"
                     ? propsObj.class
                     : typeof propsObj.type === "string"
                       ? propsObj.type
-                      : null,
+                      : null),
                 featureId: top.id ?? null,
               };
 
@@ -2149,6 +2332,107 @@ export default function Map3D(props: Map3DProps) {
       ];
       map.setPaintProperty("uiwang-buildings-3d", "fill-extrusion-color", colorExpr);
     }
+    if (map.getLayer("uiwang-overture-buildings-3d")) {
+      map.setLayoutProperty(
+        "uiwang-overture-buildings-3d",
+        "visibility",
+        p.activeLayers.buildings ? "visible" : "none",
+      );
+      map.setLayerZoomRange("uiwang-overture-buildings-3d", spec.buildingMinZoom, 24);
+      const ovHeight: ExpressionSpecification =
+        terrainLiftM > 0
+          ? ["+", ["max", ["coalesce", ["get", "h"], 9], 5], terrainLiftM]
+          : ["max", ["coalesce", ["get", "h"], 9], 4];
+      map.setPaintProperty("uiwang-overture-buildings-3d", "fill-extrusion-height", [
+        "interpolate",
+        ["linear"],
+        ["zoom"],
+        spec.buildingMinZoom,
+        0,
+        spec.buildingFadeZoom,
+        ovHeight,
+      ]);
+      map.setPaintProperty(
+        "uiwang-overture-buildings-3d",
+        "fill-extrusion-base",
+        terrainOn
+          ? 0
+          : [
+              "interpolate",
+              ["linear"],
+              ["zoom"],
+              spec.buildingMinZoom,
+              0,
+              spec.buildingFadeZoom,
+              ["coalesce", ["get", "mh"], 0],
+            ],
+      );
+      map.setPaintProperty(
+        "uiwang-overture-buildings-3d",
+        "fill-extrusion-color",
+        buildArchitecturalColorExpr(moodSpec.id),
+      );
+    }
+    if (map.getLayer("uiwang-overture-roofs-3d")) {
+      const showRoofs = p.activeLayers.buildings && spec.id !== "low";
+      map.setLayoutProperty(
+        "uiwang-overture-roofs-3d",
+        "visibility",
+        showRoofs ? "visible" : "none",
+      );
+      map.setPaintProperty(
+        "uiwang-overture-roofs-3d",
+        "fill-extrusion-base",
+        terrainLiftM > 0
+          ? ["+", ["coalesce", ["get", "base"], 22], terrainLiftM]
+          : ["coalesce", ["get", "base"], 22],
+      );
+      map.setPaintProperty(
+        "uiwang-overture-roofs-3d",
+        "fill-extrusion-height",
+        terrainLiftM > 0
+          ? ["+", ["coalesce", ["get", "h"], 24.5], terrainLiftM]
+          : ["coalesce", ["get", "h"], 24.5],
+      );
+      map.setPaintProperty(
+        "uiwang-overture-roofs-3d",
+        "fill-extrusion-color",
+        buildRoofColorExpr(moodSpec.id),
+      );
+    }
+    if (map.getLayer("uiwang-overture-shadow")) {
+      map.setLayoutProperty(
+        "uiwang-overture-shadow",
+        "visibility",
+        p.activeLayers.buildings ? "visible" : "none",
+      );
+      map.setPaintProperty("uiwang-overture-shadow", "fill-translate", moodSpec.shadowTranslate);
+      map.setPaintProperty("uiwang-overture-shadow", "fill-opacity", [
+        "interpolate",
+        ["linear"],
+        ["zoom"],
+        12.0,
+        0,
+        13.4,
+        moodSpec.shadowOpacity,
+      ]);
+    }
+    if (map.getLayer("uiwang-overture-footprint")) {
+      map.setLayoutProperty(
+        "uiwang-overture-footprint",
+        "visibility",
+        p.activeLayers.buildings ? "visible" : "none",
+      );
+      map.setPaintProperty("uiwang-overture-footprint", "fill-color", moodSpec.footprintFill);
+    }
+    if (map.getLayer("uiwang-overture-outline")) {
+      map.setLayoutProperty(
+        "uiwang-overture-outline",
+        "visibility",
+        p.activeLayers.buildings && spec.id !== "low" ? "visible" : "none",
+      );
+      map.setPaintProperty("uiwang-overture-outline", "line-color", moodSpec.footprintOutline);
+    }
     if (map.getLayer("uiwang-building-hover")) {
       map.setPaintProperty(
         "uiwang-building-hover",
@@ -2187,6 +2471,16 @@ export default function Map3D(props: Map3DProps) {
         "visibility",
         p.activeLayers.buildings ? "visible" : "none",
       );
+      map.setPaintProperty("uiwang-buildings-shadow", "fill-translate", moodSpec.shadowTranslate);
+      map.setPaintProperty("uiwang-buildings-shadow", "fill-opacity", [
+        "interpolate",
+        ["linear"],
+        ["zoom"],
+        12.2,
+        0,
+        13.6,
+        moodSpec.shadowOpacity,
+      ]);
     }
 
     // 4) 산악 3D 지형(Terrain) & 음영(Hillshade)
@@ -2649,7 +2943,7 @@ export default function Map3D(props: Map3DProps) {
     }
   };
 
-  // ── 4. 실시간 3D 버스 · 6량 1호선 전동차 실경로 주행 엔진 ────────
+  // ── 4. 실시간 3D 버스 · 6량 1호선 전동차 실경로 주행·지연보정 엔진 ────────
   const syncTransit3D = () => {
     const map = mapRef.current;
     if (!map || !readyRef.current) return;
@@ -2657,6 +2951,7 @@ export default function Map3D(props: Map3DProps) {
     const marks = busMarksRef.current;
     const keep = new Set<string>();
     const now = performance.now();
+    const nowWallMs = Date.now();
 
     const transitVis = p.activeLayers.transit ? "visible" : "none";
     for (const lid of [
@@ -2683,16 +2978,37 @@ export default function Map3D(props: Map3DProps) {
       for (const route of p.busPositions) {
         const segs = p.busPaths[route.routeId];
         const hasSegs = Boolean(segs && segs.length > 0);
+        const routeObsMs = resolveObservedAtMs(route.observedAt, route.updatedAt, nowWallMs);
+
         for (const b of route.positions) {
           const key = `${route.routeId}:${b.vehicleNo || `${b.lat.toFixed(4)},${b.lng.toFixed(4)}`}`;
           keep.add(key);
           const to: LatLng = [b.lat, b.lng];
           const prefHeading = b.heading ?? null;
+          const stateCd = b.stateCd ?? null;
+          const stopGapM = b.stopGapM ?? null;
           const prev = marks.get(key);
 
           if (!prev) {
             const snapped = hasSegs ? snapWithHeading(segs!, to, prefHeading) : null;
-            const startPos = snapped ? snapped.pos : to;
+            const stopPos = snapped ? snapped.pos : to;
+            const stopAnchor = snapped ? snapped.anchor : null;
+            const initSpeed = defaultBusSpeedMps(route.category);
+            const cal =
+              hasSegs && stopAnchor
+                ? computeCalibratedBusPos({
+                    segs: segs!,
+                    stopPos,
+                    anchor: stopAnchor,
+                    preferredHeading: prefHeading,
+                    observedAtMs: routeObsMs,
+                    nowWallMs,
+                    speedMps: initSpeed,
+                    stateCd,
+                    stopGapM,
+                  })
+                : null;
+            const startPos = cal ? cal.pos : stopPos;
             marks.set(key, {
               routeId: route.routeId,
               routeName: route.routeName,
@@ -2705,15 +3021,20 @@ export default function Map3D(props: Map3DProps) {
               to: startPos,
               rawTo: to,
               shown: startPos,
-              coastBase: startPos,
-              heading: snapped ? snapped.heading : (prefHeading ?? 0),
+              stopPos,
+              stopAnchor,
+              heading: cal ? cal.heading : snapped ? snapped.heading : (prefHeading ?? 0),
               preferredHeading: prefHeading,
-              anchor: snapped ? snapped.anchor : null,
+              anchor: stopAnchor,
               snappedToRoad: Boolean(snapped),
+              observedAtMs: routeObsMs,
+              lastPollObsMs: routeObsMs,
+              stallCount: 0,
+              stateCd,
+              stopGapM,
+              speedMps: initSpeed,
               at: now,
-              confirmedAt: now,
-              dur: BUS_TWEEN_DEFAULT_MS,
-              gap: null,
+              dur: 2_200,
               done: true,
               run: null,
             });
@@ -2731,28 +3052,64 @@ export default function Map3D(props: Map3DProps) {
             prev.lowPlate = Boolean(b.lowPlate);
             prev.nodeName = nextNodeName;
             prev.nodeOrder = nextNodeOrder ?? prev.nodeOrder;
+            prev.stateCd = stateCd;
+            prev.stopGapM = stopGapM ?? prev.stopGapM;
             if (prefHeading != null) prev.preferredHeading = prefHeading;
 
             if (moved) {
-              const dt = now - prev.at;
-              const gap =
-                dt > 4_000 && dt < 120_000
-                  ? prev.gap == null
-                    ? dt
-                    : prev.gap * 0.65 + dt * 0.35
-                  : prev.gap;
               const snapped = hasSegs
-                ? snapWithHeading(segs!, to, prev.preferredHeading, prev.anchor)
+                ? snapWithHeading(segs!, to, prev.preferredHeading, prev.stopAnchor ?? prev.anchor)
                 : null;
-              const targetPos = snapped ? snapped.pos : to;
-              const directDist = distM(prev.shown, targetPos);
-              prev.gap = gap;
+              const newStopPos = snapped ? snapped.pos : to;
+              const newStopAnchor = snapped ? snapped.anchor : null;
+
+              // 직전 확인 정류소 → 새 정류소 간 실측 도로 거리로 차량별 이동 속도(EMA) 보정
+              const dtObsSec = Math.max(1, (routeObsMs - prev.observedAtMs) / 1000);
+              const stopToStopRun =
+                hasSegs && prev.stopAnchor
+                  ? planRun(segs!, prev.stopPos, newStopPos, {
+                      preferredHeading: prev.preferredHeading,
+                      prevAnchor: prev.stopAnchor,
+                    })
+                  : null;
+              const measuredRoadM = stopToStopRun
+                ? stopToStopRun.length
+                : distM(prev.stopPos, newStopPos);
+              prev.speedMps = updateBusSpeedEma(
+                prev.speedMps,
+                measuredRoadM,
+                dtObsSec,
+                prev.category,
+              );
+
               prev.rawTo = to;
-              prev.to = targetPos;
-              prev.coastBase = targetPos;
-              prev.at = now;
-              prev.confirmedAt = now;
+              prev.stopPos = newStopPos;
+              prev.stopAnchor = newStopAnchor;
+              prev.observedAtMs = routeObsMs;
+              prev.lastPollObsMs = routeObsMs;
+              prev.stallCount = 0;
               prev.snappedToRoad = Boolean(snapped);
+
+              // 상류 수집 지연 + 경과 시간을 반영한 현재 실제 예상 도로 위치 산출
+              const cal =
+                hasSegs && newStopAnchor
+                  ? computeCalibratedBusPos({
+                      segs: segs!,
+                      stopPos: newStopPos,
+                      anchor: newStopAnchor,
+                      preferredHeading: prev.preferredHeading,
+                      observedAtMs: routeObsMs,
+                      nowWallMs,
+                      speedMps: prev.speedMps,
+                      stateCd,
+                      stopGapM: prev.stopGapM,
+                      stallCount: 0,
+                    })
+                  : null;
+              const targetPos = cal ? cal.pos : newStopPos;
+              const directDist = distM(prev.shown, targetPos);
+              prev.to = targetPos;
+              prev.at = now;
 
               const run = hasSegs
                 ? planRun(segs!, prev.shown, targetPos, {
@@ -2765,44 +3122,77 @@ export default function Map3D(props: Map3DProps) {
                 prev.from = prev.shown;
                 prev.run = run;
                 prev.anchor = run.toAnchor;
-                prev.dur = Math.max(
-                  BUS_TWEEN_MIN_MS,
-                  Math.min(BUS_TWEEN_MAX_MS, gap ?? BUS_TWEEN_DEFAULT_MS),
-                );
-                prev.done = false;
-              } else if (directDist <= 35) {
-                prev.from = prev.shown;
-                prev.run = null;
-                prev.anchor = snapped ? snapped.anchor : prev.anchor;
-                prev.heading = snapped
-                  ? snapped.heading
-                  : (prev.preferredHeading ?? bearingDeg(prev.from, targetPos));
-                prev.dur = 2_500;
+                prev.dur = catchupDurationMs(run.length);
                 prev.done = false;
               } else {
-                // 도로 연속 경로를 확인할 수 없는 큰 점프(회차·경계 재진입·폴리라인 미수신)는
-                // 건물 위를 직선으로 가로지르지 않고 새 정류소 도로 좌표로 즉시 안착시킨다
-                prev.from = targetPos;
-                prev.shown = targetPos;
-                prev.run = null;
-                prev.anchor = snapped ? snapped.anchor : null;
-                prev.heading = snapped
-                  ? snapped.heading
-                  : (prev.preferredHeading ?? prev.heading);
-                prev.done = true;
+                // 직전 추정이 새 목표보다 미세하게 앞섰던 경우(95m 이내) 뒤로 후진시키지 않고 현 위치에서 자연 대기
+                const revRun =
+                  hasSegs && directDist <= 95
+                    ? planRun(segs!, targetPos, prev.shown, {
+                        preferredHeading: prev.preferredHeading,
+                        prevAnchor: newStopAnchor,
+                      })
+                    : null;
+                if (revRun && revRun.length <= 95) {
+                  prev.run = null;
+                  prev.anchor = newStopAnchor ?? prev.anchor;
+                  prev.done = true;
+                } else if (directDist <= 35) {
+                  prev.from = prev.shown;
+                  prev.run = null;
+                  prev.anchor = newStopAnchor ?? prev.anchor;
+                  prev.heading = cal
+                    ? cal.heading
+                    : snapped
+                      ? snapped.heading
+                      : (prev.preferredHeading ?? bearingDeg(prev.from, targetPos));
+                  prev.dur = 2_000;
+                  prev.done = false;
+                } else {
+                  // 회차·경계 재진입 등 비연속 이동은 건물 위를 가로지르지 않고 보정 도로 좌표로 즉시 안착
+                  prev.from = targetPos;
+                  prev.shown = targetPos;
+                  prev.run = null;
+                  prev.anchor = newStopAnchor;
+                  prev.heading = cal
+                    ? cal.heading
+                    : snapped
+                      ? snapped.heading
+                      : (prev.preferredHeading ?? prev.heading);
+                  prev.done = true;
+                }
               }
-            } else if (prev.done && hasSegs && !prev.snappedToRoad) {
-              // 노선 폴리라인이 버스 위치보다 늦게 도착한 경우 즉시 도로 차선과 방향 앵커에 안착
-              const snapped = snapWithHeading(segs!, prev.rawTo, prev.preferredHeading);
-              if (snapped) {
-                prev.from = snapped.pos;
-                prev.to = snapped.pos;
-                prev.coastBase = snapped.pos;
-                prev.shown = snapped.pos;
-                prev.heading = snapped.heading;
-                prev.anchor = snapped.anchor;
-                prev.snappedToRoad = true;
-                prev.confirmedAt = now;
+            } else {
+              // 동일 정류소 유지: 새 상류 폴링에서도 이동이 없으면 정체/정차 카운트 증가(전진 감속)
+              if (routeObsMs > prev.lastPollObsMs + 5_000) {
+                prev.lastPollObsMs = routeObsMs;
+                prev.stallCount = Math.min(6, prev.stallCount + 1);
+              }
+              if (prev.done && hasSegs && !prev.snappedToRoad) {
+                // 노선 폴리라인이 버스 위치보다 늦게 도착한 경우 즉시 도로 차선과 지연 보정 좌표에 안착
+                const snapped = snapWithHeading(segs!, prev.rawTo, prev.preferredHeading);
+                if (snapped) {
+                  const cal = computeCalibratedBusPos({
+                    segs: segs!,
+                    stopPos: snapped.pos,
+                    anchor: snapped.anchor,
+                    preferredHeading: prev.preferredHeading,
+                    observedAtMs: prev.observedAtMs,
+                    nowWallMs,
+                    speedMps: prev.speedMps,
+                    stateCd: prev.stateCd,
+                    stopGapM: prev.stopGapM,
+                    stallCount: prev.stallCount,
+                  });
+                  prev.stopPos = snapped.pos;
+                  prev.stopAnchor = snapped.anchor;
+                  prev.from = cal.pos;
+                  prev.to = cal.pos;
+                  prev.shown = cal.pos;
+                  prev.heading = cal.heading;
+                  prev.anchor = snapped.anchor;
+                  prev.snappedToRoad = true;
+                }
               }
             }
           }
@@ -2821,6 +3211,7 @@ export default function Map3D(props: Map3DProps) {
       if (!m || !readyRef.current) return false;
       const cur = latestRef.current;
       const batch: Vehicle3DBatch = { shadows: [], extrusions: [], labels: [] };
+      const frameWallMs = Date.now();
       let anyBusMoving = false;
 
       if (cur.activeLayers.transit) {
@@ -2848,46 +3239,35 @@ export default function Map3D(props: Map3DProps) {
             }
             if (u >= 1) {
               item.done = true;
-              item.coastBase = item.shown;
-              item.confirmedAt = perfNow;
               if (item.run) {
                 item.anchor = item.run.toAnchor;
               }
-              if (hasSegs && item.anchor) anyBusMoving = true;
+              if (hasSegs && item.stopAnchor) anyBusMoving = true;
             } else {
               anyBusMoving = true;
             }
-          } else if (hasSegs && item.anchor) {
-            // 직전 도착 앵커(연속 구간·차선 고정)에서만 도로를 따라 최대 90m 이내 부드럽게 전진
-            const coastSec = Math.max(0, (perfNow - item.confirmedAt) / 1000);
-            const driftM = 90 * (1 - Math.exp(-coastSec / 32));
-            if (driftM > 0.5) {
-              const stepped = advanceAlongPath(segs!, item.coastBase, driftM, {
-                preferredHeading: item.preferredHeading,
-                anchor: item.anchor,
-              });
-              if (stepped) {
-                item.shown = stepped.pos;
-                item.heading = stepped.heading;
-                const movedFromBase =
-                  Math.hypot(
-                    stepped.pos[0] - item.coastBase[0],
-                    stepped.pos[1] - item.coastBase[1],
-                  ) > 0.000002;
-                if (driftM < 88 && movedFromBase) anyBusMoving = true;
-              }
-            } else {
-              const probe = advanceAlongPath(segs!, item.coastBase, 1, {
-                preferredHeading: item.preferredHeading,
-                anchor: item.anchor,
-              });
-              if (
-                probe &&
-                Math.hypot(probe.pos[0] - item.coastBase[0], probe.pos[1] - item.coastBase[1]) >
-                  0.000002
-              ) {
-                anyBusMoving = true;
-              }
+          } else if (hasSegs && item.stopAnchor) {
+            // 확인된 정류소 앵커에서 상류 관측 시각 기준 실속도로 다음 정류소 직전(82%)까지 실시간 전진 보정
+            const cal = computeCalibratedBusPos({
+              segs: segs!,
+              stopPos: item.stopPos,
+              anchor: item.stopAnchor,
+              preferredHeading: item.preferredHeading,
+              observedAtMs: item.observedAtMs,
+              nowWallMs: frameWallMs,
+              speedMps: item.speedMps,
+              stateCd: item.stateCd,
+              stopGapM: item.stopGapM,
+              stallCount: item.stallCount,
+            });
+            // 이전 표시 위치보다 역행(후진)하지 않도록 전방 진행일 때만 부드럽게 반영
+            const stepForward = distM(item.stopPos, cal.pos) >= distM(item.stopPos, item.shown) - 1.5;
+            if (stepForward) {
+              item.shown = cal.pos;
+              item.heading = cal.heading;
+            }
+            if (!cal.saturated) {
+              anyBusMoving = true;
             }
           }
 
@@ -2954,7 +3334,7 @@ export default function Map3D(props: Map3DProps) {
         const subwayActive = Boolean(
           cur.subway && (cur.subway.up.length > 0 || cur.subway.down.length > 0),
         );
-        const minInterval = busMarksRef.current.size > 40 ? 75 : 33;
+        const minInterval = busMarksRef.current.size > 40 ? 95 : 55;
         if (t - lastVehicleDrawRef.current < minInterval) {
           busRafRef.current = requestAnimationFrame(tick);
           return;

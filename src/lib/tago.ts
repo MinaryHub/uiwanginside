@@ -8,6 +8,52 @@ import {
   mapWithConcurrency,
 } from "./fetcher";
 import { fetchWithSharedCache } from "./sharedCache";
+import { UIWANG_STATIC_STATION_MAP } from "./busStations";
+import { UIWANG_BUS_ROUTES } from "@/lib/uiwangTransitData";
+
+const ROUTE_SEQ_MAP = new Map<string, readonly string[]>(
+  UIWANG_BUS_ROUTES.map((r) => [r.id, r.seq]),
+);
+
+function bearingDeg(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const cosLat = Math.cos(((lat1 + lat2) * 0.5 * Math.PI) / 180);
+  const dx = (lng2 - lng1) * cosLat;
+  const dy = lat2 - lat1;
+  if (dx * dx + dy * dy < 1e-12) return 0;
+  return ((Math.atan2(dx, dy) * 180) / Math.PI + 360) % 360;
+}
+
+function estimateTagoProgression(routeId: string, lat: number, lng: number) {
+  const seq = ROUTE_SEQ_MAP.get(routeId);
+  if (!seq || seq.length < 2) return null;
+  let bestIdx = -1;
+  let bestD = 120;
+  for (let i = 0; i < seq.length; i++) {
+    const st = UIWANG_STATIC_STATION_MAP.get(seq[i]);
+    if (!st) continue;
+    const d = Math.hypot((lat - st.lat) * 111_000, (lng - st.lng) * 88_000);
+    if (d < bestD) {
+      bestD = d;
+      bestIdx = i;
+    }
+  }
+  if (bestIdx < 0) return null;
+  const cur = UIWANG_STATIC_STATION_MAP.get(seq[bestIdx]);
+  if (!cur) return null;
+  const next = bestIdx + 1 < seq.length ? UIWANG_STATIC_STATION_MAP.get(seq[bestIdx + 1]) : null;
+  if (next) {
+    const d = Math.hypot((cur.lat - next.lat) * 111_000, (cur.lng - next.lng) * 88_000);
+    if (d >= 15 && d <= 2500) {
+      return {
+        heading: Math.round(bearingDeg(cur.lat, cur.lng, next.lat, next.lng)),
+        nextLat: next.lat,
+        nextLng: next.lng,
+        stopGapM: Math.round(d),
+      };
+    }
+  }
+  return null;
+}
 
 /**
  * TAGO(국가대중교통정보센터) 버스 위치정보.
@@ -110,6 +156,8 @@ export interface BusPositionResult {
   positions: BusPosition[];
   /** 조회에 쓴 도시 */
   cityName: string;
+  /** 상류 TAGO 에서 실제 응답을 수신한 시각 (Unix ms) */
+  observedAt: number;
 }
 
 /**
@@ -130,10 +178,10 @@ export async function fetchBusPositions(
 
   const cached = await fetchWithSharedCache<BusPositionResult>({
     key: `tago:pos:${gbisRouteId}`,
-    ttlMs: 10_000,
+    ttlMs: 12_000,
     staleMaxMs: 3 * 60_000,
-    failCooldownMs: 12_000,
-    providerCooldownMs: 12_000,
+    failCooldownMs: 15_000,
+    providerCooldownMs: 25_000,
     provider: "tago-bus",
     fetcher: async () => {
       const url =
@@ -147,23 +195,30 @@ export async function fetchBusPositions(
         };
       }, "tago:positions");
 
+      const observedAt = Date.now();
       const positions: BusPosition[] = [];
       for (const p of asArray<RawPos>(json?.response?.body?.items?.item)) {
         const lat = num(p.gpslati);
         const lng = num(p.gpslong);
         if (lat === null || lng === null) continue;
+        const prog = estimateTagoProgression(gbisRouteId, lat, lng);
         positions.push({
           vehicleNo: String(p.vehicleno ?? ""),
           nodeName: String(p.nodenm ?? ""),
           nodeOrder: num(p.nodeord),
           lat,
           lng,
+          heading: prog?.heading ?? null,
+          nextLat: prog?.nextLat ?? null,
+          nextLng: prog?.nextLng ?? null,
+          stopGapM: prog?.stopGapM ?? null,
         });
       }
       return {
         value: {
           positions,
           cityName: CITIES[cityCode] ?? String(cityCode),
+          observedAt,
         },
       };
     },

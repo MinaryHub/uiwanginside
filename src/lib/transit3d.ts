@@ -224,32 +224,81 @@ export function appendBus3D(
   // 3) 메인 3D 버스 차체
   batch.extrusions.push({
     type: "Feature",
-    properties: { ...meta, color: bodyColor, base: compact ? 0.5 * H : 1.2 * H, height: 5.0 * H },
+    properties: { ...meta, color: bodyColor, base: compact ? 0.5 * H : 1.1 * H, height: 4.9 * H },
     geometry: {
       type: "Polygon",
       coordinates: [orientedBoxRing(b.lat, b.lng, b.heading, L, W)],
     },
   });
 
-  // 4) 전면 유리창(진행 방향 앞코 — 버스가 어느 쪽으로 달리는지 한눈에 구분)
-  batch.extrusions.push({
-    type: "Feature",
-    properties: { ...meta, color: "#0f172a", base: 2.1 * H, height: 4.8 * H },
-    geometry: {
-      type: "Polygon",
-      coordinates: [orientedBoxRing(b.lat, b.lng, b.heading, L * 0.16, W * 1.04, L * 0.44, 0)],
-    },
-  });
+  // 4) 파노라마 측면·전면 유리창 밴드 (근접 시 실제 버스 창문 실루엣 강조)
+  if (!compact) {
+    batch.extrusions.push({
+      type: "Feature",
+      properties: { ...meta, color: "#132238", base: 2.5 * H, height: 4.35 * H },
+      geometry: {
+        type: "Polygon",
+        coordinates: [orientedBoxRing(b.lat, b.lng, b.heading, L * 0.88, W * 1.03, L * 0.03, 0)],
+      },
+    });
+    // 전면 LED 헤드라이트 바
+    batch.extrusions.push({
+      type: "Feature",
+      properties: { ...meta, color: "#fef08a", base: 1.35 * H, height: 2.1 * H },
+      geometry: {
+        type: "Polygon",
+        coordinates: [orientedBoxRing(b.lat, b.lng, b.heading, L * 0.07, W * 0.9, L * 0.49, 0)],
+      },
+    });
+    // 후면 테일램프 바
+    batch.extrusions.push({
+      type: "Feature",
+      properties: { ...meta, color: "#ef4444", base: 1.45 * H, height: 2.15 * H },
+      geometry: {
+        type: "Polygon",
+        coordinates: [orientedBoxRing(b.lat, b.lng, b.heading, L * 0.06, W * 0.88, -L * 0.49, 0)],
+      },
+    });
+  } else {
+    // 원거리 모드: 전면 유리창으로 주행 방향 명확화
+    batch.extrusions.push({
+      type: "Feature",
+      properties: { ...meta, color: "#0f172a", base: 2.1 * H, height: 4.75 * H },
+      geometry: {
+        type: "Polygon",
+        coordinates: [orientedBoxRing(b.lat, b.lng, b.heading, L * 0.16, W * 1.04, L * 0.44, 0)],
+      },
+    });
+  }
 
-  // 5) 지붕 에어컨 유닛 (흰색 포드)
-  batch.extrusions.push({
-    type: "Feature",
-    properties: { ...meta, color: "#f8fafc", base: 5.0 * H, height: 6.1 * H },
-    geometry: {
-      type: "Polygon",
-      coordinates: [orientedBoxRing(b.lat, b.lng, b.heading, L * 0.5, W * 0.66, -L * 0.04, 0)],
-    },
-  });
+  // 5) 지붕 에어컨·전기배터리 포드 (저상·전기버스는 이중 루프 포드로 구분)
+  if (!compact && b.lowPlate) {
+    batch.extrusions.push({
+      type: "Feature",
+      properties: { ...meta, color: "#f8fafc", base: 4.9 * H, height: 5.95 * H },
+      geometry: {
+        type: "Polygon",
+        coordinates: [orientedBoxRing(b.lat, b.lng, b.heading, L * 0.34, W * 0.68, L * 0.16, 0)],
+      },
+    });
+    batch.extrusions.push({
+      type: "Feature",
+      properties: { ...meta, color: "#e2e8f0", base: 4.9 * H, height: 5.85 * H },
+      geometry: {
+        type: "Polygon",
+        coordinates: [orientedBoxRing(b.lat, b.lng, b.heading, L * 0.28, W * 0.64, -L * 0.24, 0)],
+      },
+    });
+  } else {
+    batch.extrusions.push({
+      type: "Feature",
+      properties: { ...meta, color: "#f8fafc", base: 4.9 * H, height: 6.0 * H },
+      geometry: {
+        type: "Polygon",
+        coordinates: [orientedBoxRing(b.lat, b.lng, b.heading, L * 0.5, W * 0.66, -L * 0.04, 0)],
+      },
+    });
+  }
 
   // 6) 상단 노선번호 라벨 (OpenFreeMap Noto Sans 폰트에 없는 이모지 제외해 404 방지)
   batch.labels.push({
@@ -379,10 +428,20 @@ export function appendSubwayTrains3D(
         },
       });
 
-      // 3) 1호선 남색(또는 급행 빨강) 지붕 띠
+      // 3) 측면 객실 유리창 띠
       batch.extrusions.push({
         type: "Feature",
-        properties: { ...meta, color: roofStripeColor, base: 5.0 * H, height: 6.4 * H },
+        properties: { ...meta, color: "#1e293b", base: 2.4 * H, height: 4.15 * H },
+        geometry: {
+          type: "Polygon",
+          coordinates: [orientedBoxRing(lat, lng, heading, carL * 0.9, carW * 1.03, 0, trackOffsetM)],
+        },
+      });
+
+      // 4) 1호선 남색(또는 급행 빨강) 지붕 띠 및 냉방기 유닛
+      batch.extrusions.push({
+        type: "Feature",
+        properties: { ...meta, color: roofStripeColor, base: 5.0 * H, height: 6.1 * H },
         geometry: {
           type: "Polygon",
           coordinates: [
@@ -390,16 +449,26 @@ export function appendSubwayTrains3D(
           ],
         },
       });
+      batch.extrusions.push({
+        type: "Feature",
+        properties: { ...meta, color: "#e2e8f0", base: 6.1 * H, height: 6.8 * H },
+        geometry: {
+          type: "Polygon",
+          coordinates: [
+            orientedBoxRing(lat, lng, heading, carL * 0.42, carW * 0.56, 0, trackOffsetM),
+          ],
+        },
+      });
 
-      // 4) 선두차 전조등·운전실 (진행 방향 앞머리)
+      // 5) 선두차 전조등·운전실 (진행 방향 앞머리)
       if (c === 0) {
         batch.extrusions.push({
           type: "Feature",
-          properties: { ...meta, color: "#fde047", base: 1.6 * H, height: 4.2 * H },
+          properties: { ...meta, color: "#fde047", base: 1.5 * H, height: 3.4 * H },
           geometry: {
             type: "Polygon",
             coordinates: [
-              orientedBoxRing(lat, lng, heading, carL * 0.16, carW * 0.94, carL * 0.48, trackOffsetM),
+              orientedBoxRing(lat, lng, heading, carL * 0.14, carW * 0.92, carL * 0.48, trackOffsetM),
             ],
           },
         });

@@ -35,17 +35,30 @@ function bearingDeg(lat1: number, lng1: number, lat2: number, lng2: number): num
   return ((Math.atan2(dx, dy) * 180) / Math.PI + 360) % 360;
 }
 
-function estimateHeadingFromSeq(
+interface StopProgression {
+  heading: number | null;
+  nextLat: number | null;
+  nextLng: number | null;
+  stopGapM: number | null;
+}
+
+function resolveStopProgression(
   routeId: string,
   stationId: string,
   stationIndex: ReadonlyMap<string, { lat: number; lng: number }>,
-): number | null {
+): StopProgression {
+  const empty: StopProgression = {
+    heading: null,
+    nextLat: null,
+    nextLng: null,
+    stopGapM: null,
+  };
   const seq = ROUTE_SEQ_MAP.get(routeId);
-  if (!seq || seq.length < 2) return null;
+  if (!seq || seq.length < 2) return empty;
   const idx = seq.indexOf(stationId);
-  if (idx < 0) return null;
+  if (idx < 0) return empty;
   const cur = stationIndex.get(stationId) ?? UIWANG_STATIC_STATION_MAP.get(stationId);
-  if (!cur) return null;
+  if (!cur) return empty;
   const approxM = (a: { lat: number; lng: number }, b: { lat: number; lng: number }) =>
     Math.hypot((a.lat - b.lat) * 111_000, (a.lng - b.lng) * 88_000);
   const nextId = idx + 1 < seq.length ? seq[idx + 1] : null;
@@ -54,17 +67,27 @@ function estimateHeadingFromSeq(
   if (next) {
     const d = approxM(cur, next);
     if (d >= 15 && d <= 2500) {
-      return Math.round(bearingDeg(cur.lat, cur.lng, next.lat, next.lng));
+      return {
+        heading: Math.round(bearingDeg(cur.lat, cur.lng, next.lat, next.lng)),
+        nextLat: next.lat,
+        nextLng: next.lng,
+        stopGapM: Math.round(d),
+      };
     }
   }
   const prev = prevId ? (stationIndex.get(prevId) ?? UIWANG_STATIC_STATION_MAP.get(prevId)) : null;
   if (prev) {
     const d = approxM(prev, cur);
     if (d >= 15 && d <= 2500) {
-      return Math.round(bearingDeg(prev.lat, prev.lng, cur.lat, cur.lng));
+      return {
+        heading: Math.round(bearingDeg(prev.lat, prev.lng, cur.lat, cur.lng)),
+        nextLat: null,
+        nextLng: null,
+        stopGapM: null,
+      };
     }
   }
-  return null;
+  return empty;
 }
 
 interface RawLoc {
@@ -89,6 +112,8 @@ export interface GbisLocationResult {
   unresolved: number;
   /** 전체 노선에서 현재 운행 중인 총 대수 (빈 노선 쿨다운 판별용) */
   totalRaw?: number;
+  /** 상류 GBIS 에서 실제 응답을 수신한 시각 (Unix ms) */
+  observedAt: number;
 }
 
 export async function fetchGbisPositions(
@@ -100,10 +125,10 @@ export async function fetchGbisPositions(
   const useStaticOnly = !!opts?.uiwangOnlyMap;
   const cached = await fetchWithSharedCache<GbisLocationResult>({
     key: useStaticOnly ? `gbis:pos:u:${routeId}` : `gbis:pos:${routeId}`,
-    ttlMs: opts?.ttlMs ?? 20_000,
+    ttlMs: opts?.ttlMs ?? 15_000,
     staleMaxMs: 10 * 60_000,
-    failCooldownMs: 15_000,
-    providerCooldownMs: 15_000,
+    failCooldownMs: 18_000,
+    providerCooldownMs: 25_000,
     provider: "gbis-bus",
     fetcher: async () => {
       const url = `${GBIS_LOCATION}?serviceKey=${normalizeServiceKey(serviceKey)}&routeId=${routeId}&format=json`;
@@ -120,6 +145,7 @@ export async function fetchGbisPositions(
         useStaticOnly ? Promise.resolve(UIWANG_STATIC_STATION_MAP) : fetchStationIndex(ggKey),
       ]);
 
+      const observedAt = Date.now();
       const code = json?.response?.msgHeader?.resultCode;
       // 0 정상, 4 데이터 없음(운행 종료 등)
       if (code != null && Number(code) !== 0 && Number(code) !== 4) {
@@ -139,13 +165,18 @@ export async function fetchGbisPositions(
         }
         const seats = num(b.remainSeatCnt);
         const crowd = num(b.crowded);
+        const prog = resolveStopProgression(routeId, sid, stationIndex);
         positions.push({
           vehicleNo: String(b.plateNo ?? ""),
           nodeName: st.name,
           nodeOrder: num(b.stationSeq),
           lat: st.lat,
           lng: st.lng,
-          heading: estimateHeadingFromSeq(routeId, sid, stationIndex),
+          heading: prog.heading,
+          stateCd: num(b.stateCd),
+          nextLat: prog.nextLat,
+          nextLng: prog.nextLng,
+          stopGapM: prog.stopGapM,
           crowded: crowd === null || crowd <= 0 ? null : crowd,
           remainSeats: seats === null || seats < 0 ? null : seats,
           lowPlate: Number(b.lowPlate) === 1,
@@ -153,7 +184,7 @@ export async function fetchGbisPositions(
       }
 
       positions.sort((a, b) => (a.nodeOrder ?? 0) - (b.nodeOrder ?? 0));
-      return { value: { positions, unresolved, totalRaw: rawList.length } };
+      return { value: { positions, unresolved, totalRaw: rawList.length, observedAt } };
     },
   });
   return cached.value;
