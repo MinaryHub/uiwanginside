@@ -699,36 +699,45 @@ export default function KakaoMap({
       ([lat, lng]) => new window.kakao.maps.LatLng(lat, lng),
     );
 
-    if (dimOutside) {
-      // 넓은 사각형을 외곽으로, 시 경계를 구멍으로 둬서 바깥만 덮는다.
-      const world = [
-        new window.kakao.maps.LatLng(30, 120),
-        new window.kakao.maps.LatLng(30, 134),
-        new window.kakao.maps.LatLng(44, 134),
-        new window.kakao.maps.LatLng(44, 120),
-      ];
-      const mask = new window.kakao.maps.Polygon({
-        path: [world, ring],
-        strokeWeight: 0,
-        strokeOpacity: 0,
-        fillColor: "#0b0f14",
-        // 구멍이 적용되지 않더라도 지도가 가려지지 않도록 낮게 유지한다
-        fillOpacity: 0.28,
-        zIndex: 1,
-      });
-      mask.setMap(map);
-      boundaryRef.current.push(mask);
-    }
+    // 넓은 사각형을 외곽으로, 시 경계를 구멍으로 둬서 바깥만 덮는다.
+    const world = [
+      new window.kakao.maps.LatLng(30, 120),
+      new window.kakao.maps.LatLng(30, 134),
+      new window.kakao.maps.LatLng(44, 134),
+      new window.kakao.maps.LatLng(44, 120),
+    ];
+    const mask = new window.kakao.maps.Polygon({
+      path: [world, ring],
+      strokeWeight: 0,
+      strokeOpacity: 0,
+      fillColor: "#0f1b2d",
+      fillOpacity: dimOutside ? 0.34 : 0.18,
+      zIndex: 1,
+    });
+    mask.setMap(map);
+    boundaryRef.current.push(mask);
+
+    const casing = new window.kakao.maps.Polygon({
+      path: ring,
+      strokeWeight: 8,
+      strokeColor: "#ffffff",
+      strokeOpacity: 0.92,
+      strokeStyle: "solid",
+      fillOpacity: 0,
+      zIndex: 2,
+    });
+    casing.setMap(map);
+    boundaryRef.current.push(casing);
 
     const outline = new window.kakao.maps.Polygon({
       path: ring,
-      strokeWeight: 3,
-      strokeColor: "#0f6b60",
-      strokeOpacity: 0.95,
+      strokeWeight: 4.5,
+      strokeColor: "#d9480f",
+      strokeOpacity: 1,
       strokeStyle: "solid",
-      fillColor: "#0f6b60",
-      fillOpacity: dimOutside ? 0 : 0.06,
-      zIndex: 2,
+      fillColor: "#d9480f",
+      fillOpacity: 0,
+      zIndex: 3,
     });
     outline.setMap(map);
     boundaryRef.current.push(outline);
