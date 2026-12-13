@@ -19,11 +19,14 @@ import { LEVEL_COLOR, type TrafficSegment } from "@/lib/traffic";
 import {
   advanceAlongPath,
   bearingDeg,
+  distM,
   planRun,
   snapWithHeading,
   walkWithHeading,
   type LatLng,
+  type PathAnchor,
   type PathRun,
+  type RouteSegments,
 } from "@/lib/busPath";
 import {
   appendBus3D,
@@ -471,8 +474,8 @@ export interface Map3DProps {
   medicalOpen: MedicalPlace[];
   emergencyRooms: EmergencyRoom[];
   busPositions: BusPositionsPayload[];
-  busPaths: Record<string, LatLng[]>;
-  trackedRoutePath?: LatLng[] | null;
+  busPaths: Record<string, RouteSegments>;
+  trackedRoutePath?: RouteSegments | null;
   landmarks: LandmarkItem[];
   evStations: EvStation[];
   shelters: ShelterItem[];
@@ -599,6 +602,9 @@ export default function Map3D(props: Map3DProps) {
         shown: LatLng;
         coastBase: LatLng;
         heading: number;
+        preferredHeading: number | null;
+        anchor: PathAnchor | null;
+        snappedToRoad: boolean;
         at: number;
         confirmedAt: number;
         dur: number;
@@ -2406,22 +2412,22 @@ export default function Map3D(props: Map3DProps) {
         : emptyFC(),
     );
 
-    // 3-4) 추적 버스 노선 & 정류소
+    // 3-4) 추적 버스 노선 & 정류소 (연속 구간별 LineString 분리로 직선 점프 방지)
     setSrc(
       "tracked-route-src",
-      p.trackedRoutePath && p.trackedRoutePath.length >= 2
+      p.trackedRoutePath && p.trackedRoutePath.length > 0
         ? {
             type: "FeatureCollection",
-            features: [
-              {
+            features: p.trackedRoutePath
+              .filter((chunk) => chunk.length >= 2)
+              .map((chunk, idx) => ({
                 type: "Feature",
-                properties: {},
+                properties: { idx },
                 geometry: {
                   type: "LineString",
-                  coordinates: p.trackedRoutePath.map(([lat, lng]) => [lng, lat]),
+                  coordinates: chunk.map(([lat, lng]) => [lng, lat]),
                 },
-              },
-            ],
+              })),
           }
         : emptyFC(),
     );
@@ -2666,37 +2672,42 @@ export default function Map3D(props: Map3DProps) {
       if (src) src.setData(data);
     };
 
-    // 실시간 운행 노선의 실제 도로 폴리라인 표시
+    // 실시간 운행 노선의 실제 도로 폴리라인 표시 (연속 구간별로 분리해 시 외곽 직선 점프 제거, 배경선은 상위 10개 노선으로 시인성 유지)
+    const routeEntries = Object.entries(p.busPaths).slice(0, 10);
     setSrc(
       "bus-routes-src",
       p.activeLayers.transit
         ? {
             type: "FeatureCollection",
-            features: Object.entries(p.busPaths)
-              .filter(([, coords]) => coords.length >= 2)
-              .map(([routeId, coords]) => ({
-                type: "Feature",
-                properties: { routeId },
-                geometry: {
-                  type: "LineString",
-                  coordinates: coords.map(([lat, lng]) => [lng, lat]),
-                },
-              })),
+            features: routeEntries.flatMap(([routeId, chunks]) =>
+              chunks
+                .filter((coords) => coords.length >= 2)
+                .map((coords, idx) => ({
+                  type: "Feature" as const,
+                  properties: { routeId, idx },
+                  geometry: {
+                    type: "LineString" as const,
+                    coordinates: coords.map(([lat, lng]) => [lng, lat]),
+                  },
+                })),
+            ),
           }
         : emptyFC(),
     );
 
     if (p.activeLayers.transit) {
       for (const route of p.busPositions) {
-        const path = p.busPaths[route.routeId];
+        const segs = p.busPaths[route.routeId];
+        const hasSegs = Boolean(segs && segs.length > 0);
         for (const b of route.positions) {
           const key = `${route.routeId}:${b.vehicleNo || `${b.lat.toFixed(4)},${b.lng.toFixed(4)}`}`;
           keep.add(key);
           const to: LatLng = [b.lat, b.lng];
+          const prefHeading = b.heading ?? null;
           const prev = marks.get(key);
 
           if (!prev) {
-            const snapped = path && path.length >= 2 ? snapWithHeading(path, to) : null;
+            const snapped = hasSegs ? snapWithHeading(segs!, to, prefHeading) : null;
             const startPos = snapped ? snapped.pos : to;
             marks.set(key, {
               routeId: route.routeId,
@@ -2711,7 +2722,10 @@ export default function Map3D(props: Map3DProps) {
               rawTo: to,
               shown: startPos,
               coastBase: startPos,
-              heading: snapped ? snapped.heading : (b.heading ?? 0),
+              heading: snapped ? snapped.heading : (prefHeading ?? 0),
+              preferredHeading: prefHeading,
+              anchor: snapped ? snapped.anchor : null,
+              snappedToRoad: Boolean(snapped),
               at: now,
               confirmedAt: now,
               dur: BUS_TWEEN_DEFAULT_MS,
@@ -2733,6 +2747,7 @@ export default function Map3D(props: Map3DProps) {
             prev.lowPlate = Boolean(b.lowPlate);
             prev.nodeName = nextNodeName;
             prev.nodeOrder = nextNodeOrder ?? prev.nodeOrder;
+            if (prefHeading != null) prev.preferredHeading = prefHeading;
 
             if (moved) {
               const dt = now - prev.at;
@@ -2742,34 +2757,67 @@ export default function Map3D(props: Map3DProps) {
                     ? dt
                     : prev.gap * 0.65 + dt * 0.35
                   : prev.gap;
-              const snapped = path && path.length >= 2 ? snapWithHeading(path, to) : null;
+              const snapped = hasSegs
+                ? snapWithHeading(segs!, to, prev.preferredHeading, prev.anchor)
+                : null;
               const targetPos = snapped ? snapped.pos : to;
+              const directDist = distM(prev.shown, targetPos);
               prev.gap = gap;
-              prev.from = prev.shown;
-              prev.to = targetPos;
               prev.rawTo = to;
+              prev.to = targetPos;
               prev.coastBase = targetPos;
               prev.at = now;
               prev.confirmedAt = now;
-              prev.dur = Math.max(
-                BUS_TWEEN_MIN_MS,
-                Math.min(BUS_TWEEN_MAX_MS, gap ?? BUS_TWEEN_DEFAULT_MS),
-              );
-              prev.run = path && path.length >= 2 ? planRun(path, prev.from, targetPos) : null;
-              if (!prev.run) {
+              prev.snappedToRoad = Boolean(snapped);
+
+              const run = hasSegs
+                ? planRun(segs!, prev.shown, targetPos, {
+                    preferredHeading: prev.preferredHeading,
+                    prevAnchor: prev.anchor,
+                  })
+                : null;
+
+              if (run) {
+                prev.from = prev.shown;
+                prev.run = run;
+                prev.anchor = run.toAnchor;
+                prev.dur = Math.max(
+                  BUS_TWEEN_MIN_MS,
+                  Math.min(BUS_TWEEN_MAX_MS, gap ?? BUS_TWEEN_DEFAULT_MS),
+                );
+                prev.done = false;
+              } else if (directDist <= 35) {
+                prev.from = prev.shown;
+                prev.run = null;
+                prev.anchor = snapped ? snapped.anchor : prev.anchor;
                 prev.heading = snapped
                   ? snapped.heading
-                  : (b.heading ?? bearingDeg(prev.from, targetPos));
+                  : (prev.preferredHeading ?? bearingDeg(prev.from, targetPos));
+                prev.dur = 2_500;
+                prev.done = false;
+              } else {
+                // 도로 연속 경로를 확인할 수 없는 큰 점프(회차·경계 재진입·폴리라인 미수신)는
+                // 건물 위를 직선으로 가로지르지 않고 새 정류소 도로 좌표로 즉시 안착시킨다
+                prev.from = targetPos;
+                prev.shown = targetPos;
+                prev.run = null;
+                prev.anchor = snapped ? snapped.anchor : null;
+                prev.heading = snapped
+                  ? snapped.heading
+                  : (prev.preferredHeading ?? prev.heading);
+                prev.done = true;
               }
-              prev.done = false;
-            } else if (prev.done && path && path.length >= 2 && prev.heading === 0) {
-              // 노선 경로가 뒤늦게 도착한 경우에도 실제 확인 좌표를 도로 접선 방향에 정렬
-              const snapped = snapWithHeading(path, prev.rawTo);
+            } else if (prev.done && hasSegs && !prev.snappedToRoad) {
+              // 노선 폴리라인이 버스 위치보다 늦게 도착한 경우 즉시 도로 차선과 방향 앵커에 안착
+              const snapped = snapWithHeading(segs!, prev.rawTo, prev.preferredHeading);
               if (snapped) {
+                prev.from = snapped.pos;
                 prev.to = snapped.pos;
                 prev.coastBase = snapped.pos;
                 prev.shown = snapped.pos;
                 prev.heading = snapped.heading;
+                prev.anchor = snapped.anchor;
+                prev.snappedToRoad = true;
                 prev.confirmedAt = now;
               }
             }
@@ -2797,7 +2845,8 @@ export default function Map3D(props: Map3DProps) {
         const compactFleet = marks.size > 35 && z < 15.2;
 
         for (const [key, item] of marks.entries()) {
-          const path = cur.busPaths[item.routeId];
+          const segs = cur.busPaths[item.routeId];
+          const hasSegs = Boolean(segs && segs.length > 0);
           if (!item.done) {
             const u = Math.min(1, (perfNow - item.at) / item.dur);
             const eased = busEase(u);
@@ -2806,27 +2855,33 @@ export default function Map3D(props: Map3DProps) {
               item.shown = step.pos;
               item.heading = step.heading;
             } else {
+              // item.run === null 은 directDist <= 35m 인 미세 보정 구간만 진입한다
               const pos: LatLng = [
                 item.from[0] + (item.to[0] - item.from[0]) * eased,
                 item.from[1] + (item.to[1] - item.from[1]) * eased,
               ];
-              item.heading = bearingDeg(item.from, item.to);
               item.shown = pos;
             }
             if (u >= 1) {
               item.done = true;
               item.coastBase = item.shown;
               item.confirmedAt = perfNow;
-              if (path && path.length >= 2) anyBusMoving = true;
+              if (item.run) {
+                item.anchor = item.run.toAnchor;
+              }
+              if (hasSegs && item.anchor) anyBusMoving = true;
             } else {
               anyBusMoving = true;
             }
-          } else if (path && path.length >= 2) {
-            // 경기버스 정류소 단위 갱신(30~60초) 공백 동안 실제 도로 경로를 따라 최대 180m 이내로 부드럽게 주행
+          } else if (hasSegs && item.anchor) {
+            // 직전 도착 앵커(연속 구간·차선 고정)에서만 도로를 따라 최대 90m 이내 부드럽게 전진
             const coastSec = Math.max(0, (perfNow - item.confirmedAt) / 1000);
-            const driftM = 180 * (1 - Math.exp(-coastSec / 38));
+            const driftM = 90 * (1 - Math.exp(-coastSec / 32));
             if (driftM > 0.5) {
-              const stepped = advanceAlongPath(path, item.coastBase, driftM);
+              const stepped = advanceAlongPath(segs!, item.coastBase, driftM, {
+                preferredHeading: item.preferredHeading,
+                anchor: item.anchor,
+              });
               if (stepped) {
                 item.shown = stepped.pos;
                 item.heading = stepped.heading;
@@ -2835,10 +2890,13 @@ export default function Map3D(props: Map3DProps) {
                     stepped.pos[0] - item.coastBase[0],
                     stepped.pos[1] - item.coastBase[1],
                   ) > 0.000002;
-                if (driftM < 176 && movedFromBase) anyBusMoving = true;
+                if (driftM < 88 && movedFromBase) anyBusMoving = true;
               }
             } else {
-              const probe = advanceAlongPath(path, item.coastBase, 1);
+              const probe = advanceAlongPath(segs!, item.coastBase, 1, {
+                preferredHeading: item.preferredHeading,
+                anchor: item.anchor,
+              });
               if (
                 probe &&
                 Math.hypot(probe.pos[0] - item.coastBase[0], probe.pos[1] - item.coastBase[1]) >

@@ -46,15 +46,23 @@ function estimateHeadingFromSeq(
   if (idx < 0) return null;
   const cur = stationIndex.get(stationId) ?? UIWANG_STATIC_STATION_MAP.get(stationId);
   if (!cur) return null;
+  const approxM = (a: { lat: number; lng: number }, b: { lat: number; lng: number }) =>
+    Math.hypot((a.lat - b.lat) * 111_000, (a.lng - b.lng) * 88_000);
   const nextId = idx + 1 < seq.length ? seq[idx + 1] : null;
   const prevId = idx > 0 ? seq[idx - 1] : null;
   const next = nextId ? (stationIndex.get(nextId) ?? UIWANG_STATIC_STATION_MAP.get(nextId)) : null;
-  if (next && (next.lat !== cur.lat || next.lng !== cur.lng)) {
-    return Math.round(bearingDeg(cur.lat, cur.lng, next.lat, next.lng));
+  if (next) {
+    const d = approxM(cur, next);
+    if (d >= 15 && d <= 2500) {
+      return Math.round(bearingDeg(cur.lat, cur.lng, next.lat, next.lng));
+    }
   }
   const prev = prevId ? (stationIndex.get(prevId) ?? UIWANG_STATIC_STATION_MAP.get(prevId)) : null;
-  if (prev && (prev.lat !== cur.lat || prev.lng !== cur.lng)) {
-    return Math.round(bearingDeg(prev.lat, prev.lng, cur.lat, cur.lng));
+  if (prev) {
+    const d = approxM(prev, cur);
+    if (d >= 15 && d <= 2500) {
+      return Math.round(bearingDeg(prev.lat, prev.lng, cur.lat, cur.lng));
+    }
   }
   return null;
 }

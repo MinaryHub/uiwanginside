@@ -1,13 +1,15 @@
 import { timedFetch, ok, fail, normalizeServiceKey, asArray, mapWithConcurrency } from "@/lib/fetcher";
 import { fetchWithSharedCache } from "@/lib/sharedCache";
 import { isInsideUiwang, flatMetres } from "@/lib/geo";
+import { MAX_SEGMENT_GAP_M } from "@/lib/busPath";
 
 export const dynamic = "force-dynamic";
 
 const GBIS = "https://apis.data.go.kr/6410000/busrouteservice/v2/getBusRouteLineListv2";
 const CACHE_SEC = 24 * 60 * 60;
-const MARGIN_M = 800;
+const MARGIN_M = 1_200;
 const THIN_M = 10;
+const MAX_ROUTES_PER_REQ = 48;
 
 interface Pt {
   lineSeq: number;
@@ -15,10 +17,16 @@ interface Pt {
   y: number;
 }
 
-/** 노선 조합이 아니라 개별 routeId 단위로 L1/L2 공용 캐시(24시간)한다 */
-async function fetchPath(key: string, routeId: string): Promise<[number, number][]> {
-  const cached = await fetchWithSharedCache<[number, number][]>({
-    key: `bus-route:${routeId}`,
+/**
+ * 노선별 실제 도로 폴리라인을 연속 구간(LatLng[][])으로 분리해 24시간 공용 캐시한다.
+ *
+ * 의왕시 경계 밖으로 나갔다가 다시 돌아오는 왕복·순환 노선에서 경계 밖 점을
+ * 빼고 하나의 배열로 이어 붙이면 직선 점프(600m~1.8km)가 생겨 버스가 건물 위를
+ * 가로질러 움직인다. 인덱스·거리 불연속 지점에서 별도 구간으로 끊어 저장한다.
+ */
+async function fetchPathSegments(key: string, routeId: string): Promise<[number, number][][]> {
+  const cached = await fetchWithSharedCache<[number, number][][]>({
+    key: `bus-route:v2:${routeId}`,
     ttlMs: CACHE_SEC * 1000,
     staleMaxMs: 7 * 24 * 3600_000,
     failCooldownMs: 120_000,
@@ -59,17 +67,41 @@ async function fetchPath(key: string, routeId: string): Promise<[number, number]
         }
       }
 
-      const out: [number, number][] = [];
+      const segments: [number, number][][] = [];
+      let cur: [number, number][] = [];
+      let prevKeptIdx = -1;
+
+      const flush = () => {
+        if (cur.length >= 2) segments.push(cur);
+        cur = [];
+      };
+
       for (let i = 0; i < ordered.length; i++) {
-        if (!near.has(i)) continue;
+        if (!near.has(i)) {
+          flush();
+          prevKeptIdx = -1;
+          continue;
+        }
         const p: [number, number] = [
           Number(ordered[i][0].toFixed(6)),
           Number(ordered[i][1].toFixed(6)),
         ];
-        const prev = out[out.length - 1];
-        if (!prev || flatMetres(prev[0], prev[1], p[0], p[1]) > THIN_M) out.push(p);
+        if (prevKeptIdx >= 0 && i !== prevKeptIdx + 1) {
+          flush();
+        }
+        const prev = cur[cur.length - 1];
+        if (prev && flatMetres(prev[0], prev[1], p[0], p[1]) > MAX_SEGMENT_GAP_M) {
+          flush();
+        }
+        const last = cur[cur.length - 1];
+        if (!last || flatMetres(last[0], last[1], p[0], p[1]) > THIN_M) {
+          cur.push(p);
+        }
+        prevKeptIdx = i;
       }
-      return { value: out };
+      flush();
+
+      return { value: segments };
     },
   });
   return cached.value;
@@ -85,23 +117,23 @@ export async function GET(req: Request) {
     ),
   ]
     .sort()
-    .slice(0, 8);
+    .slice(0, MAX_ROUTES_PER_REQ);
 
   if (ids.length === 0) return ok({ paths: {} }, undefined, CACHE_SEC);
 
   const key = process.env.GBIS_SERVICE_KEY;
   if (!key) return fail({ paths: {} }, "버스 인증키가 설정되지 않았습니다.");
 
-  const results = await mapWithConcurrency(ids, 3, async (id) => {
+  const results = await mapWithConcurrency(ids, 6, async (id) => {
     try {
-      return [id, await fetchPath(key, id)] as const;
+      return [id, await fetchPathSegments(key, id)] as const;
     } catch {
-      return [id, [] as [number, number][]] as const;
+      return [id, [] as [number, number][][]] as const;
     }
   });
-  const paths: Record<string, [number, number][]> = {};
-  for (const [id, coords] of results) {
-    if (coords.length > 1) paths[id] = coords;
+  const paths: Record<string, [number, number][][]> = {};
+  for (const [id, segs] of results) {
+    if (segs.length > 0) paths[id] = segs;
   }
   return ok({ paths }, undefined, CACHE_SEC);
 }
