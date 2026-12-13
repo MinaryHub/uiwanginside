@@ -1,4 +1,4 @@
-import { timedFetch, ok, fail, normalizeServiceKey, asArray } from "@/lib/fetcher";
+import { timedFetch, ok, fail, normalizeServiceKey, asArray, mapWithConcurrency } from "@/lib/fetcher";
 import { fetchWithSharedCache } from "@/lib/sharedCache";
 import { isInsideUiwang, flatMetres } from "@/lib/geo";
 
@@ -22,6 +22,7 @@ async function fetchPath(key: string, routeId: string): Promise<[number, number]
     ttlMs: CACHE_SEC * 1000,
     staleMaxMs: 7 * 24 * 3600_000,
     failCooldownMs: 120_000,
+    provider: "gbis",
     fetcher: async () => {
       const res = await timedFetch(
         `${GBIS}?serviceKey=${normalizeServiceKey(key)}&routeId=${routeId}&format=json`,
@@ -82,19 +83,25 @@ export async function GET(req: Request) {
         .map((s) => s.replace(/[^0-9]/g, ""))
         .filter(Boolean),
     ),
-  ].slice(0, 8);
+  ]
+    .sort()
+    .slice(0, 8);
 
   if (ids.length === 0) return ok({ paths: {} }, undefined, CACHE_SEC);
 
   const key = process.env.GBIS_SERVICE_KEY;
   if (!key) return fail({ paths: {} }, "버스 인증키가 설정되지 않았습니다.");
 
-  const settled = await Promise.allSettled(
-    ids.map(async (id) => [id, await fetchPath(key, id)] as const),
-  );
+  const results = await mapWithConcurrency(ids, 3, async (id) => {
+    try {
+      return [id, await fetchPath(key, id)] as const;
+    } catch {
+      return [id, [] as [number, number][]] as const;
+    }
+  });
   const paths: Record<string, [number, number][]> = {};
-  for (const s of settled) {
-    if (s.status === "fulfilled" && s.value[1].length > 1) paths[s.value[0]] = s.value[1];
+  for (const [id, coords] of results) {
+    if (coords.length > 1) paths[id] = coords;
   }
   return ok({ paths }, undefined, CACHE_SEC);
 }

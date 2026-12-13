@@ -4,9 +4,8 @@ import {
   retryTransient,
   normalizeServiceKey,
   asArray,
-  createTtlCache,
-  createInFlight,
 } from "./fetcher";
+import { fetchWithSharedCache } from "./sharedCache";
 import { fetchStationIndex } from "./busStations";
 import type { BusPosition } from "./types";
 
@@ -24,11 +23,6 @@ import type { BusPosition } from "./types";
 
 const GBIS_LOCATION =
   "https://apis.data.go.kr/6410000/buslocationservice/v2/getBusLocationListv2";
-
-/** 노선별 16초 캐시 + single-flight — 여러 사용자가 같은 노선을 봐도 16초에 1회만 GBIS 를 호출한다 */
-const routeCache = createTtlCache<GbisLocationResult>(16_000, 120);
-const routeInFlight = createInFlight<GbisLocationResult>();
-const STALE_MAX_MS = 2 * 60_000;
 
 interface RawLoc {
   plateNo?: string;
@@ -57,15 +51,14 @@ export async function fetchGbisPositions(
   ggKey: string,
   routeId: string,
 ): Promise<GbisLocationResult> {
-  const hit = routeCache.get(routeId);
-  if (hit) return hit;
-
-  return routeInFlight(routeId, async () => {
-    const again = routeCache.get(routeId);
-    if (again) return again;
-
-    const url = `${GBIS_LOCATION}?serviceKey=${normalizeServiceKey(serviceKey)}&routeId=${routeId}&format=json`;
-    try {
+  const cached = await fetchWithSharedCache<GbisLocationResult>({
+    key: `gbis:pos:${routeId}`,
+    ttlMs: 18_000,
+    staleMaxMs: 3 * 60_000,
+    failCooldownMs: 25_000,
+    provider: "gbis",
+    fetcher: async () => {
+      const url = `${GBIS_LOCATION}?serviceKey=${normalizeServiceKey(serviceKey)}&routeId=${routeId}&format=json`;
       const [json, stationIndex] = await Promise.all([
         retryTransient(async () => {
           const res = await timedFetch(url, {}, 12_000);
@@ -91,7 +84,6 @@ export async function fetchGbisPositions(
       for (const b of asArray<RawLoc>(json?.response?.msgBody?.busLocationList)) {
         const st = stationIndex.get(String(b.stationId ?? ""));
         if (!st) {
-          // 의왕 인접 시 밖(서울 구간 등) — 좌표를 모르니 지도에 찍지 않는다
           unresolved++;
           continue;
         }
@@ -110,13 +102,8 @@ export async function fetchGbisPositions(
       }
 
       positions.sort((a, b) => (a.nodeOrder ?? 0) - (b.nodeOrder ?? 0));
-      const result: GbisLocationResult = { positions, unresolved };
-      routeCache.set(routeId, result);
-      return result;
-    } catch (err) {
-      const stale = routeCache.getStale(routeId, STALE_MAX_MS);
-      if (stale) return stale;
-      throw err;
-    }
+      return { value: { positions, unresolved } };
+    },
   });
+  return cached.value;
 }

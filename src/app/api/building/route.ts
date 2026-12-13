@@ -145,10 +145,11 @@ export async function GET(req: Request) {
   try {
     const cached = await fetchWithSharedCache<BuildingInfoPayload>({
       key: `building:${latKey}:${lngKey}`,
-      ttlMs: 60 * 60_000,
-      staleMaxMs: 24 * 60 * 60_000,
-      failCooldownMs: 30_000,
-      useDb: false,
+      ttlMs: 7 * 24 * 60 * 60_000,
+      staleMaxMs: 30 * 24 * 60 * 60_000,
+      failCooldownMs: 45_000,
+      provider: kakaoKey ? "kakao" : "osm",
+      useDb: true,
       fetcher: async () => {
         const dong = dongFor(lat, lng);
         const nearby = findNearbyCivic(lat, lng);

@@ -7,7 +7,9 @@ import {
   normalizeServiceKey,
   createTtlCache,
   createInFlight,
+  mapWithConcurrency,
 } from "@/lib/fetcher";
+import { fetchWithSharedCache } from "@/lib/sharedCache";
 import { fetchOverpassBusStops } from "@/lib/overpass";
 import { fetchUiwangStations, nearestStations } from "@/lib/busStations";
 import { UIWANG } from "@/lib/uiwang";
@@ -16,12 +18,9 @@ import type { TransitPayload, BusStop, BusArrival } from "@/lib/types";
 export const dynamic = "force-dynamic";
 
 /** 도착정보는 수십 초 단위로 바뀐다 */
-const CACHE_SEC = 20;
-const transitCache = createTtlCache<{ payload: TransitPayload; notice?: string }>(20_000, 80);
-/** 정류소 단위 캐시 + single-flight — 인접 사용자가 같은 정류소를 조회할 때 GBIS 중복 호출을 막는다 */
-const stationArrivalCache = createTtlCache<BusArrival[]>(20_000, 250);
-const stationArrivalInFlight = createInFlight<BusArrival[]>();
-const STATION_STALE_MS = 3 * 60_000;
+const CACHE_SEC = 25;
+const transitCache = createTtlCache<{ payload: TransitPayload; notice?: string }>(25_000, 100);
+const transitInFlight = createInFlight<{ payload: TransitPayload; notice?: string; allFailed: boolean }>();
 
 /** 경기버스 도착정보 (공공데이터포털 6410000) */
 const ARRIVAL =
@@ -58,15 +57,15 @@ function seconds(sec: unknown, min: unknown): number | null {
 
 const EMPTY: TransitPayload = { stops: [], source: "gbis", updatedAt: "" };
 
+/** 정류소 단위 L1+L2 공용 캐시 — 서버리스 인스턴스가 여러 개여도 25초에 1회만 GBIS 를 호출한다 */
 async function fetchArrivals(key: string, stationId: string): Promise<BusArrival[]> {
-  const hit = stationArrivalCache.get(stationId);
-  if (hit) return hit;
-
-  return stationArrivalInFlight(stationId, async () => {
-    const again = stationArrivalCache.get(stationId);
-    if (again) return again;
-
-    try {
+  const cached = await fetchWithSharedCache<BusArrival[]>({
+    key: `gbis:arr:${stationId}`,
+    ttlMs: 25_000,
+    staleMaxMs: 3 * 60_000,
+    failCooldownMs: 25_000,
+    provider: "gbis",
+    fetcher: async () => {
       const res = await timedFetch(
         `${ARRIVAL}?serviceKey=${normalizeServiceKey(key)}&stationId=${stationId}`,
         {},
@@ -106,14 +105,10 @@ async function fetchArrivals(key: string, stationId: string): Promise<BusArrival
         .filter((a) => a.routeName)
         .sort((x, y) => (x.predictSec ?? 9e9) - (y.predictSec ?? 9e9));
 
-      stationArrivalCache.set(stationId, arrivals);
-      return arrivals;
-    } catch (err) {
-      const stale = stationArrivalCache.getStale(stationId, STATION_STALE_MS);
-      if (stale) return stale;
-      throw err;
-    }
+      return { value: arrivals };
+    },
   });
+  return cached.value;
 }
 
 async function osmOnly(lat: number, lng: number, limit: number, reason: string) {
@@ -193,9 +188,13 @@ export async function GET(req: Request) {
     );
   }
 
-  let arrivalErrors = 0;
-  const stops: BusStop[] = await Promise.all(
-    near.map(async (s): Promise<BusStop> => {
+  const res = await transitInFlight(cacheKey, async () => {
+    const again = transitCache.get(cacheKey);
+    if (again) return { ...again, allFailed: false };
+
+    let arrivalErrors = 0;
+    // 동시 3개씩 순차 팬아웃으로 GBIS 초당 세션 초과(99)를 방어한다
+    const stops: BusStop[] = await mapWithConcurrency(near, 3, async (s): Promise<BusStop> => {
       let arrivals: BusArrival[] = [];
       try {
         arrivals = await fetchArrivals(arrivalKey, s.stationId);
@@ -212,18 +211,20 @@ export async function GET(req: Request) {
         distance: s.distance,
         arrivals: arrivals.slice(0, 8),
       };
-    }),
-  );
+    });
 
-  const allFailed = near.length > 0 && arrivalErrors === near.length;
-  const notice = allFailed
-    ? "실시간 버스 도착정보를 일시적으로 불러오지 못해 정류소 위치만 표시합니다."
-    : undefined;
-  const payload: TransitPayload = {
-    stops,
-    source: allFailed ? "osm" : "gbis",
-    updatedAt: nowISO(),
-  };
-  if (!allFailed) transitCache.set(cacheKey, { payload, notice });
-  return ok(payload, notice, allFailed ? undefined : CACHE_SEC);
+    const allFailed = near.length > 0 && arrivalErrors === near.length;
+    const notice = allFailed
+      ? "실시간 버스 도착정보를 일시적으로 불러오지 못해 정류소 위치만 표시합니다."
+      : undefined;
+    const payload: TransitPayload = {
+      stops,
+      source: allFailed ? "osm" : "gbis",
+      updatedAt: nowISO(),
+    };
+    if (!allFailed) transitCache.set(cacheKey, { payload, notice });
+    return { payload, notice, allFailed };
+  });
+
+  return ok(res.payload, res.notice, res.allFailed ? undefined : CACHE_SEC);
 }

@@ -1,5 +1,10 @@
 import { ensureSchema, getSql, hasDb } from "./db";
-import { createInFlight } from "./fetcher";
+import {
+  createInFlight,
+  isProviderCoolingDown,
+  isRateLimitError,
+  markProviderRateLimited,
+} from "./fetcher";
 
 /**
  * 다중 접속 API 호출 제한(Rate Limit) 방어용 다계층 공용 캐시.
@@ -8,8 +13,9 @@ import { createInFlight } from "./fetcher";
  * 2) Single-Flight: 같은 키로 동시에 몰린 요청을 상류 1회 호출로 합침
  * 3) L2 (Neon Postgres `api_cache`): 서버리스 인스턴스가 여러 개 떠도
  *    신선한 응답을 공유해 공공 API 중복 호출을 차단
- * 4) Stale-While-Error + Failure Cooldown: 상류가 429/99/타임아웃을 내면
- *    마지막 정상 응답을 돌려주고 일정 시간 재시도를 억제해 할당량 소진을 방지
+ * 4) Provider Circuit Breaker + Stale-While-Error + Failure Cooldown:
+ *    상류가 429/22/99/타임아웃을 내면 마지막 정상 응답을 돌려주고 일정 시간
+ *    재시도를 억제해 할당량 소진을 방지
  */
 
 export interface CachedResult<T> {
@@ -27,7 +33,7 @@ interface MemEntry {
   expiresAt: number;
 }
 
-const MAX_MEM_ENTRIES = 160;
+const MAX_MEM_ENTRIES = 240;
 const memStore = new Map<string, MemEntry>();
 const failCooldown = new Map<string, number>();
 const inFlight = createInFlight<CachedResult<unknown>>();
@@ -103,6 +109,8 @@ export interface SharedCacheOptions<T> {
   staleMaxMs?: number;
   /** 상류 실패 후 stale 이 있을 때 재호출을 잠시 멈추는 쿨다운 (ms) */
   failCooldownMs?: number;
+  /** 공급자 식별자(gbis/gg/data.go.kr/seoul/kakao/naver 등) — 429/99 시 연쇄 호출 차단 */
+  provider?: string;
   /** Neon DB 공용 L2 캐시 사용 여부 (기본 true) */
   useDb?: boolean;
   /** 실제 상류 API 호출. customTtlMs 를 주면 부분 실패 등 짧은 TTL 을 지정 가능 */
@@ -117,6 +125,7 @@ export async function fetchWithSharedCache<T>(
     ttlMs,
     staleMaxMs = Math.max(ttlMs * 6, 30 * 60_000),
     failCooldownMs = 45_000,
+    provider,
     useDb = true,
     fetcher,
   } = opts;
@@ -129,13 +138,15 @@ export async function fetchWithSharedCache<T>(
     return { value: mem.value as T, notice: mem.notice, stale: false };
   }
 
-  // 2) 직전에 실패했고 쓸 수 있는 L1 stale 이 있으면 쿨다운 동안 상류를 건드리지 않음
+  // 2) 직전에 실패했거나 공급자 쿨다운 중이고 L1 stale 이 있으면 상류를 건드리지 않음
   const failedAt = failCooldown.get(key);
-  if (failedAt && now - failedAt < failCooldownMs && mem && now - mem.at <= staleMaxMs) {
+  const keyCooling = !!(failedAt && now - failedAt < failCooldownMs);
+  const provCooling = !!(provider && isProviderCoolingDown(provider));
+  if ((keyCooling || provCooling) && mem && now - mem.at <= staleMaxMs) {
     const staleMinutes = Math.max(1, Math.round((now - mem.at) / 60_000));
     return {
       value: mem.value as T,
-      notice: `공공 API 일시 지연으로 ${staleMinutes}분 전 데이터를 표시합니다.`,
+      notice: `공공 API 호출 여유 확보를 위해 ${staleMinutes}분 전 데이터를 표시합니다.`,
       stale: true,
       staleMinutes,
     };
@@ -169,6 +180,17 @@ export async function fetchWithSharedCache<T>(
       }
     }
 
+    // 공급자 rate-limit 쿨다운 중이고 DB/L1 stale 이 있으면 즉시 반환
+    if (provider && isProviderCoolingDown(provider) && staleBackup) {
+      const staleMinutes = Math.max(1, Math.round((Date.now() - staleBackup.at) / 60_000));
+      return {
+        value: staleBackup.value,
+        notice: `공공 API 호출 여유 확보를 위해 ${staleMinutes}분 전 데이터를 표시합니다.`,
+        stale: true,
+        staleMinutes,
+      };
+    }
+
     // 4) 상류 API 실제 호출
     try {
       const fresh = await fetcher();
@@ -183,13 +205,16 @@ export async function fetchWithSharedCache<T>(
       putMem(key, entry);
       failCooldown.delete(key);
 
-      // L2 저장은 응답을 늦추지 않되 서버리스 종료 전에 안전하게 완료되도록 병렬 대기
+      // L2 저장은 서버리스 종료 전에 안전하게 완료되도록 대기
       if (useDb) {
         await writeDb(key, entry);
       }
       return { value: fresh.value, notice: fresh.notice, stale: false };
     } catch (err) {
       failCooldown.set(key, Date.now());
+      if (provider && isRateLimitError(err)) {
+        markProviderRateLimited(provider, Math.max(failCooldownMs, 45_000));
+      }
       if (staleBackup) {
         const staleMinutes = Math.max(1, Math.round((Date.now() - staleBackup.at) / 60_000));
         console.warn(

@@ -34,7 +34,8 @@ export async function GET() {
       key: "subway:live",
       ttlMs: 25_000,
       staleMaxMs: 3 * 60_000,
-      failCooldownMs: 20_000,
+      failCooldownMs: 30_000,
+      provider: "seoul",
       fetcher: async () => {
         const data = await fetchUiwangSubway(key);
         const notice =

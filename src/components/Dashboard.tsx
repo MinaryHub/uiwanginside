@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type TouchEvent } from "react";
 import { useSearchParams } from "next/navigation";
 import dynamic from "next/dynamic";
-import useSWR from "swr";
+import useSWR, { SWRConfig } from "swr";
 import { swrFetcher } from "@/lib/fetcher";
 import { useDebounced } from "@/lib/useDebounced";
 import { parseUrlState, useSyncUrl } from "@/lib/urlState";
@@ -167,6 +167,19 @@ const POLL = {
 };
 
 /**
+ * 동시 접속 시 공공 API 429/한도 초과가 발생해도 브라우저 자동 재시도 폭주를 막고,
+ * 백그라운드 탭·오프라인 폴링을 차단해 서버·API 호출량을 최소화한다.
+ */
+const SWR_GLOBAL_CONFIG = {
+  shouldRetryOnError: false,
+  refreshWhenHidden: false,
+  refreshWhenOffline: false,
+  revalidateOnFocus: false,
+  revalidateOnReconnect: false,
+  dedupingInterval: 15_000,
+};
+
+/**
  * 지도가 화면이고 나머지는 그 위에 뜬다.
  *
  * 이전에는 헤더·모드탭·좌패널·지도·우패널이 화면을 나눠 가져 지도가 3분의 1
@@ -174,6 +187,14 @@ const POLL = {
  * 지금은 지도가 전면이고 상단 바·모드 알약·시트가 그 위에 떠 있다.
  */
 export default function Dashboard({ appKey }: { appKey?: string }) {
+  return (
+    <SWRConfig value={SWR_GLOBAL_CONFIG}>
+      <DashboardInner appKey={appKey} />
+    </SWRConfig>
+  );
+}
+
+function DashboardInner({ appKey }: { appKey?: string }) {
   const initial = parseUrlState(useSearchParams());
 
   /** null = 둘러보기. 지도만 보이는 기본 상태다. */

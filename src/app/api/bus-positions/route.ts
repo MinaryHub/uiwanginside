@@ -1,4 +1,4 @@
-import { ok, fail, nowISO } from "@/lib/fetcher";
+import { ok, fail, nowISO, mapWithConcurrency } from "@/lib/fetcher";
 import { fetchGbisPositions } from "@/lib/gbisLocation";
 import { fetchBusPositions } from "@/lib/tago";
 import { isInsideUiwang } from "@/lib/geo";
@@ -6,13 +6,8 @@ import type { BusPositionsPayload } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
-/**
- * 상류 갱신 주기에 맞춘다.
- * 경기버스 위치 API 를 2.5초마다 두드려 재보니 값이 바뀌는 간격이
- * 15.7 · 15.9 · 15.7 초였다. 15초로 두면 두 번에 한 번은 같은 값을
- * 다시 받고, 10초로 줄이면 헛조회가 37% 가 된다.
- */
-const CACHE_SEC = 16;
+/** 상류 갱신 주기(16초) + 다중 접속 여유 */
+const CACHE_SEC = 18;
 
 const EMPTY: BusPositionsPayload = {
   routeId: "",
@@ -24,15 +19,6 @@ const EMPTY: BusPositionsPayload = {
   updatedAt: "",
 };
 
-/**
- * 여러 노선을 한 번에.
- *
- * 노선 하나를 골라야만 버스가 보이던 것을, 근처에 곧 오는 노선들을
- * 함께 띄우기 위해 열었다. 요청마다 노선 수만큼 상류를 두드리므로
- * 위에서 개수를 제한해 보낸다.
- *
- * routes=아이디:이름,아이디:이름 …
- */
 const MAX_ROUTES = 8;
 
 export async function GET(req: Request) {
@@ -51,11 +37,6 @@ export async function GET(req: Request) {
 
   if (!dataKey) return fail(base, "버스 인증키가 설정되지 않았습니다.");
 
-  /**
-   * GBIS 를 먼저 쓴다. 혼잡도·저상·좌석을 함께 주고, TAGO 에 없는
-   * 서울 소속 노선(441번 등)까지 다룬다.
-   * 좌표를 하나도 못 구하면 GPS 를 직접 주는 TAGO 로 넘어간다.
-   */
   if (ggKey) {
     try {
       const r = await fetchGbisPositions(dataKey, ggKey, routeId);
@@ -114,6 +95,7 @@ function safeDecode(v: string): string {
 }
 
 async function manyRoutes(raw: string) {
+  const seen = new Set<string>();
   const wanted = raw
     .split(",")
     .map((pair) => {
@@ -125,7 +107,12 @@ async function manyRoutes(raw: string) {
         name: safeDecode(name).slice(0, 40),
       };
     })
-    .filter((r) => r.id)
+    .filter((r) => {
+      if (!r.id || seen.has(r.id)) return false;
+      seen.add(r.id);
+      return true;
+    })
+    .sort((a, b) => a.id.localeCompare(b.id))
     .slice(0, MAX_ROUTES);
 
   if (wanted.length === 0) {
@@ -141,12 +128,11 @@ async function manyRoutes(raw: string) {
     );
   }
 
-  /*
-   * 한 노선이 실패해도 나머지는 보여준다. 여덟 대를 한 번에 그리는
-   * 화면에서 하나 때문에 전부 사라지면 안 된다.
-   */
-  const settled = await Promise.allSettled(
-    wanted.map(async (r) => {
+  // 동시 3노선씩 제한해 GBIS/TAGO 세션 폭주를 막는다 (각 노선은 L1+L2 공용 캐시로 보호됨)
+  const resolved = await mapWithConcurrency(
+    wanted,
+    3,
+    async (r): Promise<BusPositionsPayload | null> => {
       if (ggKey) {
         try {
           const g = await fetchGbisPositions(dataKey, ggKey, r.id);
@@ -159,40 +145,31 @@ async function manyRoutes(raw: string) {
               source: "gbis" as const,
               unresolved: g.unresolved,
               updatedAt: nowISO(),
-            } satisfies BusPositionsPayload;
+            };
           }
         } catch {
           /* TAGO 로 넘어간다 */
         }
       }
-      const t = await fetchBusPositions(dataKey, r.id);
-      if (!t) return null;
-      return {
-        routeId: r.id,
-        routeName: r.name,
-        positions: t.positions,
-        cityName: t.cityName,
-        source: "tago" as const,
-        unresolved: 0,
-        updatedAt: nowISO(),
-      } satisfies BusPositionsPayload;
-    }),
+      try {
+        const t = await fetchBusPositions(dataKey, r.id);
+        if (!t) return null;
+        return {
+          routeId: r.id,
+          routeName: r.name,
+          positions: t.positions,
+          cityName: t.cityName,
+          source: "tago" as const,
+          unresolved: 0,
+          updatedAt: nowISO(),
+        };
+      } catch {
+        return null;
+      }
+    },
   );
 
-  /*
-   * 의왕 안을 달리는 버스만 남긴다.
-   *
-   * 노선은 의왕을 지나지만 대부분의 차량은 안양·광명·수원 구간에 있다.
-   * 실측하면 여섯 노선 55대 중 의왕 안은 일부뿐이다. 전부 찍으면
-   * 의왕 지도가 이웃 도시 버스로 뒤덮인다.
-   *
-   * 한 대도 안 남은 노선도 빈 채로 돌려준다. 지워버리면 화면이
-   * "아직 안 받았다" 와 "지금 없다" 를 구별하지 못한다 — 둘 다
-   * 목록에 없기 때문이다. 빈 노선을 자리에서 내보내려면 그 구별이
-   * 필요하다.
-   */
-  const routes = settled
-    .map((s) => (s.status === "fulfilled" ? s.value : null))
+  const routes = resolved
     .filter((v): v is BusPositionsPayload => !!v)
     .map((r) => ({
       ...r,
