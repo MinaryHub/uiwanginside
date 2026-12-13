@@ -1,6 +1,7 @@
 import { after } from "next/server";
 import { timedFetch, ok, fail, createTtlCache, createInFlight } from "@/lib/fetcher";
 import { fetchOverpassPlaces } from "@/lib/overpass";
+import { queryOverturePlaces } from "@/lib/overturePlaces";
 import { haversine, isInsideUiwang } from "@/lib/geo";
 import { UIWANG, CATEGORY_MAP, type CategoryKey } from "@/lib/uiwang";
 import { UIWANG_BBOX } from "@/lib/uiwang-boundary";
@@ -284,39 +285,47 @@ export async function GET(req: Request) {
 
       // 2순위: OpenStreetMap — 무인증이지만 샘플이 아닌 실제 데이터
       try {
-        const places = [
-          ...(await fetchOverpassPlaces(codes, rect, { lat, lng })).filter((p) =>
-            isInsideUiwang(p.lat, p.lng),
-          ),
-          ...facilities,
-        ];
-        places.sort((a, b) => (a.distance ?? 0) - (b.distance ?? 0));
-        const notice = key
-          ? "카카오 로컬 호출에 실패해 OpenStreetMap 데이터로 대체했습니다. (© OpenStreetMap contributors)"
-          : "KAKAO_REST_KEY 미설정 — OpenStreetMap 실제 데이터로 표시 중입니다. (© OpenStreetMap contributors)";
-        const payload: PlacesCacheEntry = { places, source: "osm", total: places.length, notice };
-        cache.set(cacheKey, payload, 5 * 60_000);
-        return payload;
+        const osmPlaces = (await fetchOverpassPlaces(codes, rect, { lat, lng })).filter((p) =>
+          isInsideUiwang(p.lat, p.lng),
+        );
+        if (osmPlaces.length > 0) {
+          const places = [...osmPlaces, ...facilities];
+          places.sort((a, b) => (a.distance ?? 0) - (b.distance ?? 0));
+          const notice = key
+            ? "카카오 로컬 호출에 실패해 OpenStreetMap 데이터로 대체했습니다. (© OpenStreetMap contributors)"
+            : "KAKAO_REST_KEY 미설정 · OpenStreetMap 실제 데이터로 표시 중입니다.";
+          const payload: PlacesCacheEntry = { places, source: "osm", total: places.length, notice };
+          cache.set(cacheKey, payload, 5 * 60_000);
+          return payload;
+        }
       } catch (e) {
         console.error("[places:osm]", e);
-        const stale = cache.getStale(cacheKey, STALE_MAX_MS);
-        if (stale) return stale;
-        if (facilities.length > 0) {
-          return {
-            places: facilities,
-            source: "public",
-            total: facilities.length,
-            notice: "카카오·OpenStreetMap 조회에 실패해 공공 표준데이터 시설만 표시합니다.",
-          };
-        }
-        throw e;
       }
+
+      // 3순위: Overture Maps (2026-11-18.0) 의왕 실측 POI 카탈로그
+      const ovPlaces = queryOverturePlaces(codes, rect, { lat, lng });
+      if (ovPlaces.length > 0 || facilities.length > 0) {
+        const places = [...ovPlaces, ...facilities];
+        places.sort((a, b) => (a.distance ?? 0) - (b.distance ?? 0));
+        const payload: PlacesCacheEntry = {
+          places,
+          source: "osm",
+          total: places.length,
+          notice: "Overture Maps 의왕 실측 지도 데이터로 표시 중입니다.",
+        };
+        cache.set(cacheKey, payload, 10 * 60_000);
+        return payload;
+      }
+
+      const stale = cache.getStale(cacheKey, STALE_MAX_MS);
+      if (stale) return stale;
+      throw new Error("장소 조회 결과가 없습니다.");
     });
     return sendEntry(entry);
   } catch {
     return fail(
       { places: [], source: "osm" as const, total: 0 },
-      "카카오·OpenStreetMap 모두 조회에 실패했습니다.",
+      "장소 데이터를 불러오지 못했습니다.",
     );
   }
 }

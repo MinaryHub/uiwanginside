@@ -1,157 +1,137 @@
 "use client";
 
-import Icon, { LAYER_ICON } from "@/components/Icon";
+import { useEffect, useRef } from "react";
+import Icon, { FILTER_ICON } from "@/components/Icon";
 import {
   DONG_METRIC_META,
+  MAP_FILTERS,
   type Dong3DMetric,
-  type PublicLayerId,
-  type PublicLayerState,
+  type MapFilterId,
 } from "@/lib/map3d";
-import type { LayerCounts } from "@/components/LayerControl3D";
-
-export const CORE_FILTER_LAYERS: {
-  id: PublicLayerId;
-  label: string;
-  dot: string;
-  hint: string;
-}[] = [
-  { id: "transit", label: "버스", dot: "#1d4ed8", hint: "실시간 시내·마을·광역 버스 · 정류소 · 1호선" },
-  { id: "traffic", label: "교통·CCTV", dot: "#dc2626", hint: "실시간 도로 정체 · 돌발사고 · 경기 CCTV 57대" },
-  { id: "medical", label: "의료", dot: "#e11d48", hint: "진료중 병원·약국 · 응급실 병상" },
-  { id: "ev", label: "충전", dot: "#16a34a", hint: "전기차 충전소 실시간 가능 기수" },
-  { id: "civic", label: "공공", dot: "#7c3aed", hint: "도서관 · 쉼터 · 지역화폐 가맹점" },
-];
 
 /**
- * 지도 정보 1-탭 필터 바.
+ * 상단 검색창 아래 10개 카테고리 단일 선택 필터 바.
  *
- * - '전체' 상태에서는 모든 핵심 정보가 표시되며, 원하는 항목(예: 버스, 교통·CCTV, 의료)을
- *   한 번 누르면 해당 정보만 즉시 단독 필터링된다.
- * - 필터링된 상태에서 다른 항목을 추가로 눌러 조합할 수 있고, '전체'를 누르거나
- *   마지막 활성 항목을 다시 누르면 전체 보기로 돌아간다.
+ * 음식점 · 카페 · 병원 · 관공서 · 학교 · 마트 · 도서관 · 대중교통 · 교통상황 · CCTV
+ * 규칙: 필터는 항상 하나씩만 작동한다. 다른 필터를 누르면 즉시 교체되고,
+ * 현재 활성 필터를 다시 누르면 필터를 해제해 순수 3D 도시 지도를 본다.
  */
 export default function QuickLayerBar({
-  layers,
+  activeFilter,
   onSelectFilter,
-  onResetAll,
+  activeCount,
+  loading,
+  dong3dOn,
   dongMetric,
   onChangeDongMetric,
-  counts,
   sheetOpen,
 }: {
-  layers: PublicLayerState;
-  onSelectFilter: (id: PublicLayerId) => void;
-  onResetAll: () => void;
+  activeFilter: MapFilterId | null;
+  onSelectFilter: (id: MapFilterId) => void;
+  activeCount?: number;
+  loading?: boolean;
+  dong3dOn: boolean;
   dongMetric: Dong3DMetric;
   onChangeDongMetric: (m: Dong3DMetric) => void;
-  counts: LayerCounts;
   sheetOpen: boolean;
 }) {
-  const activeCoreCount = CORE_FILTER_LAYERS.filter((l) => layers[l.id]).length;
-  const isAllMode = activeCoreCount === CORE_FILTER_LAYERS.length;
+  const pillRefs = useRef<Partial<Record<MapFilterId, HTMLButtonElement | null>>>({});
 
-  const countFor = (id: PublicLayerId): number | undefined => {
-    if (id === "traffic") return counts.traffic;
-    if (id === "transit") return counts.transit;
-    if (id === "medical") return counts.medical;
-    if (id === "ev") return counts.ev;
-    if (id === "civic") return counts.civic;
-    return undefined;
-  };
+  // 모바일 가로 스크롤에서도 선택된 필터(기본 '대중교통' 등)가 즉시 눈에 띄게 스크롤 정렬한다
+  useEffect(() => {
+    if (!activeFilter) return;
+    const el = pillRefs.current[activeFilter];
+    if (el) {
+      el.scrollIntoView({ inline: "center", block: "nearest", behavior: "smooth" });
+    }
+  }, [activeFilter]);
 
   return (
     <div
-      className={`pointer-events-none absolute right-2.5 top-[calc(58px+env(safe-area-inset-top,0px))] z-20 flex flex-col gap-1.5 transition-[left] duration-200 sm:right-16 sm:top-[64px] ${
-        sheetOpen ? "left-2.5 sm:left-[420px]" : "left-2.5 sm:left-3"
+      className={`pointer-events-none absolute inset-x-0 top-[calc(58px+env(safe-area-inset-top,0px))] z-20 px-2.5 sm:top-[64px] sm:px-3 ${
+        sheetOpen ? "sm:left-[412px]" : ""
       }`}
     >
-      <div
-        role="toolbar"
-        aria-label="지도 정보 필터"
-        className="no-scrollbar scroll-fade-r pointer-events-auto flex items-center gap-1.5 overflow-x-auto py-0.5 pr-4 sm:pr-2"
-      >
-        <button
-          type="button"
-          onClick={onResetAll}
-          aria-pressed={isAllMode}
-          title="의왕시 모든 실시간 정보 함께 보기"
-          className={`press flex h-8 shrink-0 items-center gap-1 rounded-[var(--radius-full)] px-3 text-[12px] font-bold transition ${
-            isAllMode
-              ? "brand-fill border shadow-sm"
-              : "glass text-[var(--text-muted)] hover:text-[var(--text)]"
-          }`}
+      <div className="flex flex-col gap-1.5">
+        <div
+          role="radiogroup"
+          aria-label="지도 정보 단일 필터"
+          className="scroll-fade-r no-scrollbar pointer-events-auto flex items-center gap-1.5 overflow-x-auto pb-1 pr-6 sm:pr-0"
         >
-          <span>전체</span>
-        </button>
-
-        {CORE_FILTER_LAYERS.map((item) => {
-          const on = layers[item.id];
-          const soloActive = !isAllMode && on;
-          const cnt = countFor(item.id);
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => onSelectFilter(item.id)}
-              aria-pressed={soloActive}
-              title={
-                isAllMode
-                  ? `${item.label}만 보기 · ${item.hint}`
-                  : on
-                    ? `${item.label} 숨기기`
-                    : `${item.label} 함께 보기`
-              }
-              className={`press flex h-8 shrink-0 items-center gap-1.5 rounded-[var(--radius-full)] px-3 text-[12px] font-bold transition ${
-                soloActive
-                  ? "brand-fill border shadow-sm"
-                  : "glass text-[var(--text)] hover:bg-[var(--surface-2)]"
-              }`}
-            >
-              <span
-                aria-hidden
-                className="flex shrink-0 items-center"
-                style={{ color: soloActive ? "currentColor" : item.dot }}
-              >
-                <Icon name={LAYER_ICON[item.id]} size={13.5} strokeWidth={1.85} />
-              </span>
-              <span>{item.label}</span>
-              {on && cnt != null && cnt > 0 && (
-                <span
-                  className={`tnum text-[11px] font-semibold ${
-                    soloActive ? "opacity-80" : "text-[var(--text-muted)]"
-                  }`}
-                >
-                  {cnt.toLocaleString("ko-KR")}
-                </span>
-              )}
-            </button>
-          );
-        })}
-      </div>
-
-      {/* 행정동 3D 프리즘이 켜졌을 때만 지표 전환 바 노출 */}
-      {layers.dong3d && (
-        <div className="glass pointer-events-auto inline-flex w-fit items-center gap-1 rounded-[var(--radius-full)] p-1">
-          <span className="px-2 text-[11px] font-bold text-[var(--text-muted)]">동 3D 지표</span>
-          {(Object.keys(DONG_METRIC_META) as Dong3DMetric[]).map((m) => {
-            const active = dongMetric === m;
+          {MAP_FILTERS.map((f) => {
+            const active = activeFilter === f.id;
+            const showCount = active && activeCount != null && activeCount > 0;
             return (
               <button
-                key={m}
+                key={f.id}
+                ref={(el) => {
+                  pillRefs.current[f.id] = el;
+                }}
                 type="button"
-                onClick={() => onChangeDongMetric(m)}
-                className={`press rounded-[var(--radius-full)] px-2.5 py-1 text-[11px] font-bold transition ${
+                role="radio"
+                aria-checked={active}
+                onClick={() => onSelectFilter(f.id)}
+                title={
                   active
-                    ? "brand-fill"
-                    : "text-[var(--text-muted)] hover:bg-[var(--surface-2)] hover:text-[var(--text)]"
+                    ? `${f.label} 필터 해제 (순수 3D 지도 보기)`
+                    : `${f.label}만 단독으로 표시`
+                }
+                className={`press flex h-8 shrink-0 items-center gap-1.5 rounded-[var(--radius-full)] px-3 text-[12px] font-bold transition ${
+                  active
+                    ? "brand-fill border"
+                    : "glass text-[var(--text)] hover:border-[var(--brand)]/45 hover:bg-[var(--surface)]"
                 }`}
               >
-                {DONG_METRIC_META[m].label}
+                <span
+                  aria-hidden
+                  className="flex shrink-0 items-center"
+                  style={active ? undefined : { color: f.color }}
+                >
+                  <Icon name={FILTER_ICON[f.id]} size={13.5} strokeWidth={1.9} />
+                </span>
+                <span>{f.label}</span>
+                {active && loading && !showCount && (
+                  <span
+                    aria-hidden
+                    className="h-1.5 w-1.5 animate-pulse rounded-full bg-current opacity-80"
+                  />
+                )}
+                {showCount && (
+                  <span className="tnum rounded-full bg-white/20 px-1.5 py-0.5 text-[10px] font-extrabold leading-none dark:bg-slate-950/25">
+                    {activeCount}
+                  </span>
+                )}
               </button>
             );
           })}
         </div>
-      )}
+
+        {/* 행정동 3D 프리즘을 켠 경우에만 지표 전환 바 노출 */}
+        {dong3dOn && (
+          <div className="pointer-events-auto flex items-center gap-1 self-start rounded-[var(--radius-full)] bg-[var(--glass)]/90 px-2 py-1 shadow-sm backdrop-blur-md">
+            <span className="px-1.5 text-[10.5px] font-bold text-[var(--text-faint)]">
+              동 지표
+            </span>
+            {(Object.keys(DONG_METRIC_META) as Dong3DMetric[]).map((m) => {
+              const active = dongMetric === m;
+              return (
+                <button
+                  key={m}
+                  type="button"
+                  onClick={() => onChangeDongMetric(m)}
+                  className={`press rounded-[var(--radius-full)] px-2.5 py-1 text-[11px] font-bold transition ${
+                    active
+                      ? "brand-fill"
+                      : "text-[var(--text-muted)] hover:bg-[var(--surface-2)] hover:text-[var(--text)]"
+                  }`}
+                >
+                  {DONG_METRIC_META[m].label}
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

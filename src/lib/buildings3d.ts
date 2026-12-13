@@ -213,16 +213,16 @@ export function buildArchitecturalColorExpr(mood: ResolvedMood): ExpressionSpeci
       "match",
       ["get", "c"],
       "a",
-      ["interpolate", ["linear"], ["get", "h"], 15, "#364c73", 45, "#4d6fa6", 80, "#6892cf"],
+      ["interpolate", ["linear"], ["get", "h"], 15, "#233c63", 45, "#366199", 80, "#518cd1"],
       "r",
-      ["interpolate", ["linear"], ["get", "h"], 4, "#2c3a52", 18, "#384b6b"],
+      ["interpolate", ["linear"], ["get", "h"], 4, "#1b2c47", 18, "#263f63"],
       "c",
-      ["interpolate", ["linear"], ["get", "h"], 8, "#315478", 35, "#4a7eb0", 70, "#6ca6db"],
+      ["interpolate", ["linear"], ["get", "h"], 8, "#1b4d6e", 35, "#2878a8", 70, "#41aee3"],
       "s",
-      ["interpolate", ["linear"], ["get", "h"], 6, "#424663", 24, "#575d82"],
+      ["interpolate", ["linear"], ["get", "h"], 6, "#1f4754", 24, "#2d6878"],
       "i",
-      ["interpolate", ["linear"], ["get", "h"], 5, "#253244", 20, "#33445c"],
-      ["interpolate", ["linear"], ["get", "h"], 4, "#293852", 22, "#3c547d", 60, "#5c82bd"],
+      ["interpolate", ["linear"], ["get", "h"], 5, "#192638", 20, "#243750"],
+      ["interpolate", ["linear"], ["get", "h"], 4, "#1b2e4a", 22, "#2d4c78", 60, "#4a7db8"],
     ];
   }
 
@@ -231,40 +231,40 @@ export function buildArchitecturalColorExpr(mood: ResolvedMood): ExpressionSpeci
       "match",
       ["get", "c"],
       "a",
-      ["interpolate", ["linear"], ["get", "h"], 15, "#f3e5d7", 40, "#e6d9e2", 75, "#c5c4e3"],
+      ["interpolate", ["linear"], ["get", "h"], 15, "#ece4e2", 40, "#dbe0ed", 75, "#b3c9ea"],
       "r",
-      ["interpolate", ["linear"], ["get", "h"], 4, "#f5e3cf", 18, "#ebd1ba"],
+      ["interpolate", ["linear"], ["get", "h"], 4, "#f0e3dc", 18, "#e3d6d4"],
       "c",
-      ["interpolate", ["linear"], ["get", "h"], 8, "#dce0ec", 35, "#b9c5e2", 70, "#95abd6"],
+      ["interpolate", ["linear"], ["get", "h"], 8, "#cfe2f2", 35, "#a4c8e8", 70, "#7ab0e0"],
       "s",
-      ["interpolate", ["linear"], ["get", "h"], 6, "#f2dec3", 24, "#e6c8a2"],
+      ["interpolate", ["linear"], ["get", "h"], 6, "#ddece8", 24, "#c5ded9"],
       "i",
-      ["interpolate", ["linear"], ["get", "h"], 5, "#d8d8de", 20, "#c5c7d4"],
-      ["interpolate", ["linear"], ["get", "h"], 4, "#f4e6d6", 22, "#e4d4dc", 60, "#b8c0de"],
+      ["interpolate", ["linear"], ["get", "h"], 5, "#d2dae3", 20, "#bcc9d9"],
+      ["interpolate", ["linear"], ["get", "h"], 4, "#ede5e0", 22, "#d8dfeb", 60, "#a8c1e3"],
     ];
   }
 
-  // 낮(day) — 실제 한국 수도권 신도시·주거지 건축 자재감 반영
+  // 낮(day): 미래형 스마트시티 건축 팔레트 (쿨 알라바스터 · 글래스 시안 · 에코 민트스톤)
   return [
     "match",
     ["get", "c"],
-    // 아파트: 밝은 아이보리~쿨 콘크리트, 초고층일수록 스카이글래스 톤
+    // 아파트: 깔끔한 쿨 알라바스터~실버 콘크리트, 초고층일수록 글래스 블루
     "a",
-    ["interpolate", ["linear"], ["get", "h"], 15, "#f1ede6", 35, "#e3eaf2", 65, "#c7dbf0"],
-    // 일반 주거·빌라·단독: 따뜻한 크림·테라코타 스톤
+    ["interpolate", ["linear"], ["get", "h"], 15, "#edf2f7", 35, "#dce8f5", 65, "#b3d4f2"],
+    // 일반 주거·빌라·단독: 정제된 라이트 플래티넘 스톤
     "r",
-    ["interpolate", ["linear"], ["get", "h"], 4, "#f5ece0", 14, "#ede0ce", 26, "#e3d5c3"],
-    // 상업·오피스·지식산업센터: 현대적 쿨 글래스 블루-실버
+    ["interpolate", ["linear"], ["get", "h"], 4, "#f1f4f8", 14, "#e6ecf3", 26, "#dae3ee"],
+    // 상업·오피스·테크노파크: 미래형 글래스 시안-코발트
     "c",
-    ["interpolate", ["linear"], ["get", "h"], 8, "#d9e6f2", 28, "#b7d3eb", 60, "#8ebce3"],
-    // 학교·도서관·공공청사: 차분한 웜 샌드스톤·연벽돌
+    ["interpolate", ["linear"], ["get", "h"], 8, "#d4eaf8", 28, "#a2d2f2", 60, "#6ab7eb"],
+    // 학교·도서관·공공청사: 차분한 에코 민트-스톤
     "s",
-    ["interpolate", ["linear"], ["get", "h"], 6, "#f0e4ce", 24, "#e5d2b3"],
-    // 산업·공장·물류창고: 매트 슬레이트 그레이
+    ["interpolate", ["linear"], ["get", "h"], 6, "#e1f2ee", 24, "#c5e6de"],
+    // 산업·공장·물류창고: 매트 티타늄 슬레이트
     "i",
-    ["interpolate", ["linear"], ["get", "h"], 5, "#dce2e8", 20, "#c8d2dc"],
+    ["interpolate", ["linear"], ["get", "h"], 5, "#d6dfe9", 20, "#bfcdda"],
     // 기타 일반 건축물
-    ["interpolate", ["linear"], ["get", "h"], 4, "#f4eee4", 20, "#e5e9ef", 55, "#c2d7ec"],
+    ["interpolate", ["linear"], ["get", "h"], 4, "#eef3f8", 20, "#dfe9f4", 55, "#b5d3ef"],
   ];
 }
 
@@ -274,10 +274,12 @@ export function buildRoofColorExpr(mood: ResolvedMood): ExpressionSpecification 
       "match",
       ["get", "c"],
       "c",
-      "#88bef0",
+      "#5cd4f7",
       "a",
-      "#6f94c9",
-      "#5575a8",
+      "#5588c7",
+      "s",
+      "#3ea6b5",
+      "#3e6596",
     ];
   }
   if (mood === "sunset") {
@@ -285,21 +287,21 @@ export function buildRoofColorExpr(mood: ResolvedMood): ExpressionSpecification 
       "match",
       ["get", "c"],
       "c",
-      "#aebce0",
+      "#94bee6",
       "a",
-      "#dfd5e3",
-      "#e8d9ce",
+      "#cfd9eb",
+      "#dce0e8",
     ];
   }
   return [
     "match",
     ["get", "c"],
     "c",
-    "#9fc2e0",
+    "#7ec0eb",
     "a",
-    "#d4dee8",
+    "#c9dceb",
     "s",
-    "#d9c7a8",
-    "#cfd8e3",
+    "#b0dbd1",
+    "#c6d6e6",
   ];
 }

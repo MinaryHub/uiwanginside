@@ -135,11 +135,16 @@ const TTL = 10 * 60_000;
 const cache = createTtlCache<Place[]>(TTL, 100);
 const stopCache = createTtlCache<OsmBusStop[]>(TTL, 60);
 
+let overpassCooldownUntil = 0;
+
 /**
  * Overpass 공통 호출 — 미러를 순차 시도.
- * 미러 3곳 × 타임아웃이 그대로 응답 지연이 되므로 개별 타임아웃을 짧게 잡는다.
+ * 클라우드 IP 차단(HTTP 200 error)이나 장애 시 5분간 즉시 폴백으로 전환해 지연을 막는다.
  */
-async function runOverpass(query: string, timeoutMs = 8_000): Promise<OverpassElement[]> {
+async function runOverpass(query: string, timeoutMs = 3_500): Promise<OverpassElement[]> {
+  if (Date.now() < overpassCooldownUntil) {
+    throw new Error("Overpass 일시 중단(쿨다운)");
+  }
   const body = `data=${encodeURIComponent(query)}`;
   let lastErr: unknown = null;
 
@@ -155,12 +160,16 @@ async function runOverpass(query: string, timeoutMs = 8_000): Promise<OverpassEl
         timeoutMs,
       );
       if (!res.ok) throw new Error(`overpass ${res.status}`);
-      const json = (await res.json()) as { elements?: OverpassElement[] };
-      return json.elements ?? [];
+      const json = (await res.json()) as { elements?: OverpassElement[]; error?: string };
+      if (json.error || !Array.isArray(json.elements)) {
+        throw new Error(json.error ?? "overpass malformed payload");
+      }
+      return json.elements;
     } catch (e) {
       lastErr = e;
     }
   }
+  overpassCooldownUntil = Date.now() + 5 * 60_000;
   throw lastErr instanceof Error ? lastErr : new Error("Overpass 호출 실패");
 }
 
@@ -245,7 +254,7 @@ export async function fetchOverpassPlaces(
   const query = buildQuery(codes, box);
   if (!query) return [];
 
-  const elements = await runOverpass(query, 8_000);
+  const elements = await runOverpass(query, 3_500);
 
   const places: Place[] = [];
   const seen = new Set<string>();

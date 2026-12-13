@@ -18,7 +18,10 @@ export default function Logo({
   size?: number;
   className?: string;
 }) {
-  const clipId = useId();
+  const uid = useId();
+  const clipId = `${uid}-clip`;
+  const skyGradId = `${uid}-sky`;
+  const sunGradId = `${uid}-sun`;
   return (
     <svg
       width={size}
@@ -32,19 +35,36 @@ export default function Logo({
         <clipPath id={clipId}>
           <circle cx="16" cy="16" r="15" />
         </clipPath>
+        <linearGradient id={skyGradId} x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stopColor="#0284c7" />
+          <stop offset="55%" stopColor="#0891b2" />
+          <stop offset="100%" stopColor="#0f766e" />
+        </linearGradient>
+        <linearGradient id={sunGradId} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#e0f2fe" />
+          <stop offset="100%" stopColor="#38bdf8" />
+        </linearGradient>
       </defs>
 
-      {/* 원 — 의왕의 'ㅇ' */}
-      <circle cx="16" cy="16" r="15" fill="#0f6b60" />
+      {/* 원: 의왕의 'ㅇ' (레이크 시안 · 에코 틸 그라디언트) */}
+      <circle cx="16" cy="16" r="15" fill={`url(#${skyGradId})`} />
 
       <g clipPath={`url(#${clipId})`}>
-        {/* 떠오르는 해 — 봉우리 뒤에 두어 능선 위로 걸치게 한다 */}
-        <circle cx="16" cy="13.5" r="4.4" fill="#f2b23e" />
+        {/* 미래 도시의 빛: 봉우리 뒤 수평 광채 */}
+        <circle cx="16" cy="13.2" r="4.6" fill={`url(#${sunGradId})`} opacity="0.95" />
 
-        {/* 세 봉우리 — 가운데를 높여 하나의 산으로 묶는다 */}
+        {/* 세 봉우리: 청계·모락·백운의 기하학적 능선 */}
         <path
-          d="M-2 34 L6.5 21.5 L11 26 L16 16.5 L21.5 25 L26 20.5 L34 34 Z"
+          d="M-2 34 L6.5 21.5 L11 25.5 L16 15.8 L21.2 24.8 L26 20.4 L34 34 Z"
           fill="#ffffff"
+        />
+        {/* 호수 수평선 반사 액센트 */}
+        <path
+          d="M4 28.5 H28"
+          stroke="#0284c7"
+          strokeWidth="1.2"
+          strokeOpacity="0.28"
+          strokeLinecap="round"
         />
       </g>
     </svg>

@@ -77,7 +77,7 @@ import DongCard from "@/components/DongCard";
 import MapCard from "@/components/MapCard";
 import BuildingCard from "@/components/BuildingCard";
 import LayerControl3D from "@/components/LayerControl3D";
-import QuickLayerBar, { CORE_FILTER_LAYERS } from "@/components/QuickLayerBar";
+import QuickLayerBar from "@/components/QuickLayerBar";
 import Map3DLegend from "@/components/Map3DLegend";
 import InstallHint from "@/components/InstallHint";
 import PlacesPanel from "@/components/panels/PlacesPanel";
@@ -102,12 +102,14 @@ import LocalCurrencyPanel from "@/components/panels/LocalCurrencyPanel";
 import {
   CAMERA_PRESETS,
   DEFAULT_LAYERS_3D,
+  MAP_FILTER_MAP,
   spanToZoom3D,
   type CameraPreset,
   type Dong3DMetric,
   type FocusTarget3D,
   type LightingMood,
   type MapEngineMode,
+  type MapFilterId,
   type PickedBuilding,
   type PublicLayerId,
   type PublicLayerState,
@@ -221,6 +223,8 @@ function DashboardInner({ appKey }: { appKey?: string }) {
   >(null);
   const [activeDong, setActiveDong] = useState<string | null>(initial.dong);
   const [mapEngine, setMapEngine] = useState<MapEngineMode>("3d");
+  /** 10개 카테고리 단일 필터(기본: 대중교통). 항상 하나씩만 작동한다. */
+  const [activeFilter, setActiveFilter] = useState<MapFilterId | null>("transit");
   const [layers3d, setLayers3d] = useState<PublicLayerState>(DEFAULT_LAYERS_3D);
   const [layerPanelOpen, setLayerPanelOpen] = useState(false);
   const [dong3dMetric, setDong3dMetric] = useState<Dong3DMetric>("population");
@@ -376,35 +380,54 @@ function DashboardInner({ appKey }: { appKey?: string }) {
   // ── 데이터 ────────────────────────────────────────────
   const needs = (c: CardId) => !!def?.cards.includes(c);
 
-  /** 핵심 5개 정보 필터는 사용자의 필터 바 선택을 그대로 따르고, 동3D·공장 분석만 모드와 연동한다 */
+  /**
+   * 10개 카테고리 단일 필터와 3D 환경 설정(건물·지형·동3D)을 결합한다.
+   * 필터는 항상 하나씩만 활성화되어 지도 위 정보가 겹치지 않게 유지한다.
+   */
   const effectiveLayers = useMemo<PublicLayerState>(() => {
     const dong3dOn = layers3d.dong3d || mode === "dong";
     return {
       buildings: layers3d.buildings,
       terrain: layers3d.terrain,
       dong3d: dong3dOn,
-      traffic: layers3d.traffic,
-      transit: layers3d.transit || !!busAlert,
-      medical: layers3d.medical,
-      ev: layers3d.ev || (dong3dOn && dong3dMetric === "ev"),
+      transit: activeFilter === "transit" || !!busAlert,
+      traffic: activeFilter === "traffic",
+      cctv: activeFilter === "cctv",
+      medical: activeFilter === "hospital",
+      library: activeFilter === "library",
+      ev: mode === "transit" || (dong3dOn && dong3dMetric === "ev"),
       factories:
         layers3d.factories ||
         mode === "dong" ||
         (dong3dOn && dong3dMetric === "factories"),
-      civic: layers3d.civic,
+      civic: mode === "weather",
     };
-  }, [layers3d, busAlert, mode, dong3dMetric]);
+  }, [layers3d, activeFilter, busAlert, mode, dong3dMetric]);
   const is3d = mapEngine === "3d";
 
+  const filterPlaceCategory = activeFilter
+    ? (MAP_FILTER_MAP[activeFilter].placeCategory ?? null)
+    : null;
+  const placeQueryCategories = useMemo(() => {
+    if (def?.categories.length) return [...def.categories].sort();
+    if (filterPlaceCategory) return [filterPlaceCategory];
+    return [];
+  }, [def, filterPlaceCategory]);
+  const placeQueryArea = searchArea ?? {
+    rect: `${UIWANG_BBOX.minLng},${UIWANG_BBOX.minLat},${UIWANG_BBOX.maxLng},${UIWANG_BBOX.maxLat}`,
+    lat: center.lat,
+    lng: center.lng,
+  };
+
   const places = useSWR<ApiEnvelope<PlacesPayload>>(
-    def?.categories.length && searchArea
-      ? `/api/places?categories=${[...def.categories].sort().join(",")}` +
-          `&rect=${roundRect(searchArea.rect)}&lat=${searchArea.lat.toFixed(3)}` +
-          `&lng=${searchArea.lng.toFixed(3)}`
+    placeQueryCategories.length > 0
+      ? `/api/places?categories=${placeQueryCategories.join(",")}` +
+          `&rect=${roundRect(placeQueryArea.rect)}&lat=${placeQueryArea.lat.toFixed(3)}` +
+          `&lng=${placeQueryArea.lng.toFixed(3)}`
       : null,
     swrFetcher,
     {
-      keepPreviousData: true,
+      keepPreviousData: false,
       revalidateOnFocus: false,
       revalidateOnReconnect: false,
       dedupingInterval: 60_000,
@@ -438,7 +461,7 @@ function DashboardInner({ appKey }: { appKey?: string }) {
     dedupingInterval: 5 * 60_000,
   });
   const emergency = useSWR<ApiEnvelope<EmergencyPayload>>(
-    needs("emergency") || (is3d && effectiveLayers.medical) ? "/api/emergency" : null,
+    needs("emergency") || effectiveLayers.medical ? "/api/emergency" : null,
     swrFetcher,
     {
       refreshInterval: POLL.emergency,
@@ -536,7 +559,7 @@ function DashboardInner({ appKey }: { appKey?: string }) {
     { revalidateOnFocus: false, revalidateOnReconnect: false, dedupingInterval: 60 * 60_000 },
   );
   const libraries = useSWR<ApiEnvelope<LibrariesPayload>>(
-    needs("libraries") || (is3d && effectiveLayers.civic) ? "/api/libraries" : null,
+    needs("libraries") || effectiveLayers.library ? "/api/libraries" : null,
     swrFetcher,
     { revalidateOnFocus: false, revalidateOnReconnect: false, dedupingInterval: 60 * 60_000 },
   );
@@ -1063,22 +1086,48 @@ function DashboardInner({ appKey }: { appKey?: string }) {
   /** 화면 아래에 카드가 떠 있는가 — 범례를 비켜 주는 판단에 쓴다 */
   const bottomCard = !!(selectedPlaceId || marker);
 
-  const basePlaces = def?.layers.places ? placeList : NO_PLACES;
+  const basePlaces = def?.layers.places || !!filterPlaceCategory ? placeList : NO_PLACES;
   const mapPlaces = useMemo(() => {
+    // '병원' 단독 필터에서는 야간·주말에도 국립중앙의료원 의왕 병·의원 전체를 함께 표시한다
+    let sourcePlaces = basePlaces;
+    if (activeFilter === "hospital") {
+      const nmcHospitals: Place[] = (medical.data?.data.places ?? [])
+        .filter((m) => m.kind === "hospital" && m.lat != null && m.lng != null)
+        .map((m) => ({
+          id: `med:${m.id}`,
+          name: m.name,
+          category: "HP8",
+          categoryName: m.category || "병·의원",
+          phone: m.phone,
+          address: m.address,
+          roadAddress: m.address,
+          lat: m.lat!,
+          lng: m.lng!,
+          distance: null,
+          url: "",
+        }));
+      if (nmcHospitals.length > 0) {
+        const seenNames = new Set(nmcHospitals.map((h) => h.name));
+        sourcePlaces = [
+          ...nmcHospitals,
+          ...basePlaces.filter((p) => !seenNames.has(p.name)),
+        ];
+      }
+    }
     // 한 종류만 고르면 지도도 그것만 남긴다
-    let narrowed = only ? basePlaces.filter((p) => p.category === only) : basePlaces;
+    let narrowed = only ? sourcePlaces.filter((p) => p.category === only) : sourcePlaces;
     if (mode === "dong" && industryFilter) {
       narrowed = narrowed.filter(
         (p) => p.category !== "MFG" || industryGroup(p.categoryName).id === industryFilter,
       );
     }
-    // 검색·목록에서 고른 곳은 좁히기와 무관하게 남긴다 — 방금 찾은 것이 사라지면 당황한다
+    // 검색·목록에서 고른 곳은 좁히기와 무관하게 남긴다
     return pinned && !narrowed.some((p) => p.id === pinned.id)
       ? [...narrowed, pinned]
       : narrowed;
-  }, [basePlaces, pinned, only, mode, industryFilter]);
+  }, [basePlaces, activeFilter, medical.data, pinned, only, mode, industryFilter]);
   const showTrafficLayer = !!def?.layers.traffic || effectiveLayers.traffic;
-  const showCctvLayer = !!def?.layers.cctv || effectiveLayers.traffic;
+  const showCctvLayer = !!def?.layers.cctv || effectiveLayers.cctv;
   const showIncidentsLayer = !!def?.layers.incidents || effectiveLayers.traffic;
 
   const mapIncidents = showIncidentsLayer
@@ -1123,7 +1172,7 @@ function DashboardInner({ appKey }: { appKey?: string }) {
     if (!ways?.length || !speeds?.length) return NO_SEGMENTS;
     return buildSegments(ways, speeds);
   }, [showTrafficLayer, roads.data, traffic.data]);
-  const mapLandmarks = mode === null ? LANDMARKS : NO_LANDMARKS;
+  const mapLandmarks = mode === null && activeFilter === null ? LANDMARKS : NO_LANDMARKS;
   /*
    * 노선을 좇는 중이면 그 노선만, 아니면 현재 의왕에서 운행 중인 모든 노선(최대 48개)의
    * 실제 도로 선형을 로드해 모든 버스가 경로 이탈 없이 실제 도로 위를 주행하게 한다.
@@ -1154,7 +1203,7 @@ function DashboardInner({ appKey }: { appKey?: string }) {
     return busFleet.data?.ok ? busFleet.data.data.routes : NO_BUSES;
   }, [tracked, busPositions.data, busFleet.data]);
 
-  const showMedicalLayer = mode === "medical" || (is3d && effectiveLayers.medical);
+  const showMedicalLayer = mode === "medical" || effectiveLayers.medical;
   const medicalMarkers = useMemo(
     () =>
       showMedicalLayer
@@ -1187,7 +1236,7 @@ function DashboardInner({ appKey }: { appKey?: string }) {
     [showShelterLayer, shelters.data],
   );
 
-  const showLibraryLayer = mode === "life" || (is3d && effectiveLayers.civic);
+  const showLibraryLayer = mode === "life" || effectiveLayers.library;
   const libraryMarkers = useMemo(
     () => (showLibraryLayer ? (libraries.data?.data.libraries ?? NO_LIBRARIES) : NO_LIBRARIES),
     [showLibraryLayer, libraries.data],
@@ -1207,32 +1256,71 @@ function DashboardInner({ appKey }: { appKey?: string }) {
     [is3d, effectiveLayers.civic, localCurrency.data],
   );
 
-  const layerCounts3d = useMemo(() => {
-    const liveBuses = mapBusPositions.reduce((s, r) => s + r.positions.length, 0);
-    return {
-      traffic: trafficSegments.length + mapIncidents.length + mapCctvs.length,
-      transit: liveBuses > 0 ? liveBuses : mapStops.length,
-      medical: medicalMarkers.length + emergencyMarkers.length,
-      ev: evMarkers.length,
-      factories: factoryMarkers.filter((f) => f.lat != null && f.lng != null).length,
-      civic:
-        shelterMarkers.length +
-        libraryMarkers.length +
-        currencyMarkers.filter((m) => m.lat != null && m.lng != null).length,
-    };
+  const activeFilterCount = useMemo(() => {
+    if (!activeFilter) return undefined;
+    switch (activeFilter) {
+      case "food":
+      case "cafe":
+      case "gov":
+      case "school":
+      case "mart":
+        return mapPlaces.length;
+      case "hospital":
+        return Math.max(mapPlaces.length, medicalMarkers.length + emergencyMarkers.length);
+      case "library":
+        return libraryMarkers.length;
+      case "transit": {
+        const liveBuses = mapBusPositions.reduce((s, r) => s + r.positions.length, 0);
+        return liveBuses > 0 ? liveBuses : mapStops.length;
+      }
+      case "traffic":
+        return trafficSegments.length + mapIncidents.length;
+      case "cctv":
+        return mapCctvs.length;
+    }
   }, [
+    activeFilter,
+    mapPlaces,
+    medicalMarkers,
+    emergencyMarkers,
+    libraryMarkers,
+    mapBusPositions,
+    mapStops,
     trafficSegments,
     mapIncidents,
     mapCctvs,
-    mapStops,
-    mapBusPositions,
-    medicalMarkers,
-    emergencyMarkers,
-    evMarkers,
-    factoryMarkers,
-    shelterMarkers,
-    libraryMarkers,
-    currencyMarkers,
+  ]);
+
+  const activeFilterLoading = useMemo(() => {
+    if (!activeFilter) return false;
+    switch (activeFilter) {
+      case "food":
+      case "cafe":
+      case "gov":
+      case "school":
+      case "mart":
+        return places.isLoading;
+      case "hospital":
+        return places.isLoading && medical.isLoading;
+      case "library":
+        return libraries.isLoading;
+      case "transit":
+        return busFleet.isLoading && allBusStops.isLoading;
+      case "traffic":
+        return traffic.isLoading || roads.isLoading;
+      case "cctv":
+        return cctv.isLoading;
+    }
+  }, [
+    activeFilter,
+    places.isLoading,
+    medical.isLoading,
+    libraries.isLoading,
+    busFleet.isLoading,
+    allBusStops.isLoading,
+    traffic.isLoading,
+    roads.isLoading,
+    cctv.isLoading,
   ]);
 
   const toggleLayer3d = useCallback((id: PublicLayerId) => {
@@ -1240,39 +1328,19 @@ function DashboardInner({ appKey }: { appKey?: string }) {
   }, []);
 
   /**
-   * 1-탭 직관 필터링:
-   * - '전체'가 켜진 상태에서 항목 하나를 누르면 그 항목만 단독 표시
-   * - 이미 필터링된 상태에서는 항목을 추가·해제 조합
-   * - 마지막 1개 활성 항목을 다시 누르면 자동으로 '전체' 복귀
+   * 엄격한 단일 선택 필터링 (필터는 항상 하나씩만 작동):
+   * - 다른 카테고리를 누르면 즉시 그 카테고리 하나만 단독 표시
+   * - 이미 켜진 카테고리를 다시 누르면 해제되어 순수 3D 도시 지도를 표시
    */
-  const handleSelectFilter = useCallback((id: PublicLayerId) => {
-    setLayers3d((prev) => {
-      const coreIds = CORE_FILTER_LAYERS.map((c) => c.id);
-      const activeIds = coreIds.filter((k) => prev[k]);
-      const isAll = activeIds.length === coreIds.length;
-      const next = { ...prev };
-
-      if (isAll) {
-        for (const k of coreIds) next[k] = k === id;
-        return next;
-      }
-
-      if (prev[id] && activeIds.length === 1) {
-        for (const k of coreIds) next[k] = true;
-        return next;
-      }
-
-      next[id] = !prev[id];
-      return next;
-    });
-  }, []);
-
-  const handleResetAllFilters = useCallback(() => {
-    setLayers3d((prev) => {
-      const next = { ...prev };
-      for (const c of CORE_FILTER_LAYERS) next[c.id] = true;
-      return next;
-    });
+  const handleSelectFilter = useCallback((id: MapFilterId) => {
+    setMode(null);
+    setSheetOpen(false);
+    setSelectedPlaceId(null);
+    setMarker(null);
+    setTracked(null);
+    setPinned(null);
+    setOnly(null);
+    setActiveFilter((cur) => (cur === id ? null : id));
   }, []);
 
   const handlePickBuilding = useCallback(
@@ -1377,7 +1445,7 @@ function DashboardInner({ appKey }: { appKey?: string }) {
             error={traffic.error}
             onSelectIncident={selectIncident}
             onFocusCorridor={(lat, lng, spanM) => {
-              setLayers3d((prev) => (prev.traffic ? prev : { ...prev, traffic: true }));
+              setActiveFilter("traffic");
               focus(lat, lng, spanM ?? 1400);
               revealMap();
             }}
@@ -1705,58 +1773,61 @@ function DashboardInner({ appKey }: { appKey?: string }) {
               setSelectedPlaceId(null);
               setMarker(null);
               setTracked(null);
+              setPinned(null);
               setActiveDong(null);
               setLayerPanelOpen(false);
-              handleResetAllFilters();
+              setActiveFilter("transit");
             }}
             onOpenMode={(id) => {
               setLayerPanelOpen(false);
               setMode(id);
               setSheetOpen(true);
               if (id === "transit") {
-                setLayers3d((prev) => ({ ...prev, transit: true, traffic: true }));
+                setActiveFilter("transit");
               } else if (id === "medical") {
-                setLayers3d((prev) => ({ ...prev, medical: true }));
+                setActiveFilter("hospital");
+              } else if (id === "food") {
+                setActiveFilter("food");
               }
             }}
             onSelectPreset={handleSelectPreset}
             onTrackBus={(rid, name) => {
-              setLayers3d((prev) => (prev.transit ? prev : { ...prev, transit: true }));
+              setActiveFilter("transit");
               toggleBusTrack(rid, name);
               revealMap();
             }}
             onSelectStop={(st) => {
-              setLayers3d((prev) => (prev.transit ? prev : { ...prev, transit: true }));
+              setActiveFilter("transit");
               selectStop(st);
               focus(st.lat, st.lng, 320);
             }}
             onSelectCctv={(c) => {
-              setLayers3d((prev) => (prev.traffic ? prev : { ...prev, traffic: true }));
+              setActiveFilter("cctv");
               selectCctv(c);
               focus(c.lat, c.lng, 420);
             }}
             onSelectMedical={(p) => {
-              setLayers3d((prev) => (prev.medical ? prev : { ...prev, medical: true }));
+              setActiveFilter("hospital");
               selectMedical(p);
               if (p.lat != null && p.lng != null) focus(p.lat, p.lng, 350);
             }}
             onSelectEmergency={(room) => {
-              setLayers3d((prev) => (prev.medical ? prev : { ...prev, medical: true }));
+              setActiveFilter("hospital");
               selectEmergency(room);
               focus(room.lat, room.lng, 450);
             }}
             onSelectEv={(st) => {
-              setLayers3d((prev) => (prev.ev ? prev : { ...prev, ev: true }));
+              setMode("transit");
               selectEv(st);
               focus(st.lat, st.lng, 350);
             }}
             onSelectLibrary={(lib) => {
-              setLayers3d((prev) => (prev.civic ? prev : { ...prev, civic: true }));
+              setActiveFilter("library");
               selectLibrary(lib);
               if (lib.lat != null && lib.lng != null) focus(lib.lat, lib.lng, 380);
             }}
             onSelectShelter={(sh) => {
-              setLayers3d((prev) => (prev.civic ? prev : { ...prev, civic: true }));
+              setMode("weather");
               selectShelter(sh);
               focus(sh.lat, sh.lng, 380);
             }}
@@ -1787,14 +1858,15 @@ function DashboardInner({ appKey }: { appKey?: string }) {
         </div>
       </header>
 
-      {/* 검색창 바로 아래 1-탭 정보 필터 바 (전체 · 버스 · 교통·CCTV · 의료 · 충전 · 공공) */}
+      {/* 검색창 바로 아래 10개 카테고리 단일 필터 바 (음식점·카페·병원·관공서·학교·마트·도서관·대중교통·교통상황·CCTV) */}
       <QuickLayerBar
-        layers={effectiveLayers}
+        activeFilter={activeFilter}
         onSelectFilter={handleSelectFilter}
-        onResetAll={handleResetAllFilters}
+        activeCount={activeFilterCount}
+        loading={activeFilterLoading}
+        dong3dOn={effectiveLayers.dong3d}
         dongMetric={dong3dMetric}
         onChangeDongMetric={setDong3dMetric}
-        counts={layerCounts3d}
         sheetOpen={!!def && sheetOpen}
       />
 
@@ -1936,7 +2008,7 @@ function DashboardInner({ appKey }: { appKey?: string }) {
           <button
             type="button"
             onClick={() => setFiredAlert(null)}
-            className="pop-in pointer-events-auto flex max-w-[420px] items-center gap-2.5 rounded-[var(--radius-full)] border-2 border-[var(--ink)] bg-[var(--brand)] px-4 py-2.5 text-left text-[length:var(--text-sm)] font-extrabold text-white shadow-[var(--shadow-lg)]"
+            className="brand-fill pop-in pointer-events-auto flex max-w-[420px] items-center gap-2.5 rounded-[var(--radius-full)] border px-4 py-2.5 text-left text-[length:var(--text-sm)] font-extrabold shadow-[var(--shadow-lg)]"
           >
             <Icon name="bell" size={18} className="shrink-0" />
             <span className="min-w-0 flex-1">
@@ -1959,7 +2031,7 @@ function DashboardInner({ appKey }: { appKey?: string }) {
               onClick={() => setTracked(null)}
               className="glass press pop-in pointer-events-auto inline-flex min-h-[36px] items-center gap-1.5 rounded-[var(--radius-full)] px-3.5 text-[length:var(--text-xs)] font-extrabold"
             >
-              <Icon name="bus" size={15} className="text-[#1d4ed8]" />
+              <Icon name="bus" size={15} className="text-[var(--brand)]" />
               <span>{tracked.name}번 경로 표시 중</span>
               <span className="text-[var(--text-faint)]">✕</span>
             </button>
@@ -1980,10 +2052,11 @@ function DashboardInner({ appKey }: { appKey?: string }) {
         </div>
       )}
 
-      {/* 활성 레이어에 맞춰 자동 갱신되는 3D 통합 시각 범례 (모바일은 1-탭 범례 알약) */}
+      {/* 활성 필터에 맞춰 자동 갱신되는 3D 통합 시각 범례 */}
       {is3d && !bottomCard && !sheetOpen && (
         <Map3DLegend
           layers={effectiveLayers}
+          activeFilter={activeFilter}
           dongMetric={dong3dMetric}
           hasTraffic={showTrafficLayer}
         />
@@ -2115,7 +2188,7 @@ function DashboardInner({ appKey }: { appKey?: string }) {
             {marker.room.phone && (
               <a
                 href={`tel:${marker.room.phone}`}
-                className="brand-fill press inline-flex min-h-[44px] flex-1 items-center justify-center rounded-[var(--radius-full)] border-2 px-3 text-[length:var(--text-xs)] font-extrabold shadow-[var(--shadow-sm)]"
+                className="brand-fill press inline-flex min-h-[44px] flex-1 items-center justify-center rounded-[var(--radius-full)] border px-3 text-[length:var(--text-xs)] font-extrabold"
               >
                 📞 {marker.room.phone}
               </a>
@@ -2124,7 +2197,7 @@ function DashboardInner({ appKey }: { appKey?: string }) {
               href={`https://map.kakao.com/link/to/${encodeURIComponent(marker.room.name)},${marker.room.lat},${marker.room.lng}`}
               target="_blank"
               rel="noreferrer noopener"
-              className="press inline-flex min-h-[44px] flex-1 items-center justify-center rounded-[var(--radius-full)] border-2 border-[var(--ink)] text-[length:var(--text-sm)] font-bold shadow-[var(--shadow-sm)]"
+              className="press inline-flex min-h-[44px] flex-1 items-center justify-center rounded-[var(--radius-full)] border border-[var(--border)] bg-[var(--surface-2)] text-[length:var(--text-sm)] font-bold hover:border-[var(--brand)]/50"
             >
               길찾기
             </a>
@@ -2136,7 +2209,7 @@ function DashboardInner({ appKey }: { appKey?: string }) {
         <MapCard
           key={marker.landmark.name}
           title={marker.landmark.name}
-          accent="#7c3aed"
+          accent="#0284c7"
           subtitle="의왕 대표 명소"
           share={{
             title: marker.landmark.name,
@@ -2154,7 +2227,7 @@ function DashboardInner({ appKey }: { appKey?: string }) {
               href={`https://map.kakao.com/link/to/${encodeURIComponent(marker.landmark.name)},${marker.landmark.lat},${marker.landmark.lng}`}
               target="_blank"
               rel="noreferrer noopener"
-              className="brand-fill press inline-flex min-h-[44px] flex-1 items-center justify-center rounded-[var(--radius-full)] border-2 text-[length:var(--text-sm)] font-bold shadow-[var(--shadow-sm)]"
+              className="brand-fill press inline-flex min-h-[44px] flex-1 items-center justify-center rounded-[var(--radius-full)] border text-[length:var(--text-sm)] font-bold"
             >
               길찾기 ↗
             </a>
@@ -2166,7 +2239,7 @@ function DashboardInner({ appKey }: { appKey?: string }) {
         <MapCard
           key={marker.station.id}
           title={marker.station.name}
-          accent={marker.station.available > 0 ? "#237a35" : "#6b7280"}
+          accent={marker.station.available > 0 ? "#0d9488" : "#64748b"}
           subtitle={[marker.station.operator, marker.station.dong].filter(Boolean).join(" · ") || "전기차 충전소"}
           copyAddress={marker.station.address || undefined}
           share={{
@@ -2213,7 +2286,7 @@ function DashboardInner({ appKey }: { appKey?: string }) {
               href={`https://map.kakao.com/link/to/${encodeURIComponent(marker.station.name)},${marker.station.lat},${marker.station.lng}`}
               target="_blank"
               rel="noreferrer noopener"
-              className="brand-fill press inline-flex min-h-[44px] flex-1 items-center justify-center rounded-[var(--radius-full)] border-2 text-[length:var(--text-sm)] font-bold shadow-[var(--shadow-sm)]"
+              className="brand-fill press inline-flex min-h-[44px] flex-1 items-center justify-center rounded-[var(--radius-full)] border text-[length:var(--text-sm)] font-bold"
             >
               길찾기 ↗
             </a>
@@ -2227,10 +2300,10 @@ function DashboardInner({ appKey }: { appKey?: string }) {
           title={marker.shelter.name}
           accent={
             marker.shelter.kind === "cold"
-              ? "#1864ab"
+              ? "#0284c7"
               : marker.shelter.kind === "quake"
-                ? "#7c3aed"
-                : "#c84600"
+                ? "#2563eb"
+                : "#d97706"
           }
           subtitle={[
             marker.shelter.kind === "cold"
@@ -2267,7 +2340,7 @@ function DashboardInner({ appKey }: { appKey?: string }) {
               href={`https://map.kakao.com/link/to/${encodeURIComponent(marker.shelter.name)},${marker.shelter.lat},${marker.shelter.lng}`}
               target="_blank"
               rel="noreferrer noopener"
-              className="brand-fill press inline-flex min-h-[44px] flex-1 items-center justify-center rounded-[var(--radius-full)] border-2 text-[length:var(--text-sm)] font-bold shadow-[var(--shadow-sm)]"
+              className="brand-fill press inline-flex min-h-[44px] flex-1 items-center justify-center rounded-[var(--radius-full)] border text-[length:var(--text-sm)] font-bold"
             >
               길찾기 ↗
             </a>
@@ -2279,7 +2352,7 @@ function DashboardInner({ appKey }: { appKey?: string }) {
         <MapCard
           key={marker.library.id}
           title={marker.library.name}
-          accent="#4f46e5"
+          accent="#2563eb"
           subtitle={[marker.library.kind || "공공도서관", marker.library.dong].filter(Boolean).join(" · ")}
           copyAddress={marker.library.address || undefined}
           share={
@@ -2318,7 +2391,7 @@ function DashboardInner({ appKey }: { appKey?: string }) {
             {marker.library.phone && (
               <a
                 href={`tel:${marker.library.phone}`}
-                className="press inline-flex min-h-[44px] flex-1 items-center justify-center rounded-[var(--radius-full)] border-2 border-[var(--ink)] px-3 text-[length:var(--text-xs)] font-bold shadow-[var(--shadow-sm)]"
+                className="press inline-flex min-h-[44px] flex-1 items-center justify-center rounded-[var(--radius-full)] border border-[var(--border)] bg-[var(--surface-2)] px-3 text-[length:var(--text-xs)] font-bold hover:border-[var(--brand)]/50"
               >
                 📞 전화
               </a>
@@ -2328,7 +2401,7 @@ function DashboardInner({ appKey }: { appKey?: string }) {
                 href={marker.library.homepage}
                 target="_blank"
                 rel="noreferrer noopener"
-                className="press inline-flex min-h-[44px] flex-1 items-center justify-center rounded-[var(--radius-full)] border-2 border-[var(--ink)] px-3 text-[length:var(--text-xs)] font-bold shadow-[var(--shadow-sm)]"
+                className="press inline-flex min-h-[44px] flex-1 items-center justify-center rounded-[var(--radius-full)] border border-[var(--border)] bg-[var(--surface-2)] px-3 text-[length:var(--text-xs)] font-bold hover:border-[var(--brand)]/50"
               >
                 누리집 ↗
               </a>
@@ -2338,7 +2411,7 @@ function DashboardInner({ appKey }: { appKey?: string }) {
                 href={`https://map.kakao.com/link/to/${encodeURIComponent(marker.library.name)},${marker.library.lat},${marker.library.lng}`}
                 target="_blank"
                 rel="noreferrer noopener"
-                className="brand-fill press inline-flex min-h-[44px] flex-1 items-center justify-center rounded-[var(--radius-full)] border-2 px-3 text-[length:var(--text-sm)] font-bold shadow-[var(--shadow-sm)]"
+                className="brand-fill press inline-flex min-h-[44px] flex-1 items-center justify-center rounded-[var(--radius-full)] border px-3 text-[length:var(--text-sm)] font-bold"
               >
                 길찾기 ↗
               </a>
@@ -2351,7 +2424,7 @@ function DashboardInner({ appKey }: { appKey?: string }) {
         <MapCard
           key={marker.merchant.id}
           title={marker.merchant.name}
-          accent="#c84600"
+          accent="#0d9488"
           subtitle={[
             "💳 의왕사랑상품권 가맹점",
             marker.merchant.industry,
@@ -2381,7 +2454,7 @@ function DashboardInner({ appKey }: { appKey?: string }) {
             {marker.merchant.phone && (
               <a
                 href={`tel:${marker.merchant.phone}`}
-                className="press inline-flex min-h-[44px] flex-1 items-center justify-center rounded-[var(--radius-full)] border-2 border-[var(--ink)] px-3 text-[length:var(--text-xs)] font-bold shadow-[var(--shadow-sm)]"
+                className="press inline-flex min-h-[44px] flex-1 items-center justify-center rounded-[var(--radius-full)] border border-[var(--border)] bg-[var(--surface-2)] px-3 text-[length:var(--text-xs)] font-bold hover:border-[var(--brand)]/50"
               >
                 📞 {marker.merchant.phone}
               </a>
@@ -2391,7 +2464,7 @@ function DashboardInner({ appKey }: { appKey?: string }) {
                 href={`https://map.kakao.com/link/to/${encodeURIComponent(marker.merchant.name)},${marker.merchant.lat},${marker.merchant.lng}`}
                 target="_blank"
                 rel="noreferrer noopener"
-                className="brand-fill press inline-flex min-h-[44px] flex-1 items-center justify-center rounded-[var(--radius-full)] border-2 px-3 text-[length:var(--text-sm)] font-bold shadow-[var(--shadow-sm)]"
+                className="brand-fill press inline-flex min-h-[44px] flex-1 items-center justify-center rounded-[var(--radius-full)] border px-3 text-[length:var(--text-sm)] font-bold"
               >
                 길찾기 ↗
               </a>
@@ -2421,8 +2494,7 @@ function DashboardInner({ appKey }: { appKey?: string }) {
 
       {/*
         동을 고르면 그 동 이야기를 지도 위에 띄운다.
-        다른 카드가 떠 있으면 비켜 준다 — 바닥에 카드 둘이 겹치면
-        어느 것을 보고 있는지 알 수 없다.
+        다른 카드가 떠 있으면 비켜 준다.
       */}
       {activeDong && !bottomCard && !sheetOpen && (
         <DongCard
@@ -2443,9 +2515,7 @@ function DashboardInner({ appKey }: { appKey?: string }) {
       )}
 
       {/*
-        상세 정보 서랍 — 상단 검색/메뉴 또는 요약 배지에서 주제를 열었을 때만 표시된다.
-        모바일에서는 기본 반높이(half)로 열려 지도와 목록을 함께 보고,
-        데스크톱에서는 통합 검색창(396px) 바로 아래에 정렬된 좌측 서랍으로 뜬다.
+        상세 정보 서랍: 상단 검색/메뉴 또는 요약 배지에서 주제를 열었을 때만 표시된다.
       */}
       {def && sheetOpen && (
         <aside
@@ -2456,13 +2526,13 @@ function DashboardInner({ appKey }: { appKey?: string }) {
               ? { transform: `translateY(${sheetDragY}px)`, transition: "none" }
               : undefined
           }
-          className={`pop-in absolute inset-x-2.5 bottom-[calc(var(--dock-h)+4px)] z-30 flex flex-col overflow-hidden rounded-[var(--radius-xl)] border-2 border-[var(--frame)] bg-[var(--surface)] shadow-[var(--shadow-lg)] transition-[height,top,transform] duration-200 sm:inset-x-auto sm:left-3 sm:top-[68px] sm:h-auto sm:max-h-none sm:w-[396px] ${
+          className={`glass pop-in absolute inset-x-2.5 bottom-[calc(var(--dock-h)+4px)] z-30 flex flex-col overflow-hidden rounded-[var(--radius-xl)] transition-[height,top,transform] duration-200 sm:inset-x-auto sm:left-3 sm:top-[68px] sm:h-auto sm:max-h-none sm:w-[396px] ${
             sheetSnap === "full"
               ? "top-[calc(64px+env(safe-area-inset-top,0px))]"
               : "h-[52dvh] max-h-[calc(100dvh-var(--dock-h)-98px-env(safe-area-inset-top,0px))]"
           }`}
         >
-          {/* 모바일 전용 드래그 손잡이 — 탭하면 반높이↔전체, 아래로 쓸면 축소/닫기 */}
+          {/* 모바일 전용 드래그 손잡이 */}
           <button
             type="button"
             onClick={() => setSheetSnap((s) => (s === "half" ? "full" : "half"))}
@@ -2471,10 +2541,9 @@ function DashboardInner({ appKey }: { appKey?: string }) {
             onTouchEnd={onSheetTouchEnd}
             onTouchCancel={onSheetTouchEnd}
             aria-label={sheetSnap === "half" ? "패널 크게 보기" : "패널 반만 보기"}
-            style={{ background: def.tint }}
-            className="flex w-full touch-none items-center justify-center pt-2 pb-1 sm:hidden"
+            className="flex w-full touch-none items-center justify-center bg-[var(--surface-2)]/85 pt-2 pb-1 sm:hidden"
           >
-            <span className="h-1.5 w-11 rounded-full bg-[#23201c]/30" />
+            <span className="h-1 w-10 rounded-full bg-[var(--border-strong)]/60" />
           </button>
 
           <header
@@ -2482,21 +2551,20 @@ function DashboardInner({ appKey }: { appKey?: string }) {
             onTouchMove={onSheetTouchMove}
             onTouchEnd={onSheetTouchEnd}
             onTouchCancel={onSheetTouchEnd}
-            className="flex touch-none items-center gap-2 border-b-2 border-[var(--ink)] py-2 pl-3 pr-2 sm:touch-auto sm:gap-3 sm:py-3"
-            style={{ background: def.tint }}
+            className="flex touch-none items-center gap-2 border-b border-[var(--border)] bg-[var(--surface-2)]/85 py-2.5 pl-3 pr-2 sm:touch-auto sm:gap-3 sm:py-3"
           >
             <span
               aria-hidden
-              className="grid h-9 w-9 shrink-0 place-items-center rounded-[var(--radius)] border-2 border-[var(--ink)] bg-white shadow-[var(--shadow-sm)] sm:h-11 sm:w-11"
+              className="grid h-9 w-9 shrink-0 place-items-center rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] shadow-sm sm:h-11 sm:w-11"
               style={{ color: MODE_ICON[def.id].color }}
             >
               <Icon name={MODE_ICON[def.id].name} size={21} strokeWidth={2} />
             </span>
-            <div className="min-w-0 flex-1 text-[#23201c]">
+            <div className="min-w-0 flex-1 text-[var(--text)]">
               <h1 className="text-[15px] font-extrabold leading-tight sm:text-[length:var(--text-base)]">
                 {def.label}
               </h1>
-              <p className="truncate text-[11.5px] font-semibold opacity-80 sm:text-[length:var(--text-xs)]">
+              <p className="truncate text-[11.5px] font-semibold text-[var(--text-muted)] sm:text-[length:var(--text-xs)]">
                 {def.hint}
               </p>
             </div>
@@ -2505,7 +2573,7 @@ function DashboardInner({ appKey }: { appKey?: string }) {
               type="button"
               onClick={() => setSheetSnap((s) => (s === "half" ? "full" : "half"))}
               aria-label={sheetSnap === "half" ? "크게 보기" : "지도와 함께 보기"}
-              className="press inline-flex h-9 shrink-0 items-center justify-center rounded-[var(--radius-full)] border-2 border-[var(--ink)] bg-white px-2.5 text-[11.5px] font-extrabold text-[#23201c] shadow-[var(--shadow-sm)] sm:hidden"
+              className="press inline-flex h-9 shrink-0 items-center justify-center rounded-[var(--radius-full)] border border-[var(--border)] bg-[var(--surface)] px-2.5 text-[11.5px] font-extrabold text-[var(--text)] sm:hidden"
             >
               {sheetSnap === "half" ? "크게 ▲" : "지도 ▼"}
             </button>
@@ -2513,7 +2581,7 @@ function DashboardInner({ appKey }: { appKey?: string }) {
               type="button"
               onClick={() => setSheetOpen(false)}
               aria-label="닫기"
-              className="press grid h-9 w-9 shrink-0 place-items-center rounded-[var(--radius-full)] border-2 border-[var(--ink)] bg-white text-[#23201c] shadow-[var(--shadow-sm)] sm:h-10 sm:w-10"
+              className="press grid h-9 w-9 shrink-0 place-items-center rounded-[var(--radius-full)] border border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)] hover:text-[var(--text)] sm:h-10 sm:w-10"
             >
               <Icon name="close" size={18} />
             </button>

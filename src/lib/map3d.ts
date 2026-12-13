@@ -47,76 +47,76 @@ export const MOOD_SPECS: Record<ResolvedMood, MoodSpec> = {
     id: "day",
     label: "낮",
     emoji: "☀️",
-    lightColor: "#fffaf0",
-    lightIntensity: 0.66,
+    lightColor: "#f4f9ff",
+    lightIntensity: 0.68,
     lightPosition: [1.45, 215, 34],
-    skyColor: "#6cb2ee",
-    horizonColor: "#eaf4ff",
-    fogColor: "#f4f8fc",
-    buildingColors: ["#f6f0e6", "#ebe3d5", "#dce5f0", "#bfd4ea", "#97bce3"],
-    footprintFill: "#eae4da",
-    footprintOutline: "rgba(51, 65, 85, 0.44)",
-    shadowTranslate: [3.4, 3.0],
-    shadowOpacity: 0.16,
-    hillshadeHighlight: "#fffdf5",
-    hillshadeShadow: "#3e536b",
-    hillshadeAccent: "#5c738c",
-    maskColor: "#0f1b2d",
-    maskOpacityDim: 0.36,
-    maskOpacitySoft: 0.22,
-    borderGlow: "#ff7a1a",
+    skyColor: "#5aaef0",
+    horizonColor: "#dff1ff",
+    fogColor: "#edf5fc",
+    buildingColors: ["#edf3f9", "#e0ebf5", "#cde0f2", "#a5ccf0", "#76b3ea"],
+    footprintFill: "#e4ecf5",
+    footprintOutline: "rgba(30, 58, 95, 0.34)",
+    shadowTranslate: [3.2, 2.8],
+    shadowOpacity: 0.14,
+    hillshadeHighlight: "#f8fcff",
+    hillshadeShadow: "#354f6b",
+    hillshadeAccent: "#506f8f",
+    maskColor: "#09172a",
+    maskOpacityDim: 0.34,
+    maskOpacitySoft: 0.2,
+    borderGlow: "#38bdf8",
     borderCasing: "#ffffff",
-    borderCore: "#d9480f",
+    borderCore: "#0284c7",
   },
   sunset: {
     id: "sunset",
     label: "노을",
     emoji: "🌅",
-    lightColor: "#ffd6a5",
-    lightIntensity: 0.68,
+    lightColor: "#ffdcc2",
+    lightIntensity: 0.66,
     lightPosition: [1.6, 248, 25],
-    skyColor: "#4e5d9e",
-    horizonColor: "#f6b08a",
-    fogColor: "#fce7d4",
-    buildingColors: ["#f8ebdc", "#f0dbc5", "#e2d1dc", "#c4c2e0", "#9ba8d6"],
-    footprintFill: "#efe1cf",
-    footprintOutline: "rgba(96, 68, 52, 0.4)",
-    shadowTranslate: [5.6, 2.2],
-    shadowOpacity: 0.2,
-    hillshadeHighlight: "#ffebd2",
-    hillshadeShadow: "#524666",
-    hillshadeAccent: "#826882",
-    maskColor: "#1c1429",
-    maskOpacityDim: 0.4,
-    maskOpacitySoft: 0.26,
-    borderGlow: "#ff922b",
-    borderCasing: "#fff8f0",
-    borderCore: "#e8590c",
+    skyColor: "#39528c",
+    horizonColor: "#f2a988",
+    fogColor: "#f5e3d8",
+    buildingColors: ["#f0e8e6", "#e4dce8", "#cfd4e8", "#a9bee3", "#7fa3db"],
+    footprintFill: "#e8e0e2",
+    footprintOutline: "rgba(71, 85, 105, 0.36)",
+    shadowTranslate: [5.4, 2.2],
+    shadowOpacity: 0.18,
+    hillshadeHighlight: "#ffebd8",
+    hillshadeShadow: "#43496b",
+    hillshadeAccent: "#6e6b8a",
+    maskColor: "#11162b",
+    maskOpacityDim: 0.38,
+    maskOpacitySoft: 0.24,
+    borderGlow: "#38bdf8",
+    borderCasing: "#f8fafc",
+    borderCore: "#0ea5e9",
   },
   night: {
     id: "night",
     label: "야경",
     emoji: "🌙",
-    lightColor: "#a5ccff",
-    lightIntensity: 0.48,
+    lightColor: "#9bd2ff",
+    lightIntensity: 0.5,
     lightPosition: [1.3, 165, 44],
-    skyColor: "#0b1326",
-    horizonColor: "#1d2e52",
-    fogColor: "#142038",
-    buildingColors: ["#26344d", "#314466", "#3e5884", "#5072a8", "#6d96d1"],
-    footprintFill: "#1a2438",
-    footprintOutline: "rgba(147, 197, 253, 0.38)",
+    skyColor: "#060e1f",
+    horizonColor: "#102447",
+    fogColor: "#0b1a33",
+    buildingColors: ["#182942", "#223a5e", "#2d5180", "#3d72ad", "#599ee0"],
+    footprintFill: "#111e33",
+    footprintOutline: "rgba(56, 189, 248, 0.36)",
     shadowTranslate: [2.2, 2.6],
     shadowOpacity: 0.24,
-    hillshadeHighlight: "#3b5175",
-    hillshadeShadow: "#090f1c",
-    hillshadeAccent: "#182640",
-    maskColor: "#050912",
-    maskOpacityDim: 0.56,
-    maskOpacitySoft: 0.4,
-    borderGlow: "#ffa94d",
-    borderCasing: "#ffe8cc",
-    borderCore: "#ff7a1a",
+    hillshadeHighlight: "#2f4e78",
+    hillshadeShadow: "#060c18",
+    hillshadeAccent: "#12233d",
+    maskColor: "#030712",
+    maskOpacityDim: 0.58,
+    maskOpacitySoft: 0.42,
+    borderGlow: "#22d3ee",
+    borderCasing: "#e0f2fe",
+    borderCore: "#38bdf8",
   },
 };
 
@@ -210,13 +210,55 @@ export function isWebGLSupported(): boolean {
   }
 }
 
+/**
+ * 1-탭 단일 선택 지도 필터 (항상 하나씩만 작동).
+ * 음식점 · 카페 · 병원 · 관공서 · 학교 · 마트 · 도서관 · 대중교통 · 교통상황 · CCTV
+ */
+export type MapFilterId =
+  | "food"
+  | "cafe"
+  | "hospital"
+  | "gov"
+  | "school"
+  | "mart"
+  | "library"
+  | "transit"
+  | "traffic"
+  | "cctv";
+
+export interface MapFilterMeta {
+  id: MapFilterId;
+  label: string;
+  color: string;
+  placeCategory?: "FD6" | "CE7" | "HP8" | "PO3" | "SC4" | "MT1";
+}
+
+export const MAP_FILTERS: MapFilterMeta[] = [
+  { id: "food", label: "음식점", color: "#ea580c", placeCategory: "FD6" },
+  { id: "cafe", label: "카페", color: "#b45309", placeCategory: "CE7" },
+  { id: "hospital", label: "병원", color: "#e11d48", placeCategory: "HP8" },
+  { id: "gov", label: "관공서", color: "#0369a1", placeCategory: "PO3" },
+  { id: "school", label: "학교", color: "#0f766e", placeCategory: "SC4" },
+  { id: "mart", label: "마트", color: "#0284c7", placeCategory: "MT1" },
+  { id: "library", label: "도서관", color: "#2563eb" },
+  { id: "transit", label: "대중교통", color: "#0284c7" },
+  { id: "traffic", label: "교통상황", color: "#d97706" },
+  { id: "cctv", label: "CCTV", color: "#0891b2" },
+];
+
+export const MAP_FILTER_MAP = Object.fromEntries(
+  MAP_FILTERS.map((f) => [f.id, f]),
+) as Record<MapFilterId, MapFilterMeta>;
+
 export type PublicLayerId =
   | "buildings"
   | "terrain"
   | "dong3d"
   | "traffic"
+  | "cctv"
   | "transit"
   | "medical"
+  | "library"
   | "ev"
   | "factories"
   | "civic";
@@ -239,7 +281,7 @@ export const PUBLIC_LAYERS: PublicLayerMeta[] = [
     label: "3D 건물",
     shortLabel: "건물",
     emoji: "🏢",
-    color: "#4f6d9a",
+    color: "#0284c7",
     source: "Overture · OSM 전역",
     desc: "의왕 전역 5,800+ 정밀 3D 건축물·옥상 코어·클릭 상세",
   },
@@ -248,7 +290,7 @@ export const PUBLIC_LAYERS: PublicLayerMeta[] = [
     label: "산악 지형",
     shortLabel: "지형",
     emoji: "⛰️",
-    color: "#3f7d4c",
+    color: "#0d9488",
     source: "SRTM 고도 DEM",
     desc: "청계산·백운산·모락산 3D 기복",
   },
@@ -257,43 +299,61 @@ export const PUBLIC_LAYERS: PublicLayerMeta[] = [
     label: "행정동 3D",
     shortLabel: "동3D",
     emoji: "🏘️",
-    color: "#7c3aed",
+    color: "#0284c7",
     source: "행안부·ODCloud",
     desc: "6개 동 인구·공장·인프라 입체 비교",
   },
   {
     id: "transit",
-    label: "전 시내 버스·1호선",
-    shortLabel: "버스·1호선",
+    label: "대중교통",
+    shortLabel: "대중교통",
     emoji: "🚌",
-    color: "#1c7ed6",
+    color: "#0284c7",
     source: "GBIS·TAGO·서울",
-    desc: "의왕 전 노선(시내·마을·광역·공항) · 정류소 422곳 · 1호선 전동차",
+    desc: "의왕 전 노선 버스 · 정류소 422곳 · 1호선 전동차",
   },
   {
     id: "traffic",
-    label: "실시간 교통정체 · CCTV",
-    shortLabel: "교통정체·CCTV",
+    label: "교통상황",
+    shortLabel: "교통상황",
     emoji: "🚗",
-    color: "#0284c7",
+    color: "#d97706",
     source: "경기도교통정보센터·ITS",
-    desc: "실시간 도로 정체(원활·서행·정체) · 돌발사고 · 경기 CCTV 57대",
+    desc: "실시간 도로 정체(원활·서행·정체) · 돌발사고",
+  },
+  {
+    id: "cctv",
+    label: "CCTV",
+    shortLabel: "CCTV",
+    emoji: "📹",
+    color: "#0891b2",
+    source: "경기도교통정보센터",
+    desc: "의왕 시내·고속도로 실시간 CCTV 57대",
   },
   {
     id: "medical",
-    label: "의료·응급",
-    shortLabel: "의료",
+    label: "병원",
+    shortLabel: "병원",
     emoji: "🏥",
-    color: "#d92626",
+    color: "#e11d48",
     source: "국립중앙의료원",
     desc: "응급실 가용 병상·진료중 병의원/약국",
+  },
+  {
+    id: "library",
+    label: "도서관",
+    shortLabel: "도서관",
+    emoji: "📚",
+    color: "#2563eb",
+    source: "의왕시 공공도서관",
+    desc: "의왕시 공공도서관 위치·열람석·운영시간",
   },
   {
     id: "ev",
     label: "전기차 충전",
     shortLabel: "충전",
     emoji: "⚡",
-    color: "#16a34a",
+    color: "#0d9488",
     source: "한국환경공단",
     desc: "충전 가능 대수·급속/완속 현황",
   },
@@ -302,18 +362,18 @@ export const PUBLIC_LAYERS: PublicLayerMeta[] = [
     label: "제조업·공장",
     shortLabel: "공장",
     emoji: "🏭",
-    color: "#ea580c",
+    color: "#0284c7",
     source: "의왕시 ODCloud",
     desc: "등록 공장 클러스터·업종 분포",
   },
   {
     id: "civic",
-    label: "쉼터·도서관",
-    shortLabel: "쉼터·도서관",
+    label: "쉼터·상품권",
+    shortLabel: "쉼터·상품권",
     emoji: "🛡️",
     color: "#0d9488",
-    source: "쉼터·도서관·상품권",
-    desc: "재난 쉼터·공공도서관·의왕사랑상품권",
+    source: "쉼터·상품권",
+    desc: "재난 쉼터·의왕사랑상품권",
   },
 ];
 
@@ -321,12 +381,14 @@ export const DEFAULT_LAYERS_3D: PublicLayerState = {
   buildings: true,
   terrain: true,
   dong3d: false,
-  traffic: true,
+  traffic: false,
+  cctv: false,
   transit: true,
-  medical: true,
-  ev: true,
+  medical: false,
+  library: false,
+  ev: false,
   factories: false,
-  civic: true,
+  civic: false,
 };
 
 export type Dong3DMetric = "population" | "density" | "factories" | "ev";

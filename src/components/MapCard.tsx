@@ -44,7 +44,7 @@ export default function MapCard({
           ? { transform: `translateY(${swipe.dragY}px)`, transition: "none" }
           : undefined
       }
-      className="pop-in absolute inset-x-3 bottom-[calc(var(--dock-h)+8px)] z-30 mx-auto max-w-[440px] overflow-hidden rounded-[var(--radius-xl)] border-2 border-[var(--ink)] bg-[var(--surface)] shadow-[var(--shadow-lg)] transition-transform duration-150"
+      className="glass pop-in absolute inset-x-3 bottom-[calc(var(--dock-h)+8px)] z-30 mx-auto max-w-[440px] overflow-hidden rounded-[var(--radius-xl)] transition-transform duration-150"
     >
       {/* 모바일 스와이프 닫기 손잡이 */}
       <div

@@ -161,7 +161,7 @@ export default function CctvCard({ cctv, onClose }: { cctv: Cctv; onClose: () =>
   )},${cctv.lat},${cctv.lng}`;
 
   return (
-    <div className="pop-in absolute inset-x-3 bottom-[calc(var(--dock-h)+14px)] z-40 mx-auto max-w-[440px] overflow-hidden rounded-[var(--radius-xl)] border-2 border-[var(--ink)] bg-[var(--surface)] shadow-[var(--shadow-lg)]">
+    <div className="glass pop-in absolute inset-x-3 bottom-[calc(var(--dock-h)+14px)] z-40 mx-auto max-w-[440px] overflow-hidden rounded-[var(--radius-xl)]">
       <div className="flex items-center gap-2 px-3 py-2">
         <span className="grid h-8 w-8 shrink-0 place-items-center rounded-[var(--radius)] bg-sky-500/15 text-sky-600 dark:text-sky-400">
           <Icon name="cctv" size={17} />

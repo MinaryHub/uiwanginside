@@ -44,10 +44,11 @@ export interface DataPillarsInput {
   medicalEnabled: boolean;
   medicalOpen: MedicalPlace[];
   emergencyRooms: EmergencyRoom[];
+  libraryEnabled?: boolean;
   civicEnabled: boolean;
   libraries: LibraryItem[];
   shelters: ShelterItem[];
-  trafficEnabled?: boolean;
+  cctvEnabled?: boolean;
   cctvs?: Cctv[];
 }
 
@@ -55,7 +56,8 @@ export interface DataPillarsInput {
  * 활성화된 공공데이터 레이어들을 3D 입체 기둥(FeatureCollection)으로 합성한다.
  * - 전기차 충전소: 기둥 높이 = 실시간 충전 가능 대수 (급속 가능: 시안 / 완속 가능: 에메랄드 / 만석: 슬레이트)
  * - 진료중 병원·약국 & 응급실: 병원 빨강·약국 초록·응급실 2단 루비 타워
- * - 공공도서관·재난 쉼터: 도서관 보라 타워(열람석 비례)·쉼터 사파이어 6각 비콘
+ * - 공공도서관: 코발트 블루 랜드마크 타워(열람석 비례)
+ * - 재난 쉼터: 사파이어 6각 비콘
  * - 도로 CCTV: 슬레이트 관제 타워 + 스카이블루 카메라 렌즈 캡
  */
 export function buildDataPillarsGeoJSON(input: DataPillarsInput): GeoJSON.FeatureCollection {
@@ -68,9 +70,9 @@ export function buildDataPillarsGeoJSON(input: DataPillarsInput): GeoJSON.Featur
       const avail = Math.max(0, ev.available);
       const isFast = ev.fastCount > 0 || (ev.maxOutputKw ?? 0) >= 50;
       const color =
-        avail <= 0 ? "#64748b" : isFast ? "#0891b2" : "#16a34a";
+        avail <= 0 ? "#64748b" : isFast ? "#0891b2" : "#0d9488";
       const capColor =
-        avail <= 0 ? "#94a3b8" : isFast ? "#22d3ee" : "#4ade80";
+        avail <= 0 ? "#94a3b8" : isFast ? "#22d3ee" : "#5eead4";
       const height = avail <= 0 ? 7 : Math.min(52, 12 + avail * 6);
       const subtitle =
         avail > 0
@@ -93,7 +95,6 @@ export function buildDataPillarsGeoJSON(input: DataPillarsInput): GeoJSON.Featur
           coordinates: [regularPolygonRing(ev.lat, ev.lng, avail > 0 ? 9.5 : 6.5, 6, 0)],
         },
       });
-      // 상단 발광 캡(높이 끝단 강조)
       if (avail > 0) {
         features.push({
           type: "Feature",
@@ -112,8 +113,8 @@ export function buildDataPillarsGeoJSON(input: DataPillarsInput): GeoJSON.Featur
     for (const m of input.medicalOpen) {
       if (m.lat == null || m.lng == null) continue;
       const isPharm = m.kind === "pharmacy";
-      const color = isPharm ? "#15803d" : "#dc2626";
-      const cap = isPharm ? "#86efac" : "#fca5a5";
+      const color = isPharm ? "#0d9488" : "#e11d48";
+      const cap = isPharm ? "#5eead4" : "#fda4af";
       const height = isPharm ? 19 : 26;
       const meta = {
         kind: "medical",
@@ -143,7 +144,7 @@ export function buildDataPillarsGeoJSON(input: DataPillarsInput): GeoJSON.Featur
     for (const er of input.emergencyRooms) {
       if (!Number.isFinite(er.lat) || !Number.isFinite(er.lng)) continue;
       const beds = er.beds ?? 0;
-      const color = er.beds == null ? "#64748b" : beds <= 0 ? "#991b1b" : "#e11d48";
+      const color = er.beds == null ? "#64748b" : beds <= 0 ? "#9f1239" : "#e11d48";
       const height = er.beds == null ? 28 : Math.min(58, 26 + Math.max(0, beds) * 2.5);
       const subtitle =
         er.beds == null
@@ -177,8 +178,8 @@ export function buildDataPillarsGeoJSON(input: DataPillarsInput): GeoJSON.Featur
     }
   }
 
-  // 3) 공공도서관 & 재난 쉼터 3D 랜드마크 타워
-  if (input.civicEnabled) {
+  // 3) 공공도서관 3D 랜드마크 타워 (단독 필터 '도서관' 지원)
+  if (input.libraryEnabled) {
     for (const lib of input.libraries) {
       if (lib.lat == null || lib.lng == null) continue;
       const seats = lib.seats ?? 0;
@@ -194,11 +195,11 @@ export function buildDataPillarsGeoJSON(input: DataPillarsInput): GeoJSON.Featur
         id: lib.id,
         name: lib.name,
         subtitle,
-        accent: "#7c3aed",
+        accent: "#2563eb",
       };
       features.push({
         type: "Feature",
-        properties: { ...meta, color: "#7c3aed", base: 0, height },
+        properties: { ...meta, color: "#2563eb", base: 0, height },
         geometry: {
           type: "Polygon",
           coordinates: [regularPolygonRing(lib.lat, lib.lng, 11, 4)],
@@ -206,14 +207,17 @@ export function buildDataPillarsGeoJSON(input: DataPillarsInput): GeoJSON.Featur
       });
       features.push({
         type: "Feature",
-        properties: { ...meta, color: "#ddd6fe", base: height, height: height + 3.2 },
+        properties: { ...meta, color: "#93c5fd", base: height, height: height + 3.2 },
         geometry: {
           type: "Polygon",
           coordinates: [regularPolygonRing(lib.lat, lib.lng, 12.5, 4)],
         },
       });
     }
+  }
 
+  // 3b) 재난 쉼터 6각 비콘
+  if (input.civicEnabled) {
     for (const sh of input.shelters) {
       if (!Number.isFinite(sh.lat) || !Number.isFinite(sh.lng)) continue;
       const cap = sh.capacity ?? 0;
@@ -225,11 +229,11 @@ export function buildDataPillarsGeoJSON(input: DataPillarsInput): GeoJSON.Featur
         id: sh.id,
         name: sh.name,
         subtitle: cap > 0 ? `${kindLabel} · 수용 ${cap.toLocaleString("ko-KR")}명` : kindLabel,
-        accent: "#2563eb",
+        accent: "#0284c7",
       };
       features.push({
         type: "Feature",
-        properties: { ...meta, color: "#2563eb", base: 0, height },
+        properties: { ...meta, color: "#0284c7", base: 0, height },
         geometry: {
           type: "Polygon",
           coordinates: [regularPolygonRing(sh.lat, sh.lng, 8, 6, 0)],
@@ -238,8 +242,8 @@ export function buildDataPillarsGeoJSON(input: DataPillarsInput): GeoJSON.Featur
     }
   }
 
-  // 4) 경기도교통정보센터(GITS) 시내·고속도로 CCTV 3D 관제 타워
-  if (input.trafficEnabled && input.cctvs && input.cctvs.length > 0) {
+  // 4) 경기도교통정보센터(GITS) 시내·고속도로 CCTV 3D 관제 타워 (단독 필터 'CCTV' 지원)
+  if (input.cctvEnabled && input.cctvs && input.cctvs.length > 0) {
     for (const cam of input.cctvs) {
       if (!Number.isFinite(cam.lat) || !Number.isFinite(cam.lng)) continue;
       const isCity = cam.category === "city";

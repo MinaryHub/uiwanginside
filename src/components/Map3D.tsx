@@ -131,52 +131,52 @@ async function loadBaseStyle(): Promise<StyleSpecification> {
     const paint = (layer.paint ?? {}) as Record<string, unknown>;
     switch (layer.id) {
       case "background":
-        paint["background-color"] = "#f6f4ef";
+        paint["background-color"] = "#eef3f8";
         break;
       case "landcover_wood":
-        paint["fill-color"] = "#c6e3c1";
+        paint["fill-color"] = "#bce2cf";
         paint["fill-opacity"] = 0.82;
         break;
       case "park":
-        paint["fill-color"] = "#d4ebd0";
+        paint["fill-color"] = "#cde9da";
         paint["fill-opacity"] = 0.86;
         break;
       case "park_outline":
-        paint["line-color"] = "#7eb97c";
+        paint["line-color"] = "#5eb59a";
         paint["line-opacity"] = 0.55;
         break;
       case "landcover_grass":
-        paint["fill-color"] = "#dff0d8";
+        paint["fill-color"] = "#d8efe3";
         paint["fill-opacity"] = 0.72;
         break;
       case "landuse_residential":
-        paint["fill-color"] = "#f0ede6";
+        paint["fill-color"] = "#e6edf5";
         break;
       case "landuse_school":
-        paint["fill-color"] = "#eef3fa";
+        paint["fill-color"] = "#e4f2f7";
         break;
       case "landuse_hospital":
-        paint["fill-color"] = "#fdf2f2";
+        paint["fill-color"] = "#fceef2";
         break;
       case "water":
-        paint["fill-color"] = "#84c3f5";
-        paint["fill-outline-color"] = "#569ee0";
+        paint["fill-color"] = "#60c2f0";
+        paint["fill-outline-color"] = "#2ea7e0";
         break;
       case "waterway_river":
       case "waterway_other":
-        paint["line-color"] = "#6cb4ee";
+        paint["line-color"] = "#4ab5eb";
         break;
       case "road_motorway":
       case "bridge_motorway":
       case "road_motorway_link":
       case "bridge_motorway_link":
-        paint["line-color"] = "#f8cf86";
+        paint["line-color"] = "#d8e5f2";
         break;
       case "road_motorway_casing":
       case "bridge_motorway_casing":
       case "road_motorway_link_casing":
       case "bridge_motorway_link_casing":
-        paint["line-color"] = "#cfa055";
+        paint["line-color"] = "#9cb4cc";
         break;
       case "road_trunk_primary":
       case "bridge_trunk_primary":
@@ -184,15 +184,15 @@ async function loadBaseStyle(): Promise<StyleSpecification> {
         break;
       case "road_trunk_primary_casing":
       case "bridge_trunk_primary_casing":
-        paint["line-color"] = "#c5d0de";
+        paint["line-color"] = "#bdcfe0";
         break;
       case "road_secondary_tertiary":
       case "bridge_secondary_tertiary":
-        paint["line-color"] = "#fcfbfa";
+        paint["line-color"] = "#fafcff";
         break;
       case "road_secondary_tertiary_casing":
       case "bridge_secondary_tertiary_casing":
-        paint["line-color"] = "#d4dde6";
+        paint["line-color"] = "#cddbe8";
         break;
       case "road_minor":
       case "bridge_street":
@@ -200,7 +200,7 @@ async function loadBaseStyle(): Promise<StyleSpecification> {
         break;
       case "road_minor_casing":
       case "bridge_street_casing":
-        paint["line-color"] = "#dfe6ee";
+        paint["line-color"] = "#dae4ef";
         break;
       case "poi_r20":
       case "poi_r7":
@@ -234,8 +234,8 @@ async function loadBaseStyle(): Promise<StyleSpecification> {
     bLayer.minzoom = 12.0;
     bLayer.paint = {
       ...(bLayer.paint ?? {}),
-      "fill-color": "#eae4da",
-      "fill-outline-color": "rgba(51, 65, 85, 0.42)",
+      "fill-color": "#e4ecf5",
+      "fill-outline-color": "rgba(30, 58, 95, 0.34)",
     };
     const buildingShadowLayer: StyleSpecification["layers"][number] = {
       id: "uiwang-buildings-shadow",
@@ -310,15 +310,15 @@ async function loadBaseStyle(): Promise<StyleSpecification> {
         ["linear"],
         ["coalesce", ["get", "render_height"], 10],
         0,
-        "#f6f0e6",
+        "#edf3f9",
         10,
-        "#ebe3d5",
+        "#e0ebf5",
         22,
-        "#dce5f0",
+        "#cde0f2",
         42,
-        "#bfd4ea",
+        "#a5ccf0",
         70,
-        "#97bce3",
+        "#76b3ea",
       ],
       "fill-extrusion-base": [
         "interpolate",
@@ -725,11 +725,32 @@ export default function Map3D(props: Map3DProps) {
         mlMap.on("load", () => {
           if (cancelled || !map) return;
 
-          // 따뜻한 햇빛 방향광으로 3D 건물 벽면·지붕 명암 강조
+          // 고해상도 SDF 원형 핀 스프라이트 등록 (3D 건물 위에 가려지지 않는 GPU 심볼 핀)
+          if (!map.hasImage("uiwang-pin-sdf")) {
+            const sz = 44;
+            const c = document.createElement("canvas");
+            c.width = sz;
+            c.height = sz;
+            const ctx = c.getContext("2d");
+            if (ctx) {
+              ctx.beginPath();
+              ctx.arc(sz / 2, sz / 2, sz / 2 - 5, 0, Math.PI * 2);
+              ctx.fillStyle = "#ffffff";
+              ctx.fill();
+              const imgData = ctx.getImageData(0, 0, sz, sz);
+              map.addImage(
+                "uiwang-pin-sdf",
+                { width: sz, height: sz, data: new Uint8Array(imgData.data.buffer) },
+                { sdf: true, pixelRatio: 2 },
+              );
+            }
+          }
+
+          // 쿨 데이라이트 방향광으로 3D 건물 벽면·지붕 명암 강조
           map.setLight({
             anchor: "viewport",
-            color: "#fffaf0",
-            intensity: 0.66,
+            color: "#f4f9ff",
+            intensity: 0.68,
             position: [1.45, 215, 34],
           });
 
@@ -1097,7 +1118,7 @@ export default function Map3D(props: Map3DProps) {
               "text-allow-overlap": true,
             },
             paint: {
-              "text-color": "#23201c",
+              "text-color": "#0f172a",
               "text-halo-color": "rgba(255,255,255,0.96)",
               "text-halo-width": 2.4,
             },
@@ -1118,23 +1139,23 @@ export default function Map3D(props: Map3DProps) {
               "text-anchor": "center",
             },
             paint: {
-              "text-color": "#43382c",
-              "text-halo-color": "rgba(255,252,245,0.92)",
+              "text-color": "#1e3a5f",
+              "text-halo-color": "rgba(248,251,255,0.94)",
               "text-halo-width": 2.2,
-              "text-opacity": 0.88,
+              "text-opacity": 0.9,
             },
           });
 
-          // ── 호버·클릭된 3D 건물 강조 하이라이트 ──
+          // ── 호버·클릭된 3D 건물 강조 하이라이트 (미래형 시안 발광) ──
           map.addLayer({
             id: "uiwang-building-hover",
             type: "fill-extrusion",
             source: "hover-building-src",
             paint: {
-              "fill-extrusion-color": "#ffad5c",
+              "fill-extrusion-color": "#38bdf8",
               "fill-extrusion-base": ["coalesce", ["get", "minHeight"], 0],
               "fill-extrusion-height": ["coalesce", ["get", "height"], 11],
-              "fill-extrusion-opacity": 0.45,
+              "fill-extrusion-opacity": 0.44,
             },
           });
           map.addLayer({
@@ -1142,10 +1163,10 @@ export default function Map3D(props: Map3DProps) {
             type: "fill-extrusion",
             source: "picked-building-src",
             paint: {
-              "fill-extrusion-color": "#ff7b1c",
+              "fill-extrusion-color": "#0284c7",
               "fill-extrusion-base": ["coalesce", ["get", "minHeight"], 0],
               "fill-extrusion-height": ["coalesce", ["get", "height"], 12],
-              "fill-extrusion-opacity": 0.88,
+              "fill-extrusion-opacity": 0.86,
             },
           });
 
@@ -1461,32 +1482,37 @@ export default function Map3D(props: Map3DProps) {
 
           map.addLayer({
             id: "libraries-points",
-            type: "circle",
+            type: "symbol",
             source: "libraries-src",
+            layout: {
+              "icon-image": "uiwang-pin-sdf",
+              "icon-size": ["interpolate", ["linear"], ["zoom"], 11.5, 0.85, 15.5, 1.15],
+              "icon-allow-overlap": true,
+              "icon-ignore-placement": true,
+            },
             paint: {
-              "circle-color": "#7c3aed",
-              "circle-radius": ["interpolate", ["linear"], ["zoom"], 12, 5.2, 16, 8.8],
-              "circle-stroke-width": 1.8,
-              "circle-stroke-color": "#ffffff",
+              "icon-color": "#2563eb",
+              "icon-halo-color": "#ffffff",
+              "icon-halo-width": 2.4,
             },
           });
           map.addLayer({
             id: "libraries-labels",
             type: "symbol",
             source: "libraries-src",
-            minzoom: 13.4,
+            minzoom: 11.6,
             layout: {
               "text-field": ["get", "name"],
-              "text-size": 11,
-              "text-offset": [0, 1.3],
+              "text-size": 11.5,
+              "text-offset": [0, 1.35],
               "text-anchor": "top",
               "text-allow-overlap": false,
               "text-font": ["Noto Sans Regular"],
             },
             paint: {
-              "text-color": "#4c1d95",
-              "text-halo-color": "#ffffff",
-              "text-halo-width": 1.9,
+              "text-color": "#1e3a8a",
+              "text-halo-color": "rgba(255,255,255,0.96)",
+              "text-halo-width": 2.1,
             },
           });
 
@@ -1635,39 +1661,44 @@ export default function Map3D(props: Map3DProps) {
             },
           });
 
-          // ── 모드별 장소 핀 (맛집·병원·공원·주차장·학교 등) ──
+          // ── 카테고리 장소 핀 (음식점·카페·병원·관공서·학교·마트: 3D 건물 위 GPU 심볼 핀) ──
           map.addLayer({
             id: "places-points",
-            type: "circle",
+            type: "symbol",
             source: "places-src",
-            paint: {
-              "circle-color": ["coalesce", ["get", "color"], "#c84600"],
-              "circle-radius": [
+            layout: {
+              "icon-image": "uiwang-pin-sdf",
+              "icon-size": [
                 "case",
                 ["get", "selected"],
-                11,
-                ["interpolate", ["linear"], ["zoom"], 12, 5.5, 16, 8.5],
+                1.25,
+                ["interpolate", ["linear"], ["zoom"], 11.5, 0.72, 14.5, 0.95, 17, 1.15],
               ],
-              "circle-stroke-width": ["case", ["get", "selected"], 3, 2],
-              "circle-stroke-color": ["case", ["get", "selected"], "#23201c", "#ffffff"],
+              "icon-allow-overlap": true,
+              "icon-ignore-placement": true,
+            },
+            paint: {
+              "icon-color": ["coalesce", ["get", "color"], "#0284c7"],
+              "icon-halo-color": ["case", ["get", "selected"], "#0284c7", "#ffffff"],
+              "icon-halo-width": ["case", ["get", "selected"], 3, 2.2],
             },
           });
           map.addLayer({
             id: "places-labels",
             type: "symbol",
             source: "places-src",
-            minzoom: 14.0,
+            minzoom: 12.2,
             layout: {
               "text-field": ["get", "name"],
               "text-size": 11.5,
-              "text-offset": [0, 1.35],
+              "text-offset": [0, 1.3],
               "text-anchor": "top",
               "text-font": ["Noto Sans Regular"],
             },
             paint: {
-              "text-color": "#23201c",
-              "text-halo-color": "rgba(255,255,255,0.95)",
-              "text-halo-width": 2,
+              "text-color": "#0f172a",
+              "text-halo-color": "rgba(255,255,255,0.96)",
+              "text-halo-width": 2.1,
             },
           });
 
@@ -2647,7 +2678,7 @@ export default function Map3D(props: Map3DProps) {
       );
     }
 
-    // 3-1b) 전기차 충전 타워 · 진료중 병원/약국/응급실 비콘 · 도서관/쉼터 · 도로 CCTV 3D 입체 기둥
+    // 3-1b) 전기차 충전 타워 · 진료중 병원/약국/응급실 비콘 · 도서관 · 쉼터 · 도로 CCTV 3D 입체 기둥
     setSrc(
       "data-pillars-3d-src",
       buildDataPillarsGeoJSON({
@@ -2656,10 +2687,11 @@ export default function Map3D(props: Map3DProps) {
         medicalEnabled: p.activeLayers.medical,
         medicalOpen: p.medicalOpen,
         emergencyRooms: p.emergencyRooms,
+        libraryEnabled: p.activeLayers.library,
         civicEnabled: p.activeLayers.civic,
         libraries: p.libraries,
         shelters: p.shelters,
-        trafficEnabled: p.activeLayers.traffic,
+        cctvEnabled: p.activeLayers.cctv,
         cctvs: p.cctvs,
       }),
     );
@@ -2669,7 +2701,7 @@ export default function Map3D(props: Map3DProps) {
       setSrc("picked-building-src", emptyFC());
     }
 
-    // 3-3) 실시간 도로 소통 & 돌발 & CCTV
+    // 3-3) 실시간 도로 소통 & 돌발 (교통상황 단독) & CCTV (CCTV 단독)
     if (map.getLayer("gits-traffic-layer")) {
       map.setLayoutProperty(
         "gits-traffic-layer",
@@ -2712,7 +2744,7 @@ export default function Map3D(props: Map3DProps) {
 
     setSrc(
       "cctv-src",
-      p.activeLayers.traffic
+      p.activeLayers.cctv
         ? {
             type: "FeatureCollection",
             features: p.cctvs.map((c) => ({
@@ -2811,7 +2843,7 @@ export default function Map3D(props: Map3DProps) {
         : emptyFC(),
     );
 
-    // 3-8) 쉼터·도서관·의왕사랑상품권
+    // 3-8) 쉼터·도서관·의왕사랑상품권 (도서관은 단독 필터 activeLayers.library 로 제어)
     setSrc(
       "shelters-src",
       p.activeLayers.civic
@@ -2828,7 +2860,7 @@ export default function Map3D(props: Map3DProps) {
 
     setSrc(
       "libraries-src",
-      p.activeLayers.civic
+      p.activeLayers.library
         ? {
             type: "FeatureCollection",
             features: p.libraries
@@ -3535,7 +3567,7 @@ export default function Map3D(props: Map3DProps) {
       {hoverTip && (
         <div
           aria-hidden
-          className="pointer-events-none absolute z-30 hidden max-w-[260px] -translate-x-1/2 -translate-y-full rounded-[var(--radius)] border-2 border-[var(--ink)] bg-[var(--glass)] px-2.5 py-1.5 shadow-[var(--shadow-sm)] sm:block"
+          className="glass pointer-events-none absolute z-30 hidden max-w-[260px] -translate-x-1/2 -translate-y-full rounded-[var(--radius)] px-2.5 py-1.5 sm:block"
           style={{
             left: Math.max(120, hoverTip.x),
             top: Math.max(76, hoverTip.y - 14),
