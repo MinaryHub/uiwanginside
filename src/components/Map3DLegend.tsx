@@ -54,15 +54,20 @@ export default function Map3DLegend({
     });
   }
 
-  if (layers.traffic && hasTraffic) {
+  if (layers.traffic) {
     sections.push({
       key: "traffic",
-      title: "도로 소통",
-      items: (["congested", "slow", "smooth"] as const).map((lv) => ({
-        color: LEVEL_COLOR[lv],
-        label: LEVEL_LABEL[lv],
-        shape: "bar" as const,
-      })),
+      title: hasTraffic ? "도로 소통 · CCTV" : "고속도로 CCTV",
+      items: [
+        ...(hasTraffic
+          ? (["congested", "slow", "smooth"] as const).map((lv) => ({
+              color: LEVEL_COLOR[lv],
+              label: LEVEL_LABEL[lv],
+              shape: "bar" as const,
+            }))
+          : []),
+        { color: "#38bdf8", label: "CCTV 타워", shape: "pillar" as const },
+      ],
     });
   }
 

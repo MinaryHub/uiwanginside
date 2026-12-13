@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo } from "react";
+import Icon from "@/components/Icon";
 import { Section, Skeleton, Empty, Unavailable } from "@/components/ui";
 import type { ApiEnvelope } from "@/lib/types";
 import type { Cctv, CctvPayload } from "@/lib/cctvTypes";
@@ -38,7 +39,7 @@ export default function CctvPanel({
   return (
     <Section title="도로 CCTV">
       <p className="mb-2.5 -mt-1.5 text-[length:var(--text-2xs)] text-[var(--text-muted)]">
-        의왕을 지나는 고속도로 · 누르면 지금 모습이 뜹니다
+        의왕을 지나는 고속도로 15곳 · 누르면 위치로 이동하고 영상 카드가 열립니다
       </p>
 
       {isLoading && !res ? (
@@ -63,15 +64,15 @@ export default function CctvPanel({
                       type="button"
                       aria-pressed={on}
                       onClick={() => onSelect(c)}
-                      className={`min-h-[44px] rounded-[var(--radius)] border-2 px-3 text-[length:var(--text-xs)] font-semibold transition ${
+                      className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-[var(--radius)] border-2 px-3 text-[length:var(--text-xs)] font-semibold transition ${
                         on
                           ? "border-[var(--ink)] shadow-[var(--shadow-sm)]"
                           : "border-[var(--border)] hover:border-[var(--brand)] hover:text-[var(--brand)]"
                       }`}
                       style={on ? { background: "var(--brand-2)", color: "var(--ink)" } : undefined}
                     >
-                      <span aria-hidden>📹 </span>
-                      {c.name}
+                      <Icon name="cctv" size={14} className="shrink-0 text-sky-600 dark:text-sky-400" />
+                      <span>{c.name}</span>
                     </button>
                   );
                 })}

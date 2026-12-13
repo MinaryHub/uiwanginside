@@ -1436,10 +1436,10 @@ export default function Map3D(props: Map3DProps) {
             type: "circle",
             source: "cctv-src",
             paint: {
-              "circle-color": "#1e293b",
-              "circle-radius": 9.5,
-              "circle-stroke-width": 2,
-              "circle-stroke-color": "#ffffff",
+              "circle-color": "#0f172a",
+              "circle-radius": ["interpolate", ["linear"], ["zoom"], 11, 8.5, 13.5, 11, 16, 13.5],
+              "circle-stroke-width": 2.6,
+              "circle-stroke-color": "#38bdf8",
             },
           });
           map.addLayer({
@@ -1447,12 +1447,18 @@ export default function Map3D(props: Map3DProps) {
             type: "symbol",
             source: "cctv-src",
             layout: {
-              "text-field": "CCTV",
-              "text-size": 7.5,
+              "text-field": ["step", ["zoom"], "CCTV", 12.2, ["concat", "CCTV · ", ["get", "name"]]],
+              "text-size": ["interpolate", ["linear"], ["zoom"], 11, 9, 13.5, 10.5, 16, 11.5],
               "text-font": ["Noto Sans Regular"],
-              "text-allow-overlap": true,
+              "text-offset": [0, 1.55],
+              "text-anchor": "top",
+              "text-allow-overlap": false,
             },
-            paint: { "text-color": "#ffffff" },
+            paint: {
+              "text-color": "#f8fafc",
+              "text-halo-color": "#0f172a",
+              "text-halo-width": 2.2,
+            },
           });
 
           map.addLayer({
@@ -1567,6 +1573,7 @@ export default function Map3D(props: Map3DProps) {
             "data-pillars-3d",
             "incidents-points",
             "cctv-points",
+            "cctv-labels",
             "places-points",
             "stops-points",
             "medical-open-points",
@@ -1697,13 +1704,14 @@ export default function Map3D(props: Map3DProps) {
                 subtitle: av > 0 ? `지금 충전 가능 ${av}기` : "현재 전부 사용 중",
                 accent: av > 0 ? "#0891b2" : "#64748b",
               });
-            } else if (lid === "cctv-points") {
+            } else if (lid === "cctv-points" || lid === "cctv-labels") {
+              const road = typeof propsObj.road === "string" && propsObj.road ? `${propsObj.road} · ` : "";
               setHoverTip({
                 x,
                 y,
-                title: String(propsObj.name ?? "고속도로 CCTV"),
-                subtitle: "클릭해 실시간 교통 영상 보기",
-                accent: "#1e293b",
+                title: `${String(propsObj.name ?? "고속도로")} CCTV`,
+                subtitle: `${road}클릭해 실시간 도로 영상 보기`,
+                accent: "#0284c7",
               });
             } else if (lid === "incidents-points") {
               setHoverTip({
@@ -1788,6 +1796,9 @@ export default function Map3D(props: Map3DProps) {
               } else if (kind === "shelter") {
                 const found = p.shelters.find((x) => x.id === id);
                 if (found) p.onSelectShelter?.(found);
+              } else if (kind === "cctv") {
+                const found = p.cctvs.find((x) => x.id === id);
+                if (found) p.onSelectCctv(found);
               }
               return;
             }
@@ -1797,7 +1808,7 @@ export default function Map3D(props: Map3DProps) {
               if (found) p.onSelectIncident(found);
               return;
             }
-            if (lid === "cctv-points") {
+            if (lid === "cctv-points" || lid === "cctv-labels") {
               const found = p.cctvs.find((x) => x.id === propsObj.id);
               if (found) p.onSelectCctv(found);
               return;
@@ -2205,7 +2216,7 @@ export default function Map3D(props: Map3DProps) {
       );
     }
 
-    // 3-1b) 전기차 충전 타워 · 진료중 병원/약국/응급실 비콘 · 도서관/쉼터 3D 입체 기둥
+    // 3-1b) 전기차 충전 타워 · 진료중 병원/약국/응급실 비콘 · 도서관/쉼터 · 도로 CCTV 3D 입체 기둥
     setSrc(
       "data-pillars-3d-src",
       buildDataPillarsGeoJSON({
@@ -2217,6 +2228,8 @@ export default function Map3D(props: Map3DProps) {
         civicEnabled: p.activeLayers.civic,
         libraries: p.libraries,
         shelters: p.shelters,
+        trafficEnabled: p.activeLayers.traffic,
+        cctvs: p.cctvs,
       }),
     );
 
@@ -2266,7 +2279,7 @@ export default function Map3D(props: Map3DProps) {
             type: "FeatureCollection",
             features: p.cctvs.map((c) => ({
               type: "Feature",
-              properties: { id: c.id, name: c.name },
+              properties: { id: c.id, name: c.name, road: c.road },
               geometry: { type: "Point", coordinates: [c.lng, c.lat] },
             })),
           }

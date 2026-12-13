@@ -21,17 +21,19 @@ import { getSql, ensureSchema, hasDb } from "./db";
  * 갈리기 때문이다. 메모리에만 두면 새 인스턴스마다 다시 막힌 ITS 를
  * 두드리게 된다.
  */
-const ITS = "https://openapi.its.go.kr:9443";
+const ITS = (process.env.ITS_PROXY_URL || "https://openapi.its.go.kr:9443").replace(/\/+$/, "");
 
 /** 이보다 최근에 받은 주소면 다시 받지 않는다 */
 const FRESH_MS = 5 * 60_000;
-/** 이보다 오래되면 만료됐다고 보고 쓰지 않는다 */
-const STALE_MS = 60 * 60_000;
+/** ITS 가 클라우드 IP 를 차단하는 동안 DB 에 저장된 서명 URL 로 최대한 버틴다 */
+const STALE_MS = 6 * 60 * 60_000;
 
 interface ItsCctv {
   cctvname?: string;
   cctvurl?: string;
 }
+
+export type CctvResolveReason = "ok" | "not-found" | "missing-key" | "its-blocked";
 
 /** 프로세스가 살아 있는 동안의 캐시. DB 왕복을 줄인다. */
 const mem = new Map<string, { url: string; at: number }>();
@@ -56,7 +58,7 @@ async function refresh(schedule?: (work: () => Promise<void>) => void): Promise<
       `${ITS}/cctvInfo?apiKey=${encodeURIComponent(key)}&type=all&cctvType=3` +
         `&minX=${minLng}&maxX=${maxLng}&minY=${minLat}&maxY=${maxLat}&getType=json`,
       {},
-      12_000,
+      5_000,
     );
     if (!res.ok) throw new Error(`its ${res.status}`);
 
@@ -124,38 +126,40 @@ async function fromDb(id: string): Promise<{ url: string; age: number } | null> 
 /**
  * ITS 가 막혀 있는 동안은 두드리지 않는다.
  *
- * 막히면 연결 시도가 10.5초를 잡아먹고 실패한다. 그때마다 시도하면
- * 저장해 둔 주소가 멀쩡한데도 영상 한 장에 11~14초가 걸린다 (실측).
- * 한 번 막힌 것을 확인하면 잠시 쉬었다 다시 본다.
+ * 막히면 연결 시도가 5초를 잡아먹고 실패한다. 한 번 막힌 것을 확인하면
+ * 잠시 쉬었다 다시 시도해 사용자 대기 시간을 줄인다.
  */
 const DOWN_MS = 5 * 60_000;
 let itsDownUntil = 0;
 
 /**
- * 이 카메라의 지금 영상 주소.
- * 없으면 null — 카드가 "지금은 영상을 받을 수 없습니다" 를 보여준다.
+ * 이 카메라의 지금 영상 주소와 실패 사유를 함께 돌려준다.
  */
-export async function cctvUrl(
+export async function resolveCctvUrl(
   id: string,
   schedule?: (work: () => Promise<void>) => void,
-): Promise<string | null> {
-  if (!UIWANG_CCTV.some((c) => c.id === id)) return null;
+): Promise<{ url: string | null; reason: CctvResolveReason }> {
+  if (!UIWANG_CCTV.some((c) => c.id === id)) return { url: null, reason: "not-found" };
 
   const hit = mem.get(id);
-  if (hit && Date.now() - hit.at < FRESH_MS) return hit.url;
+  if (hit && Date.now() - hit.at < FRESH_MS) return { url: hit.url, reason: "ok" };
 
   // 저장해 둔 것이 충분히 최근이면 ITS 를 부를 이유가 없다
   const saved = await fromDb(id);
   if (saved && saved.age < FRESH_MS) {
     mem.set(id, { url: saved.url, at: Date.now() - saved.age });
-    return saved.url;
+    return { url: saved.url, reason: "ok" };
+  }
+
+  if (!process.env.ITS_API_KEY) {
+    return { url: null, reason: "missing-key" };
   }
 
   if (Date.now() >= itsDownUntil) {
     try {
       const fresh = await refresh(schedule);
       const url = fresh.get(id);
-      if (url) return url;
+      if (url) return { url, reason: "ok" };
     } catch (e) {
       itsDownUntil = Date.now() + DOWN_MS;
       console.error("[cctv:refresh]", e);
@@ -163,6 +167,16 @@ export async function cctvUrl(
   }
 
   // ITS 가 막혔다. 마지막으로 받아둔 주소로 버틴다.
-  if (hit && Date.now() - hit.at < STALE_MS) return hit.url;
-  return saved && saved.age < STALE_MS ? saved.url : null;
+  if (hit && Date.now() - hit.at < STALE_MS) return { url: hit.url, reason: "ok" };
+  if (saved && saved.age < STALE_MS) return { url: saved.url, reason: "ok" };
+  return { url: null, reason: "its-blocked" };
+}
+
+/** 하위 호환 래퍼 */
+export async function cctvUrl(
+  id: string,
+  schedule?: (work: () => Promise<void>) => void,
+): Promise<string | null> {
+  const { url } = await resolveCctvUrl(id, schedule);
+  return url;
 }

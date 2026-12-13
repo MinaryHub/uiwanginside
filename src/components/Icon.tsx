@@ -88,6 +88,29 @@ const PATHS: Record<string, ReactNode> = {
       <path d="M12 9.5v4.2M12 16.5h.01" />
     </>
   ),
+  cctv: (
+    <>
+      <rect
+        x="3"
+        y="6.5"
+        width="13"
+        height="9"
+        rx="2.2"
+        fill="currentColor"
+        fillOpacity="0.18"
+      />
+      <path d="m16 10 5-2.6v7.2L16 12" fill="currentColor" fillOpacity="0.14" />
+      <circle cx="8" cy="11" r="1.4" fill="currentColor" stroke="none" />
+      <path d="M7.5 19h6M10.5 15.5V19" />
+    </>
+  ),
+  externalLink: (
+    <>
+      <path d="M14.5 4.5H19.5V9.5" />
+      <path d="M10.5 13.5 19.5 4.5" />
+      <path d="M18.5 13.5v4.2a1.8 1.8 0 0 1-1.8 1.8H6.3a1.8 1.8 0 0 1-1.8-1.8V7.3a1.8 1.8 0 0 1 1.8-1.8h4.2" />
+    </>
+  ),
 
   // ── 조명·날씨 ──
   sun: (
