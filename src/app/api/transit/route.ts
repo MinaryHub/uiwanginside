@@ -133,6 +133,48 @@ async function osmOnly(lat: number, lng: number, limit: number, reason: string) 
 
 export async function GET(req: Request) {
   const sp = new URL(req.url).searchParams;
+  const arrivalKey = process.env.GBIS_SERVICE_KEY;
+  const stationKey = process.env.GG_DATA_KEY;
+
+  // 단일 정류소 온디맨드 도착 조회 (지도에서 422곳 중 아무 정류소나 클릭 시 1건만 조회)
+  const singleStationId = (sp.get("stationId") ?? "").replace(/[^0-9]/g, "").slice(0, 15);
+  if (singleStationId) {
+    const all = await fetchUiwangStations(stationKey);
+    const st = all.find((s) => s.stationId === singleStationId);
+    if (!st) return fail(EMPTY, "의왕시 정류소 목록에서 해당 정류소를 찾지 못했습니다.");
+    let arrivals: BusArrival[] = [];
+    let failed = false;
+    if (arrivalKey) {
+      try {
+        arrivals = await fetchArrivals(arrivalKey, st.stationId);
+      } catch (e) {
+        failed = true;
+        console.error("[transit:single]", st.stationId, e);
+      }
+    } else {
+      failed = true;
+    }
+    const stop: BusStop = {
+      stationId: st.stationId,
+      mobileNo: st.ars,
+      name: st.name,
+      lat: st.lat,
+      lng: st.lng,
+      distance: null,
+      arrivals: arrivals.slice(0, 12),
+      routes: st.routes,
+    };
+    return ok(
+      {
+        stops: [stop],
+        source: failed ? "osm" : "gbis",
+        updatedAt: nowISO(),
+      } satisfies TransitPayload,
+      failed ? "실시간 도착정보를 일시적으로 불러오지 못해 경유 노선 정보만 표시합니다." : undefined,
+      failed ? undefined : CACHE_SEC,
+    );
+  }
+
   const rawLat = Number(sp.get("lat") ?? UIWANG.center.lat);
   const rawLng = Number(sp.get("lng") ?? UIWANG.center.lng);
   const lat = Number.isFinite(rawLat) && rawLat >= 33 && rawLat <= 39 ? rawLat : UIWANG.center.lat;
@@ -140,21 +182,13 @@ export async function GET(req: Request) {
   const rawLimit = Number(sp.get("limit") ?? 6);
   const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(12, Math.floor(rawLimit))) : 6;
 
-  const arrivalKey = process.env.GBIS_SERVICE_KEY;
-  const stationKey = process.env.GG_DATA_KEY;
-
-  if (!arrivalKey && !stationKey) {
-    return fail(EMPTY, "버스 인증키가 설정되지 않았습니다.");
-  }
-
   const cacheKey = `${lat.toFixed(3)},${lng.toFixed(3)}|${limit}`;
   const hit = transitCache.get(cacheKey);
   if (hit) return ok(hit.payload, hit.notice, hit.notice ? undefined : CACHE_SEC);
 
-  // 1단계: stationId 를 포함한 정류소 목록 확보
+  // 1단계: stationId 를 포함한 의왕시 정류소 목록 확보 (GG_DATA_KEY 없어도 정적 422곳 즉시 제공)
   let near: Awaited<ReturnType<typeof nearestStations>>;
   try {
-    if (!stationKey) throw new Error("정류소 목록 인증키(GG_DATA_KEY) 미설정");
     const all = await fetchUiwangStations(stationKey);
     near = nearestStations(all, lat, lng, limit);
   } catch (e) {
@@ -180,11 +214,12 @@ export async function GET(req: Request) {
           lng: s.lng,
           distance: s.distance,
           arrivals: [],
+          routes: s.routes,
         })),
         source: "osm" as const,
         updatedAt: nowISO(),
       } satisfies TransitPayload,
-      "도착정보 인증키가 없어 정류소 위치만 표시합니다.",
+      "도착정보 인증키가 없어 정류소 위치와 경유 노선만 표시합니다.",
     );
   }
 
@@ -210,12 +245,13 @@ export async function GET(req: Request) {
         lng: s.lng,
         distance: s.distance,
         arrivals: arrivals.slice(0, 8),
+        routes: s.routes,
       };
     });
 
     const allFailed = near.length > 0 && arrivalErrors === near.length;
     const notice = allFailed
-      ? "실시간 버스 도착정보를 일시적으로 불러오지 못해 정류소 위치만 표시합니다."
+      ? "실시간 버스 도착정보를 일시적으로 불러오지 못해 정류소 위치·경유 노선만 표시합니다."
       : undefined;
     const payload: TransitPayload = {
       stops,

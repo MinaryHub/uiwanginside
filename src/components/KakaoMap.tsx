@@ -1067,7 +1067,20 @@ export default function KakaoMap({
     type Want = { lat: number; lng: number; sig: string; z: number; el: () => HTMLElement; hit?: () => void };
     const want = new Map<string, Want>();
 
-    for (const st of busStops.slice(0, 12)) {
+    const visibleStops =
+      busStops.length > 80
+        ? busStops
+            .slice()
+            .sort(
+              (a, b) =>
+                (a.lat - center.lat) ** 2 +
+                (a.lng - center.lng) ** 2 -
+                ((b.lat - center.lat) ** 2 + (b.lng - center.lng) ** 2),
+            )
+            .slice(0, 80)
+        : busStops;
+
+    for (const st of visibleStops) {
       const next = st.arrivals?.[0]?.predictSec;
       const label =
         next != null ? `${st.name} · ${Math.max(1, Math.round(next / 60))}분` : st.name;
@@ -1157,6 +1170,8 @@ export default function KakaoMap({
   }, [
     ready,
     level,
+    center.lat,
+    center.lng,
     busStops,
     incidents,
     cctvs,

@@ -134,11 +134,19 @@ export function orientedBoxRing(
   return ring;
 }
 
-/** 한국 버스 노선번호·혼잡도에 맞춘 실제 도색 색상 */
-export function busBodyColor(routeName: string, crowded?: number | null): string {
+/** 한국 버스 노선 분류·혼잡도에 맞춘 실제 도색 색상 */
+export function busBodyColor(
+  routeName: string,
+  crowded?: number | null,
+  category?: "city" | "village" | "express" | "airport",
+): string {
+  if (category === "village") return "#16a34a"; // 마을버스 초록
+  if (category === "express") return "#dc2626"; // 광역·직행 빨강
+  if (category === "airport") return "#d97706"; // 공항버스 앰버
+  if (category === "city") return "#1c7ed6"; // 경기 시내 파랑
   if (crowded === 4) return "#e11d48"; // 매우혼잡 강조
   if (crowded === 3) return "#ea580c"; // 혼잡
-  if (/^(M|G)\d|^3\d{3}|^4\d{2}|^7\d{2}|^100|^3030|^441|^502|^777/.test(routeName)) {
+  if (/^(M|G|P)\d|^3\d{3}|^4\d{2}|^7\d{2}|^3030|^441|^502|^777/.test(routeName)) {
     return "#dc2626"; // 광역·간선 빨강
   }
   if (/^0\d|마을/.test(routeName)) {
@@ -151,6 +159,7 @@ export interface Bus3DInput {
   key: string;
   routeId: string;
   routeName: string;
+  category?: "city" | "village" | "express" | "airport";
   lat: number;
   lng: number;
   heading: number;
@@ -167,14 +176,20 @@ export interface Vehicle3DBatch {
 
 /**
  * 실시간 버스 1대를 실제 미니어처 3D 버스(그림자 + 차체 + 지붕 에어컨 + 전면 유리 + 노선 라벨)로 변환한다.
- * 도시 줌(13~17)에서 또렷이 읽히도록 실차 대비 약 1.3배 비례(15m × 4.6m × 4.6m)로 모델링했다.
+ * 도시 전체(150대+) 동시 렌더링 시에는 compact 모드로 하부 스커트를 생략해 폴리곤 수를 절감하면서도
+ * 차체·전면유리·지붕 포드 실루엣을 그대로 유지한다.
  */
-export function appendBus3D(batch: Vehicle3DBatch, b: Bus3DInput, zoomScale = 1): void {
-  const s = Math.max(0.9, Math.min(3.8, zoomScale));
-  const L = 15.8 * s;
-  const W = 5.2 * s;
+export function appendBus3D(
+  batch: Vehicle3DBatch,
+  b: Bus3DInput,
+  zoomScale = 1,
+  compact = false,
+): void {
+  const s = Math.max(0.85, Math.min(3.4, zoomScale));
+  const L = (compact ? 13.8 : 15.8) * s;
+  const W = (compact ? 4.6 : 5.2) * s;
   const H = 1.15 * s;
-  const bodyColor = busBodyColor(b.routeName, b.crowded);
+  const bodyColor = busBodyColor(b.routeName, b.crowded, b.category);
 
   const meta = {
     kind: "bus",
@@ -194,20 +209,22 @@ export function appendBus3D(batch: Vehicle3DBatch, b: Bus3DInput, zoomScale = 1)
     },
   });
 
-  // 2) 하부 휠베이스/범퍼 스커트 (어두운 차콜)
-  batch.extrusions.push({
-    type: "Feature",
-    properties: { ...meta, color: "#1e293b", base: 0.2, height: 1.4 * H },
-    geometry: {
-      type: "Polygon",
-      coordinates: [orientedBoxRing(b.lat, b.lng, b.heading, L * 0.96, W * 0.94)],
-    },
-  });
+  // 2) 하부 휠베이스/범퍼 스커트 (근접 줌 또는 추적 모드)
+  if (!compact) {
+    batch.extrusions.push({
+      type: "Feature",
+      properties: { ...meta, color: "#1e293b", base: 0.2, height: 1.4 * H },
+      geometry: {
+        type: "Polygon",
+        coordinates: [orientedBoxRing(b.lat, b.lng, b.heading, L * 0.96, W * 0.94)],
+      },
+    });
+  }
 
   // 3) 메인 3D 버스 차체
   batch.extrusions.push({
     type: "Feature",
-    properties: { ...meta, color: bodyColor, base: 1.2 * H, height: 5.0 * H },
+    properties: { ...meta, color: bodyColor, base: compact ? 0.5 * H : 1.2 * H, height: 5.0 * H },
     geometry: {
       type: "Polygon",
       coordinates: [orientedBoxRing(b.lat, b.lng, b.heading, L, W)],
@@ -239,7 +256,7 @@ export function appendBus3D(batch: Vehicle3DBatch, b: Bus3DInput, zoomScale = 1)
     type: "Feature",
     properties: {
       ...meta,
-      label: b.lowPlate ? `${b.routeName} 저상` : b.routeName,
+      label: !compact && b.lowPlate ? `${b.routeName} 저상` : b.routeName,
       bg: bodyColor,
     },
     geometry: { type: "Point", coordinates: [b.lng, b.lat] },
@@ -252,7 +269,7 @@ export function appendBus3D(batch: Vehicle3DBatch, b: Bus3DInput, zoomScale = 1)
  *
  * - 상행(서울 방면): 우측 선로를 따라 남(성균관대) → 북(의왕→당정→군포) 이동
  * - 하행(수원/신창 방면): 반대편 선로를 따라 북(군포→당정→의왕) → 남(성균관대) 이동
- * - API 응답 시각(updatedAt) 이후 흐른 초를 실시간 반영해 30fps 로 선로를 따라 부드럽게 주행한다.
+ * - API 응답 시각(updatedAt) 이후 흐른 초를 실시간 반영해 선로를 따라 부드럽게 주행한다.
  */
 function estimateTrainEtaSec(arr: SubwayArrival, elapsedSec: number): number | null {
   const msg = arr.arvlMsg ?? "";
@@ -298,17 +315,15 @@ export function appendSubwayTrains3D(
   const carGap = 23.0 * s;
   const H = 1.2 * s;
 
-  const trains = [
-    ...subway.up.slice(0, 2),
-    ...subway.down.slice(0, 2),
-  ];
+  // 상·하행 모든 1호선 전동차를 빠짐없이 표시한다
+  const trains = [...subway.up, ...subway.down];
 
   for (const t of trains) {
     const remSec = estimateTrainEtaSec(t, elapsedSec);
     if (remSec === null) continue;
-    // 의왕역 기준 선로 상 거리 계산 (너무 먼 열차는 화면 밖이라 제외)
+    // 의왕역 기준 선로 상 거리 계산 (군포~당정~의왕~성균관대 전 구간 커버)
     const offsetFromUiwang = remSec * SUBWAY_CRUISE_MPS;
-    if (Math.abs(offsetFromUiwang) > 3400) continue;
+    if (Math.abs(offsetFromUiwang) > 4600) continue;
 
     // 상행(남→북): 도착 전에는 의왕역보다 남쪽(+offset), 통과 후에는 북쪽(-offset)
     // 하행(북→남): 도착 전에는 의왕역보다 북쪽(-offset), 통과 후에는 남쪽(+offset)

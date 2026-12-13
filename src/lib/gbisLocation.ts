@@ -6,7 +6,8 @@ import {
   asArray,
 } from "./fetcher";
 import { fetchWithSharedCache } from "./sharedCache";
-import { fetchStationIndex } from "./busStations";
+import { fetchStationIndex, UIWANG_STATIC_STATION_MAP } from "./busStations";
+import { UIWANG_BUS_ROUTES } from "@/lib/uiwangTransitData";
 import type { BusPosition } from "./types";
 
 /**
@@ -14,15 +15,49 @@ import type { BusPosition } from "./types";
  *
  * TAGO 와의 차이
  * - GBIS 는 GPS 좌표를 주지 않는다. stationId 와 정류소 순번만 준다.
- *   지도에 찍으려면 정류소 좌표 색인으로 변환해야 한다.
- * - 대신 혼잡도·저상·남은좌석을 함께 주고, TAGO 에 없는 서울 소속 노선
- *   (441번 등 의왕을 지나는 노선)까지 다룬다.
- *
- * 그래서 GBIS 를 먼저 쓰고, 좌표를 못 구한 경우에만 TAGO 로 보완한다.
+ *   의왕 경계 내·인접 496개 정류소 좌표 카탈로그로 즉시 변환하므로
+ *   GG_DATA_KEY 없이도 의왕 시내 모든 버스(마을·시내·광역·공항) 위치를 구한다.
+ * - 혼잡도·저상·남은좌석을 함께 주고, 정류소 순번으로 주행 방위각도 계산한다.
  */
 
 const GBIS_LOCATION =
   "https://apis.data.go.kr/6410000/buslocationservice/v2/getBusLocationListv2";
+
+const ROUTE_SEQ_MAP = new Map<string, readonly string[]>(
+  UIWANG_BUS_ROUTES.map((r) => [r.id, r.seq]),
+);
+
+function bearingDeg(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const cosLat = Math.cos(((lat1 + lat2) * 0.5 * Math.PI) / 180);
+  const dx = (lng2 - lng1) * cosLat;
+  const dy = lat2 - lat1;
+  if (dx * dx + dy * dy < 1e-12) return 0;
+  return ((Math.atan2(dx, dy) * 180) / Math.PI + 360) % 360;
+}
+
+function estimateHeadingFromSeq(
+  routeId: string,
+  stationId: string,
+  stationIndex: ReadonlyMap<string, { lat: number; lng: number }>,
+): number | null {
+  const seq = ROUTE_SEQ_MAP.get(routeId);
+  if (!seq || seq.length < 2) return null;
+  const idx = seq.indexOf(stationId);
+  if (idx < 0) return null;
+  const cur = stationIndex.get(stationId) ?? UIWANG_STATIC_STATION_MAP.get(stationId);
+  if (!cur) return null;
+  const nextId = idx + 1 < seq.length ? seq[idx + 1] : null;
+  const prevId = idx > 0 ? seq[idx - 1] : null;
+  const next = nextId ? (stationIndex.get(nextId) ?? UIWANG_STATIC_STATION_MAP.get(nextId)) : null;
+  if (next && (next.lat !== cur.lat || next.lng !== cur.lng)) {
+    return Math.round(bearingDeg(cur.lat, cur.lng, next.lat, next.lng));
+  }
+  const prev = prevId ? (stationIndex.get(prevId) ?? UIWANG_STATIC_STATION_MAP.get(prevId)) : null;
+  if (prev && (prev.lat !== cur.lat || prev.lng !== cur.lng)) {
+    return Math.round(bearingDeg(prev.lat, prev.lng, cur.lat, cur.lng));
+  }
+  return null;
+}
 
 interface RawLoc {
   plateNo?: string;
@@ -42,21 +77,25 @@ function num(v: unknown): number | null {
 
 export interface GbisLocationResult {
   positions: BusPosition[];
-  /** 운행 중이지만 좌표를 못 구한 대수 (수도권 밖 구간) */
+  /** 운행 중이지만 좌표를 못 구한 대수 (의왕·인접 권역 외 구간) */
   unresolved: number;
+  /** 전체 노선에서 현재 운행 중인 총 대수 (빈 노선 쿨다운 판별용) */
+  totalRaw?: number;
 }
 
 export async function fetchGbisPositions(
   serviceKey: string,
-  ggKey: string,
+  ggKey: string | undefined,
   routeId: string,
+  opts?: { uiwangOnlyMap?: boolean; ttlMs?: number },
 ): Promise<GbisLocationResult> {
+  const useStaticOnly = !!opts?.uiwangOnlyMap;
   const cached = await fetchWithSharedCache<GbisLocationResult>({
-    key: `gbis:pos:${routeId}`,
-    ttlMs: 10_000,
-    staleMaxMs: 3 * 60_000,
-    failCooldownMs: 12_000,
-    providerCooldownMs: 12_000,
+    key: useStaticOnly ? `gbis:pos:u:${routeId}` : `gbis:pos:${routeId}`,
+    ttlMs: opts?.ttlMs ?? 20_000,
+    staleMaxMs: 10 * 60_000,
+    failCooldownMs: 15_000,
+    providerCooldownMs: 15_000,
     provider: "gbis-bus",
     fetcher: async () => {
       const url = `${GBIS_LOCATION}?serviceKey=${normalizeServiceKey(serviceKey)}&routeId=${routeId}&format=json`;
@@ -70,7 +109,7 @@ export async function fetchGbisPositions(
             };
           };
         }, "gbis:positions"),
-        fetchStationIndex(ggKey),
+        useStaticOnly ? Promise.resolve(UIWANG_STATIC_STATION_MAP) : fetchStationIndex(ggKey),
       ]);
 
       const code = json?.response?.msgHeader?.resultCode;
@@ -79,11 +118,13 @@ export async function fetchGbisPositions(
         throw new Error(`GBIS resultCode ${code}`);
       }
 
+      const rawList = asArray<RawLoc>(json?.response?.msgBody?.busLocationList);
       const positions: BusPosition[] = [];
       let unresolved = 0;
 
-      for (const b of asArray<RawLoc>(json?.response?.msgBody?.busLocationList)) {
-        const st = stationIndex.get(String(b.stationId ?? ""));
+      for (const b of rawList) {
+        const sid = String(b.stationId ?? "");
+        const st = stationIndex.get(sid);
         if (!st) {
           unresolved++;
           continue;
@@ -96,6 +137,7 @@ export async function fetchGbisPositions(
           nodeOrder: num(b.stationSeq),
           lat: st.lat,
           lng: st.lng,
+          heading: estimateHeadingFromSeq(routeId, sid, stationIndex),
           crowded: crowd === null || crowd <= 0 ? null : crowd,
           remainSeats: seats === null || seats < 0 ? null : seats,
           lowPlate: Number(b.lowPlate) === 1,
@@ -103,7 +145,7 @@ export async function fetchGbisPositions(
       }
 
       positions.sort((a, b) => (a.nodeOrder ?? 0) - (b.nodeOrder ?? 0));
-      return { value: { positions, unresolved } };
+      return { value: { positions, unresolved, totalRaw: rawList.length } };
     },
   });
   return cached.value;

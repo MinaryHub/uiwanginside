@@ -21,6 +21,7 @@ function eta(sec: number | null) {
  */
 export default function StopCard({
   stop,
+  loadingArrivals = false,
   trackedRouteId,
   onTrackRoute,
   busAlert,
@@ -30,6 +31,7 @@ export default function StopCard({
   onClose,
 }: {
   stop: BusStop;
+  loadingArrivals?: boolean;
   trackedRouteId: string | null;
   onTrackRoute: (routeId: string, routeName: string) => void;
   busAlert?: { stationId: string; routeId: string } | null;
@@ -39,6 +41,7 @@ export default function StopCard({
   onClose: () => void;
 }) {
   const arrivals = stop.arrivals ?? [];
+  const passingRoutes = stop.routes ?? [];
   const distance = formatDistance(stop.distance);
 
   return (
@@ -84,7 +87,32 @@ export default function StopCard({
       }
     >
       {arrivals.length === 0 ? (
-        <Empty>지금 도착 예정인 버스가 없습니다.</Empty>
+        <div className="mt-3 space-y-2.5">
+          {loadingArrivals ? (
+            <p className="text-[length:var(--text-xs)] text-[var(--text-muted)]">
+              실시간 도착 정보를 불러오는 중…
+            </p>
+          ) : (
+            <Empty>지금 도착 예정인 버스가 없습니다.</Empty>
+          )}
+          {passingRoutes.length > 0 && (
+            <div>
+              <p className="mb-1.5 text-[length:var(--text-2xs)] font-bold text-[var(--text-muted)]">
+                경유 노선 ({passingRoutes.length}개)
+              </p>
+              <div className="flex flex-wrap gap-1">
+                {passingRoutes.map((name) => (
+                  <span
+                    key={name}
+                    className="rounded-full border border-[var(--border)] bg-[var(--surface-2)] px-2 py-0.5 text-[length:var(--text-2xs)] font-bold text-[var(--text)]"
+                  >
+                    {name}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
       ) : (
         <ul className="mt-3 divide-y divide-[var(--border)]">
           {arrivals.map((a) => {

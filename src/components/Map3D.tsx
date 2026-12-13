@@ -588,6 +588,7 @@ export default function Map3D(props: Map3DProps) {
       {
         routeId: string;
         routeName: string;
+        category?: "city" | "village" | "express" | "airport";
         crowded: number | null;
         lowPlate: boolean;
         nodeName: string;
@@ -1368,34 +1369,49 @@ export default function Map3D(props: Map3DProps) {
             },
           });
 
-          // ── 버스 정류소 (대중교통 기본 표시: 초기 줌에서도 정류소·이름이 바로 보이도록) ──
+          // ── 의왕시 전체 버스 정류소 422곳 (줌 단계별 밀도 조절로 시내 전역 표시) ──
           map.addLayer({
             id: "stops-points",
             type: "circle",
             source: "stops-src",
             paint: {
               "circle-color": "#0284c7",
-              "circle-radius": ["interpolate", ["linear"], ["zoom"], 12.5, 6, 14, 7.5, 16, 9.5],
-              "circle-stroke-width": 2.4,
+              "circle-radius": [
+                "interpolate",
+                ["linear"],
+                ["zoom"],
+                11.5,
+                2.6,
+                13.5,
+                4.6,
+                15.5,
+                7.2,
+                16.5,
+                8.8,
+              ],
+              "circle-stroke-width": ["interpolate", ["linear"], ["zoom"], 11.5, 1.0, 14.5, 2.0],
               "circle-stroke-color": "#ffffff",
+              "circle-opacity": ["interpolate", ["linear"], ["zoom"], 11.5, 0.78, 13.5, 0.94],
             },
           });
           map.addLayer({
             id: "stops-labels",
             type: "symbol",
             source: "stops-src",
-            minzoom: 13.2,
+            minzoom: 13.8,
             layout: {
               "text-field": ["get", "name"],
-              "text-size": 11,
-              "text-offset": [0, 1.35],
+              "text-size": ["interpolate", ["linear"], ["zoom"], 13.8, 10, 16, 11.5],
+              "text-offset": [0, 1.2],
               "text-anchor": "top",
+              "text-padding": 3,
+              "text-allow-overlap": false,
               "text-font": ["Noto Sans Regular"],
             },
             paint: {
               "text-color": "#0c4a6e",
               "text-halo-color": "#ffffff",
-              "text-halo-width": 2.1,
+              "text-halo-width": 2.0,
             },
           });
 
@@ -1557,16 +1573,16 @@ export default function Map3D(props: Map3DProps) {
             layout: {
               "text-field": ["get", "label"],
               "text-font": ["Noto Sans Regular"],
-              "text-size": 11.5,
-              "text-offset": [0, -1.75],
+              "text-size": ["interpolate", ["linear"], ["zoom"], 12, 10, 14.5, 11.5],
+              "text-offset": [0, -1.6],
               "text-anchor": "bottom",
               "text-padding": 2,
-              "text-allow-overlap": true,
+              "text-allow-overlap": false,
             },
             paint: {
               "text-color": "#ffffff",
               "text-halo-color": ["coalesce", ["get", "bg"], "#1e293b"],
-              "text-halo-width": 2.6,
+              "text-halo-width": 2.4,
             },
           });
 
@@ -2639,6 +2655,7 @@ export default function Map3D(props: Map3DProps) {
             marks.set(key, {
               routeId: route.routeId,
               routeName: route.routeName,
+              category: route.category,
               crowded: b.crowded ?? null,
               lowPlate: Boolean(b.lowPlate),
               nodeName: b.nodeName ?? "",
@@ -2648,7 +2665,7 @@ export default function Map3D(props: Map3DProps) {
               rawTo: to,
               shown: startPos,
               coastBase: startPos,
-              heading: snapped ? snapped.heading : 0,
+              heading: snapped ? snapped.heading : (b.heading ?? 0),
               at: now,
               confirmedAt: now,
               dur: BUS_TWEEN_DEFAULT_MS,
@@ -2665,6 +2682,7 @@ export default function Map3D(props: Map3DProps) {
               (Boolean(nextNodeName) && nextNodeName !== prev.nodeName);
 
             prev.routeName = route.routeName;
+            prev.category = route.category ?? prev.category;
             prev.crowded = b.crowded ?? null;
             prev.lowPlate = Boolean(b.lowPlate);
             prev.nodeName = nextNodeName;
@@ -2693,7 +2711,9 @@ export default function Map3D(props: Map3DProps) {
               );
               prev.run = path && path.length >= 2 ? planRun(path, prev.from, targetPos) : null;
               if (!prev.run) {
-                prev.heading = snapped ? snapped.heading : bearingDeg(prev.from, targetPos);
+                prev.heading = snapped
+                  ? snapped.heading
+                  : (b.heading ?? bearingDeg(prev.from, targetPos));
               }
               prev.done = false;
             } else if (prev.done && path && path.length >= 2 && prev.heading === 0) {
@@ -2727,7 +2747,8 @@ export default function Map3D(props: Map3DProps) {
 
       if (cur.activeLayers.transit) {
         const z = m.getZoom();
-        const zoomScale = Math.max(0.95, Math.min(3.8, Math.pow(2, 15.6 - z) * 0.95));
+        const zoomScale = Math.max(0.95, Math.min(3.6, Math.pow(2, 15.6 - z) * 0.95));
+        const compactFleet = marks.size > 35 && z < 15.2;
 
         for (const [key, item] of marks.entries()) {
           const path = cur.busPaths[item.routeId];
@@ -2788,6 +2809,7 @@ export default function Map3D(props: Map3DProps) {
               key,
               routeId: item.routeId,
               routeName: item.routeName,
+              category: item.category,
               lat: item.shown[0],
               lng: item.shown[1],
               heading: item.heading,
@@ -2796,6 +2818,7 @@ export default function Map3D(props: Map3DProps) {
               nodeName: item.nodeName,
             },
             zoomScale,
+            compactFleet,
           );
         }
 
@@ -2832,7 +2855,7 @@ export default function Map3D(props: Map3DProps) {
       return;
     }
 
-    // 이동 중인 3D 버스 또는 실시간 1호선 전동차가 있으면 30fps GPU 애니메이션 루프 가동
+    // 이동 중인 3D 버스 또는 실시간 1호선 전동차가 있으면 차량 수에 맞춘 GPU 애니메이션 루프 가동
     if (busRafRef.current == null) {
       const tick = (t: number) => {
         const cur = latestRef.current;
@@ -2843,7 +2866,8 @@ export default function Map3D(props: Map3DProps) {
         const subwayActive = Boolean(
           cur.subway && (cur.subway.up.length > 0 || cur.subway.down.length > 0),
         );
-        if (t - lastVehicleDrawRef.current < 33) {
+        const minInterval = busMarksRef.current.size > 40 ? 75 : 33;
+        if (t - lastVehicleDrawRef.current < minInterval) {
           busRafRef.current = requestAnimationFrame(tick);
           return;
         }
