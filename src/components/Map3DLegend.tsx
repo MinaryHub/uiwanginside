@@ -149,18 +149,18 @@ export default function Map3DLegend({
   };
 
   return (
-    <div className="pointer-events-none absolute bottom-[calc(var(--dock-h)+46px)] left-2.5 z-20 sm:bottom-[calc(var(--dock-h)+10px)] sm:left-3">
-      {/* 모바일: 기본은 1-탭 콤팩트 버튼, 탭하면 펼쳐짐 */}
-      <div className="pointer-events-auto sm:hidden">
+    <div className="pointer-events-none absolute bottom-[calc(var(--dock-h)+28px)] left-2.5 z-20 sm:bottom-[calc(var(--dock-h)+26px)] sm:left-3">
+      <div className="pointer-events-auto">
         {!mobileOpen ? (
           <button
             type="button"
             onClick={() => setMobileOpen(true)}
             aria-expanded={false}
-            className="glass press flex h-8 items-center gap-1.5 rounded-[var(--radius-full)] px-2.5 text-[11px] font-extrabold text-[var(--text)]"
+            title="지도 색상·아이콘 범례 보기"
+            className="glass press flex h-8 items-center gap-1.5 rounded-[var(--radius-full)] px-3 text-[11.5px] font-extrabold text-[var(--text)]"
           >
             <span className="flex items-center gap-0.5" aria-hidden>
-              {sections.slice(0, 3).map((s) => (
+              {sections.slice(0, 4).map((s) => (
                 <span
                   key={s.key}
                   className="h-2 w-2 rounded-full"
@@ -171,16 +171,16 @@ export default function Map3DLegend({
             <span>범례</span>
           </button>
         ) : (
-          <div className="glass pop-in max-w-[260px] rounded-[var(--radius-lg)] px-3 py-2.5">
+          <div className="glass pop-in max-w-[290px] rounded-[var(--radius-lg)] px-3.5 py-2.5">
             <div className="mb-1.5 flex items-center justify-between gap-2">
-              <span className="text-[11px] font-extrabold text-[var(--text)]">3D 지도 범례</span>
+              <span className="text-[11.5px] font-extrabold text-[var(--text)]">지도 범례</span>
               <button
                 type="button"
                 onClick={() => setMobileOpen(false)}
                 aria-label="범례 닫기"
-                className="text-[11px] font-bold text-[var(--text-muted)]"
+                className="text-[11px] font-bold text-[var(--text-muted)] hover:text-[var(--text)]"
               >
-                닫기 ✕
+                접기 ✕
               </button>
             </div>
             <div className="space-y-1.5">
@@ -202,33 +202,6 @@ export default function Map3DLegend({
               ))}
             </div>
           </div>
-        )}
-      </div>
-
-      {/* 데스크톱: 좌하단 컴팩트 통합 3D 범례 */}
-      <div className="glass pointer-events-auto hidden max-w-[300px] space-y-1.5 rounded-[var(--radius-lg)] px-3 py-2.5 sm:block">
-        {sections.slice(0, 4).map((sec) => (
-          <div key={sec.key} className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
-            <span className="text-[10.5px] font-extrabold text-[var(--text-faint)]">
-              {sec.title}
-            </span>
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-              {sec.items.map((it) => (
-                <span
-                  key={it.label}
-                  className="inline-flex items-center gap-1 text-[11px] font-bold text-[var(--text)]"
-                >
-                  {renderSwatch(it.color, it.shape)}
-                  <span>{it.label}</span>
-                </span>
-              ))}
-            </div>
-          </div>
-        ))}
-        {sections.length > 4 && (
-          <p className="text-[10px] font-semibold text-[var(--text-faint)]">
-            +{sections.length - 4}개 레이어 활성화됨 · 3D 기둥·차량을 눌러 상세 보기
-          </p>
         )}
       </div>
     </div>

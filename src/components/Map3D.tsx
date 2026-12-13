@@ -1176,28 +1176,30 @@ export default function Map3D(props: Map3DProps) {
             },
           });
 
-          // ── 의왕사랑상품권 가맹점 GPU 클러스터 ──
+          // ── 의왕사랑상품권 가맹점 GPU 클러스터 (동네 줌에서 자동 노출로 전경 시인성 확보) ──
           map.addLayer({
             id: "currency-clusters",
             type: "circle",
             source: "currency-src",
+            minzoom: 13.7,
             filter: ["has", "point_count"],
             paint: {
               "circle-color": "#0d9488",
-              "circle-radius": ["step", ["get", "point_count"], 14, 20, 18, 60, 22],
-              "circle-stroke-width": 2,
+              "circle-radius": ["step", ["get", "point_count"], 12, 20, 15, 60, 18],
+              "circle-stroke-width": 1.6,
               "circle-stroke-color": "#ffffff",
-              "circle-opacity": 0.9,
+              "circle-opacity": 0.88,
             },
           });
           map.addLayer({
             id: "currency-cluster-count",
             type: "symbol",
             source: "currency-src",
+            minzoom: 13.7,
             filter: ["has", "point_count"],
             layout: {
               "text-field": ["get", "point_count_abbreviated"],
-              "text-size": 10.5,
+              "text-size": 10,
               "text-font": ["Noto Sans Regular"],
             },
             paint: { "text-color": "#ffffff" },
@@ -1206,11 +1208,12 @@ export default function Map3D(props: Map3DProps) {
             id: "currency-points",
             type: "circle",
             source: "currency-src",
+            minzoom: 14.5,
             filter: ["!", ["has", "point_count"]],
             paint: {
               "circle-color": "#0d9488",
-              "circle-radius": ["interpolate", ["linear"], ["zoom"], 13, 4.5, 16, 7],
-              "circle-stroke-width": 1.6,
+              "circle-radius": ["interpolate", ["linear"], ["zoom"], 14.5, 4.5, 16.5, 7],
+              "circle-stroke-width": 1.5,
               "circle-stroke-color": "#ffffff",
             },
           });
@@ -1220,10 +1223,11 @@ export default function Map3D(props: Map3DProps) {
             id: "shelters-points",
             type: "circle",
             source: "shelters-src",
+            minzoom: 13.4,
             paint: {
               "circle-color": "#2563eb",
-              "circle-radius": ["interpolate", ["linear"], ["zoom"], 12, 5.5, 16, 8.5],
-              "circle-stroke-width": 2,
+              "circle-radius": ["interpolate", ["linear"], ["zoom"], 13.4, 4.5, 16, 7.8],
+              "circle-stroke-width": 1.8,
               "circle-stroke-color": "#ffffff",
             },
           });
@@ -1231,12 +1235,13 @@ export default function Map3D(props: Map3DProps) {
             id: "shelters-labels",
             type: "symbol",
             source: "shelters-src",
-            minzoom: 14.3,
+            minzoom: 14.5,
             layout: {
               "text-field": ["get", "name"],
-              "text-size": 11,
-              "text-offset": [0, 1.35],
+              "text-size": 10.5,
+              "text-offset": [0, 1.3],
               "text-anchor": "top",
+              "text-allow-overlap": false,
               "text-font": ["Noto Sans Regular"],
             },
             paint: {
@@ -1252,8 +1257,8 @@ export default function Map3D(props: Map3DProps) {
             source: "libraries-src",
             paint: {
               "circle-color": "#7c3aed",
-              "circle-radius": ["interpolate", ["linear"], ["zoom"], 12, 6.5, 16, 9.5],
-              "circle-stroke-width": 2,
+              "circle-radius": ["interpolate", ["linear"], ["zoom"], 12, 5.2, 16, 8.8],
+              "circle-stroke-width": 1.8,
               "circle-stroke-color": "#ffffff",
             },
           });
@@ -1261,18 +1266,19 @@ export default function Map3D(props: Map3DProps) {
             id: "libraries-labels",
             type: "symbol",
             source: "libraries-src",
-            minzoom: 13.0,
+            minzoom: 13.4,
             layout: {
               "text-field": ["get", "name"],
-              "text-size": 11.5,
-              "text-offset": [0, 1.35],
+              "text-size": 11,
+              "text-offset": [0, 1.3],
               "text-anchor": "top",
+              "text-allow-overlap": false,
               "text-font": ["Noto Sans Regular"],
             },
             paint: {
               "text-color": "#4c1d95",
               "text-halo-color": "#ffffff",
-              "text-halo-width": 2,
+              "text-halo-width": 1.9,
             },
           });
 
@@ -1281,22 +1287,25 @@ export default function Map3D(props: Map3DProps) {
             id: "ev-clusters",
             type: "circle",
             source: "ev-src",
+            minzoom: 12.2,
             filter: ["has", "point_count"],
             paint: {
               "circle-color": "#0891b2",
-              "circle-radius": ["step", ["get", "point_count"], 15, 12, 19, 30, 23],
-              "circle-stroke-width": 2,
-              "circle-stroke-color": "#23201c",
+              "circle-radius": ["step", ["get", "point_count"], 12, 12, 15, 30, 18],
+              "circle-stroke-width": 1.6,
+              "circle-stroke-color": "#ffffff",
+              "circle-opacity": 0.9,
             },
           });
           map.addLayer({
             id: "ev-cluster-count",
             type: "symbol",
             source: "ev-src",
+            minzoom: 12.2,
             filter: ["has", "point_count"],
             layout: {
               "text-field": ["concat", "EV ", ["get", "point_count_abbreviated"]],
-              "text-size": 10.5,
+              "text-size": 10,
               "text-font": ["Noto Sans Regular"],
             },
             paint: { "text-color": "#ffffff" },
@@ -1305,6 +1314,7 @@ export default function Map3D(props: Map3DProps) {
             id: "ev-points",
             type: "circle",
             source: "ev-src",
+            minzoom: 13.5,
             filter: ["!", ["has", "point_count"]],
             paint: {
               "circle-color": [
@@ -1313,8 +1323,8 @@ export default function Map3D(props: Map3DProps) {
                 "#16a34a",
                 "#64748b",
               ],
-              "circle-radius": 9.5,
-              "circle-stroke-width": 2,
+              "circle-radius": ["interpolate", ["linear"], ["zoom"], 13.5, 7, 16, 9.5],
+              "circle-stroke-width": 1.8,
               "circle-stroke-color": "#ffffff",
             },
           });
@@ -1322,10 +1332,11 @@ export default function Map3D(props: Map3DProps) {
             id: "ev-points-label",
             type: "symbol",
             source: "ev-src",
+            minzoom: 13.5,
             filter: ["!", ["has", "point_count"]],
             layout: {
               "text-field": ["to-string", ["get", "available"]],
-              "text-size": 10.5,
+              "text-size": 10,
               "text-font": ["Noto Sans Regular"],
               "text-allow-overlap": true,
             },
@@ -1345,7 +1356,7 @@ export default function Map3D(props: Map3DProps) {
                 "#16a34a",
                 "#e03131",
               ],
-              "circle-radius": ["interpolate", ["linear"], ["zoom"], 12, 6, 16, 9],
+              "circle-radius": ["interpolate", ["linear"], ["zoom"], 12, 5.5, 16, 8.8],
               "circle-stroke-width": 2,
               "circle-stroke-color": "#ffffff",
             },
@@ -1354,12 +1365,13 @@ export default function Map3D(props: Map3DProps) {
             id: "medical-open-labels",
             type: "symbol",
             source: "medical-open-src",
-            minzoom: 14.3,
+            minzoom: 14.0,
             layout: {
               "text-field": ["get", "name"],
-              "text-size": 11,
-              "text-offset": [0, 1.35],
+              "text-size": 10.5,
+              "text-offset": [0, 1.3],
               "text-anchor": "top",
+              "text-allow-overlap": false,
               "text-font": ["Noto Sans Regular"],
             },
             paint: {

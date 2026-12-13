@@ -1,14 +1,17 @@
 "use client";
 
-import Icon, { MOOD_ICON, PRESET_ICON } from "@/components/Icon";
+import Icon, { LAYER_ICON, MOOD_ICON, PRESET_ICON } from "@/components/Icon";
 import {
   CAMERA_PRESETS,
   MOOD_SPECS,
+  PUBLIC_LAYERS,
   resolveLightingMood,
   resolveQuality,
   type CameraPreset,
   type LightingMood,
   type MapEngineMode,
+  type PublicLayerId,
+  type PublicLayerState,
   type QualityTier,
 } from "@/lib/map3d";
 
@@ -35,15 +38,19 @@ const MOOD_OPTIONS: { id: LightingMood; label: string }[] = [
   { id: "night", label: "야경" },
 ];
 
+const EXTRA_LAYER_IDS: PublicLayerId[] = ["buildings", "terrain", "dong3d", "factories"];
+
 /**
- * 3D 스튜디오 설정 팝오버.
+ * 3D 지도 설정 팝오버.
  *
- * 상단 레이어 바에서 레이어를 바로 켜고 끄는 대신, 여기서는
- * 3D 조명 분위기(낮·노을·야경)·의왕 3D 명소 시점·렌더링 화질·보조 2D 전환을 다룬다.
+ * 건물·지형·행정동 3D·공장 등 보조 레이어 전환과
+ * 조명 분위기(낮·노을·야경)·의왕 3D 명소 시점·화질·2D 전환을 한곳에 모았다.
  */
 export default function LayerControl3D({
   open,
   onClose,
+  layers,
+  onToggleLayer,
   mood,
   onChangeMood,
   quality,
@@ -54,6 +61,8 @@ export default function LayerControl3D({
 }: {
   open: boolean;
   onClose: () => void;
+  layers?: PublicLayerState;
+  onToggleLayer?: (id: PublicLayerId) => void;
   mood: LightingMood;
   onChangeMood: (m: LightingMood) => void;
   quality: QualityTier;
@@ -66,34 +75,74 @@ export default function LayerControl3D({
 
   const resolvedQuality = resolveQuality(quality);
   const resolvedMood = resolveLightingMood(mood);
+  const extraLayers = EXTRA_LAYER_IDS.map((id) => PUBLIC_LAYERS.find((l) => l.id === id)!).filter(
+    Boolean,
+  );
 
   return (
     <section
-      aria-label="3D 스튜디오 설정"
-      className="glass pop-in absolute right-2.5 top-[calc(94px+env(safe-area-inset-top,0px))] z-40 w-[min(324px,calc(100vw-20px))] overflow-hidden rounded-[var(--radius-xl)] sm:right-3 sm:top-[68px]"
+      aria-label="지도 표시 설정"
+      className="glass pop-in absolute right-2.5 top-[calc(58px+env(safe-area-inset-top,0px))] z-40 w-[min(324px,calc(100vw-20px))] overflow-hidden rounded-[var(--radius-xl)] sm:right-3 sm:top-[66px]"
     >
       <div className="flex items-center justify-between border-b-2 border-[var(--border)] px-3.5 py-2.5">
         <div className="flex items-center gap-2">
           <span className="grid h-7 w-7 place-items-center rounded-lg bg-[var(--brand-soft)] text-[var(--brand)]">
             <Icon name="cube" size={16} />
           </span>
-          <h2 className="text-[length:var(--text-sm)] font-extrabold">3D 지도 스튜디오</h2>
+          <h2 className="text-[length:var(--text-sm)] font-extrabold">지도 표시 설정</h2>
         </div>
         <button
           type="button"
           onClick={onClose}
-          aria-label="3D 설정 닫기"
+          aria-label="설정 닫기"
           className="press grid h-9 w-9 place-items-center rounded-full text-[var(--text-muted)] hover:bg-[var(--surface-2)]"
         >
           <Icon name="close" size={16} />
         </button>
       </div>
 
-      <div className="thin-scroll max-h-[min(62dvh,480px)] space-y-4 overflow-y-auto overscroll-contain p-3.5">
+      <div className="thin-scroll max-h-[min(65dvh,500px)] space-y-4 overflow-y-auto overscroll-contain p-3.5">
+        {/* 0. 보조 3D 레이어 (건물 · 지형 · 동3D · 공장) */}
+        {layers && onToggleLayer && (
+          <div>
+            <div className="mb-1.5 flex items-center justify-between">
+              <span className="text-[11px] font-extrabold text-[var(--text-faint)]">
+                3D 표현 · 분석 레이어
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-1.5">
+              {extraLayers.map((l) => {
+                const on = layers[l.id];
+                return (
+                  <button
+                    key={l.id}
+                    type="button"
+                    onClick={() => onToggleLayer(l.id)}
+                    aria-pressed={on}
+                    className="press flex items-center gap-2 rounded-[var(--radius)] border px-2.5 py-2 text-left text-[11.5px] font-bold transition"
+                    style={{
+                      borderColor: on ? "var(--ink)" : "var(--border)",
+                      background: on ? l.color : "var(--surface-2)",
+                      color: on ? "#ffffff" : "var(--text)",
+                    }}
+                  >
+                    <Icon
+                      name={LAYER_ICON[l.id]}
+                      size={15}
+                      className="shrink-0"
+                    />
+                    <span className="truncate">{l.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         {/* 1. 3D 조명·시간대 분위기 */}
         <div>
           <div className="mb-1.5 flex items-center justify-between">
-            <span className="text-[11px] font-extrabold uppercase tracking-wide text-[var(--text-faint)]">
+            <span className="text-[11px] font-extrabold text-[var(--text-faint)]">
               3D 조명 분위기
             </span>
             <span className="text-[11px] font-bold text-[var(--brand)]">
