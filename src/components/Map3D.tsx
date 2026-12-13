@@ -35,6 +35,7 @@ import {
   buildLine1TrackGeoJSON,
   type Vehicle3DBatch,
 } from "@/lib/transit3d";
+import { SubwayTrackSync } from "@/lib/subwaySync";
 import { buildDataPillarsGeoJSON } from "@/lib/data3d";
 import { industryGroup } from "@/lib/factories";
 import { UIWANG_STATION } from "@/lib/subway";
@@ -434,9 +435,21 @@ function createSubwayBadgeEl(subway: SubwayPayload | null): HTMLDivElement {
   const el = document.createElement("div");
   const upFirst = subway?.up?.[0];
   const downFirst = subway?.down?.[0];
-  const fmt = (sec?: number | null, msg?: string) => {
-    if (sec != null && sec > 0) return `${Math.max(1, Math.round(sec / 60))}분`;
-    if (msg) return msg.slice(0, 6);
+  const nowMs = Date.now();
+  const fmt = (item?: SubwayPayload["up"][number]) => {
+    if (!item) return "대기";
+    if (item.etaSec != null) {
+      const age =
+        typeof item.observedAt === "number" && Number.isFinite(item.observedAt)
+          ? Math.max(0, Math.min(120, (nowMs - item.observedAt) / 1000))
+          : 0;
+      const rem = Math.round(item.etaSec - age);
+      if (rem <= 15 && rem >= -24) return "정차";
+      if (rem < -24) return "출발";
+      if (rem < 60) return "곧 도착";
+      return `${Math.max(1, Math.round(rem / 60))}분`;
+    }
+    if (item.arvlMsg) return item.arvlMsg.slice(0, 6);
     return "대기";
   };
   el.style.cssText = `
@@ -458,8 +471,8 @@ function createSubwayBadgeEl(subway: SubwayPayload | null): HTMLDivElement {
     const eta = document.createElement("span");
     eta.style.cssText = "font-weight:700;opacity:.92;font-size:10.5px";
     const parts: string[] = [];
-    if (upFirst) parts.push(`상 ${fmt(upFirst.etaSec, upFirst.arvlMsg)}`);
-    if (downFirst) parts.push(`하 ${fmt(downFirst.etaSec, downFirst.arvlMsg)}`);
+    if (upFirst) parts.push(`상 ${fmt(upFirst)}`);
+    if (downFirst) parts.push(`하 ${fmt(downFirst)}`);
     eta.textContent = parts.join(" · ");
     el.append(eta);
   }
@@ -637,6 +650,7 @@ export default function Map3D(props: Map3DProps) {
       }
     >(),
   );
+  const subwaySyncRef = useRef<SubwayTrackSync | null>(null);
   const busRafRef = useRef<number | null>(null);
   const lastVehicleDrawRef = useRef<number>(0);
   const renderVehiclesRef = useRef<(() => void) | null>(null);
@@ -1901,12 +1915,14 @@ export default function Map3D(props: Map3DProps) {
                   accent: "#1c7ed6",
                 });
               } else if (propsObj.kind === "subway") {
+                const tType = typeof propsObj.trainType === "string" && propsObj.trainType !== "일반" ? ` ${propsObj.trainType}` : "";
+                const stLabel = typeof propsObj.statusLabel === "string" && propsObj.statusLabel ? `${propsObj.statusLabel} · ` : "";
                 setHoverTip({
                   x,
                   y,
-                  title: `1호선 ${propsObj.direction === "up" ? "상행" : "하행"} 전동차`,
-                  subtitle: "클릭해 의왕역 실시간 도착 확인",
-                  accent: "#0052a4",
+                  title: `1호선${tType} ${propsObj.direction === "up" ? "상행" : "하행"} 전동차`,
+                  subtitle: `${stLabel}클릭해 의왕역 실시간 도착 확인`,
+                  accent: tType ? "#dc2626" : "#0052a4",
                 });
               }
             } else if (lid === "stops-points") {
@@ -2244,6 +2260,7 @@ export default function Map3D(props: Map3DProps) {
       for (const m of landmarkMarkersRef.current) m.remove();
       for (const m of emergencyMarkersRef.current) m.remove();
       busMarks.clear();
+      subwaySyncRef.current?.clear();
       map?.remove();
       mapRef.current = null;
     };
@@ -3290,7 +3307,8 @@ export default function Map3D(props: Map3DProps) {
           );
         }
 
-        appendSubwayTrains3D(batch, cur.subway, Date.now(), zoomScale);
+        if (!subwaySyncRef.current) subwaySyncRef.current = new SubwayTrackSync();
+        appendSubwayTrains3D(batch, cur.subway, Date.now(), zoomScale, subwaySyncRef.current);
       }
 
       const shadowSrc = m.getSource("vehicles-shadow-src") as GeoJSONSource | undefined;
@@ -3311,8 +3329,15 @@ export default function Map3D(props: Map3DProps) {
     const initiallyMoving = renderVehiclesFrame(now);
     lastVehicleDrawRef.current = now;
 
+    const hasSubwayData = (s: SubwayPayload | null) =>
+      Boolean(
+        s &&
+          ((s.trains && s.trains.length > 0) ||
+            s.up.length > 0 ||
+            s.down.length > 0),
+      );
     const hasLiveSubway = Boolean(
-      p.activeLayers.transit && p.subway && (p.subway.up.length > 0 || p.subway.down.length > 0),
+      p.activeLayers.transit && (hasSubwayData(p.subway) || subwaySyncRef.current?.hasActive()),
     );
 
     if (!p.activeLayers.transit || (!initiallyMoving && !hasLiveSubway)) {
@@ -3332,7 +3357,7 @@ export default function Map3D(props: Map3DProps) {
           return;
         }
         const subwayActive = Boolean(
-          cur.subway && (cur.subway.up.length > 0 || cur.subway.down.length > 0),
+          hasSubwayData(cur.subway) || subwaySyncRef.current?.hasActive(),
         );
         const minInterval = busMarksRef.current.size > 40 ? 95 : 55;
         if (t - lastVehicleDrawRef.current < minInterval) {

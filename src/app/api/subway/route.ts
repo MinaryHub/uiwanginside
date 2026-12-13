@@ -31,10 +31,10 @@ export async function GET() {
 
   try {
     const cached = await fetchWithSharedCache<SubwayPayload>({
-      key: "subway:live",
-      ttlMs: 25_000,
+      key: "subway:live:v2",
+      ttlMs: 15_000,
       staleMaxMs: 3 * 60_000,
-      failCooldownMs: 30_000,
+      failCooldownMs: 25_000,
       provider: "seoul",
       fetcher: async () => {
         const data = await fetchUiwangSubway(key);
@@ -45,7 +45,7 @@ export async function GET() {
         return { value: data, notice };
       },
     });
-    return ok(cached.value, cached.notice, cached.stale ? 15 : 20);
+    return ok(cached.value, cached.notice, cached.stale ? 10 : 12, 5);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     return fail(EMPTY(), `의왕역 1호선 도착정보 조회 실패: ${message}`);
