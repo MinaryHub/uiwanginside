@@ -3,38 +3,35 @@ import type { LightingMood, PublicLayerId } from "@/lib/map3d";
 import type { ModeId } from "@/lib/modes";
 
 /**
- * 의왕 인사이드 통합 듀오톤 SVG 아이콘 시스템.
+ * 의왕 인사이드 단순화 모노라인 SVG 아이콘 시스템.
  *
- * OS·브라우저마다 제각각인 컬러 이모지 대신, 24×24 격자·1.85px 정밀 스트로크·
- * 은은한 듀오톤 면 채움(16% opacity)으로 통일해 3D 지도와 조화로운 세련된
- * 비주얼 언어를 구현한다.
+ * 불필요한 듀오톤 채움과 세부 장식을 덜어내고, 24x24 격자 위
+ * 단일 굵기(1.75px) 기하학 선으로 통일해 작은 크기에서도 한눈에 읽힌다.
  */
 const PATHS: Record<string, ReactNode> = {
-  // ── 기본 탐색·조작 ──
+  // 기본 탐색·조작
   search: (
     <>
-      <circle cx="11" cy="11" r="6.5" fill="currentColor" fillOpacity="0.12" />
-      <path d="m20 20-4.2-4.2" />
+      <circle cx="11" cy="11" r="6.5" />
+      <path d="m19.5 19.5-3.8-3.8" />
     </>
   ),
   info: (
     <>
-      <circle cx="12" cy="12" r="8.5" fill="currentColor" fillOpacity="0.12" />
-      <path d="M12 11v5" />
-      <path d="M12 8h.01" />
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="M12 11.5v4.5M12 8.2h.01" />
     </>
   ),
   refresh: (
     <>
-      <path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3" />
-      <path d="M19.5 4.5v4h-4" />
+      <path d="M19 12a7 7 0 1 1-2-4.9" />
+      <path d="M19 4.5v3.5h-3.5" />
     </>
   ),
   locate: (
     <>
-      <circle cx="12" cy="12" r="3.2" fill="currentColor" fillOpacity="0.22" />
-      <circle cx="12" cy="12" r="7.2" strokeOpacity="0.35" />
-      <path d="M12 2.5v2.5M12 19v2.5M2.5 12H5M19 12h2.5" />
+      <circle cx="12" cy="12" r="3" />
+      <path d="M12 3v3M12 18v3M3 12h3M18 12h3" />
     </>
   ),
   plus: <path d="M12 5.5v13M5.5 12h13" />,
@@ -42,328 +39,190 @@ const PATHS: Record<string, ReactNode> = {
   close: <path d="M6.5 6.5l11 11M17.5 6.5l-11 11" />,
   sliders: (
     <>
-      <path d="M4 7h4M12 7h8M4 12h10M18 12h2M4 17h6M14 17h6" />
-      <circle cx="10" cy="7" r="2" fill="currentColor" fillOpacity="0.22" />
-      <circle cx="16" cy="12" r="2" fill="currentColor" fillOpacity="0.22" />
-      <circle cx="12" cy="17" r="2" fill="currentColor" fillOpacity="0.22" />
+      <path d="M4 7h16M4 12h16M4 17h16" />
+      <circle cx="9" cy="7" r="1.8" fill="var(--surface)" />
+      <circle cx="15" cy="12" r="1.8" fill="var(--surface)" />
+      <circle cx="11" cy="17" r="1.8" fill="var(--surface)" />
     </>
   ),
   cube: (
     <>
-      <path
-        d="M12 3 4.5 7.3v9.4L12 21l7.5-4.3V7.3L12 3Z"
-        fill="currentColor"
-        fillOpacity="0.14"
-      />
-      <path d="M12 12 4.5 7.3M12 12l7.5-4.7M12 12v9" />
+      <path d="M12 3.5 4.8 7.6v8.8L12 20.5l7.2-4.1V7.6L12 3.5Z" />
+      <path d="M12 12 4.8 7.6M12 12l7.2-4.4M12 12v8.5" />
     </>
   ),
   home: (
     <>
-      <path
-        d="M4.5 10.8 12 4.5l7.5 6.3V19a1.5 1.5 0 0 1-1.5 1.5H6A1.5 1.5 0 0 1 4.5 19v-8.2Z"
-        fill="currentColor"
-        fillOpacity="0.16"
-      />
-      <path d="M9.5 20.5v-5.5a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1v5.5" />
+      <path d="M4.5 11 12 4.5 19.5 11v8a1 1 0 0 1-1 1h-13a1 1 0 0 1-1-1v-8Z" />
+      <path d="M10 20v-5h4v5" />
     </>
   ),
   bell: (
     <>
-      <path
-        d="M18 15.5H6l1.4-2V10a4.6 4.6 0 1 1 9.2 0v3.5l1.4 2Z"
-        fill="currentColor"
-        fillOpacity="0.18"
-      />
-      <path d="M9.8 18.5a2.3 2.3 0 0 0 4.4 0" />
+      <path d="M18 15.5H6l1.3-2V10a4.7 4.7 0 0 1 9.4 0v3.5l1.3 2Z" />
+      <path d="M10 18.5a2 2 0 0 0 4 0" />
     </>
   ),
   alert: (
     <>
-      <path
-        d="M12 3.8 20.5 19H3.5L12 3.8Z"
-        fill="currentColor"
-        fillOpacity="0.18"
-      />
-      <path d="M12 9.5v4.2M12 16.5h.01" />
+      <path d="M12 4 20 18.5H4L12 4Z" />
+      <path d="M12 9.5v4M12 16h.01" />
     </>
   ),
   cctv: (
     <>
-      <rect
-        x="3"
-        y="6.5"
-        width="13"
-        height="9"
-        rx="2.2"
-        fill="currentColor"
-        fillOpacity="0.18"
-      />
-      <path d="m16 10 5-2.6v7.2L16 12" fill="currentColor" fillOpacity="0.14" />
-      <circle cx="8" cy="11" r="1.4" fill="currentColor" stroke="none" />
-      <path d="M7.5 19h6M10.5 15.5V19" />
+      <rect x="3.5" y="7" width="12.5" height="9" rx="2" />
+      <path d="m16 10.2 4.5-2.2v7L16 12.8" />
     </>
   ),
   externalLink: (
     <>
-      <path d="M14.5 4.5H19.5V9.5" />
-      <path d="M10.5 13.5 19.5 4.5" />
-      <path d="M18.5 13.5v4.2a1.8 1.8 0 0 1-1.8 1.8H6.3a1.8 1.8 0 0 1-1.8-1.8V7.3a1.8 1.8 0 0 1 1.8-1.8h4.2" />
+      <path d="M14.5 5H19v4.5M10.5 13.5 19 5" />
+      <path d="M18 13.5V18a1.5 1.5 0 0 1-1.5 1.5H6.5A1.5 1.5 0 0 1 5 18V8a1.5 1.5 0 0 1 1.5-1.5H11" />
     </>
   ),
 
-  // ── 조명·날씨 ──
+  // 조명·날씨
   sun: (
     <>
-      <circle cx="12" cy="12" r="4.2" fill="currentColor" fillOpacity="0.22" />
-      <path d="M12 3v2M12 19v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M3 12h2M19 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" />
+      <circle cx="12" cy="12" r="4" />
+      <path d="M12 3.5v2M12 18.5v2M3.5 12h2M18.5 12h2M6 6l1.4 1.4M16.6 16.6 18 18M6 18l1.4-1.4M16.6 7.4 18 6" />
     </>
   ),
   sunset: (
     <>
-      <path d="M7.5 15a4.5 4.5 0 0 1 9 0" fill="currentColor" fillOpacity="0.22" />
-      <path d="M12 5v2.5M5.8 8.8l1.6 1.6M18.2 8.8l-1.6 1.6M3.5 15h17M6 18.5h12" />
+      <path d="M7.5 15a4.5 4.5 0 0 1 9 0" />
+      <path d="M12 6v2M4 15h16M7 18.5h10" />
     </>
   ),
-  moon: (
-    <path
-      d="M19.2 14.8A7.5 7.5 0 0 1 9.2 4.8a7.5 7.5 0 1 0 10 10Z"
-      fill="currentColor"
-      fillOpacity="0.2"
-    />
-  ),
+  moon: <path d="M19 14.8A7.2 7.2 0 0 1 9.2 5a7.2 7.2 0 1 0 9.8 9.8Z" />,
   clock: (
     <>
-      <circle cx="12" cy="12" r="8.2" fill="currentColor" fillOpacity="0.14" />
+      <circle cx="12" cy="12" r="8" />
       <path d="M12 7.5V12l3 2" />
     </>
   ),
   cloudSun: (
     <>
-      <circle cx="15.5" cy="8.5" r="3.2" fill="currentColor" fillOpacity="0.22" />
-      <path d="M15.5 3v1.2M20.5 8.5h1.2M19.2 4.8l-.8.8" />
-      <path
-        d="M7.8 19h8.2a3.4 3.4 0 0 0 .4-6.8 4.8 4.8 0 0 0-9.1-1.1A3.6 3.6 0 0 0 7.8 19Z"
-        fill="currentColor"
-        fillOpacity="0.14"
-      />
+      <path d="M13 6.5a3 3 0 0 1 5.4 1.8" />
+      <path d="M7.5 18.5h8.5a3.5 3.5 0 0 0 .4-7 4.8 4.8 0 0 0-9.1-1A3.6 3.6 0 0 0 7.5 18.5Z" />
     </>
   ),
-  cloud: (
-    <path
-      d="M7.5 18.5h9a4 4 0 0 0 .6-7.9 5.5 5.5 0 0 0-10.5-1.3A4.2 4.2 0 0 0 7.5 18.5Z"
-      fill="currentColor"
-      fillOpacity="0.18"
-    />
-  ),
+  cloud: <path d="M7.5 18h9a3.8 3.8 0 0 0 .5-7.6 5.3 5.3 0 0 0-10.1-1.2A4 4 0 0 0 7.5 18Z" />,
   cloudRain: (
     <>
-      <path
-        d="M7.5 15.5h9a3.8 3.8 0 0 0 .5-7.5A5.2 5.2 0 0 0 7 6.8a3.9 3.9 0 0 0 .5 8.7Z"
-        fill="currentColor"
-        fillOpacity="0.16"
-      />
-      <path d="M8.5 18.5l-1 2.2M12.5 18.5l-1 2.2M16.5 18.5l-1 2.2" />
+      <path d="M7.5 15h9a3.6 3.6 0 0 0 .5-7.2 5 5 0 0 0-9.6-1A3.8 3.8 0 0 0 7.5 15Z" />
+      <path d="M9 18l-.8 2M12.5 18l-.8 2M16 18l-.8 2" />
     </>
   ),
   cloudSnow: (
     <>
-      <path
-        d="M7.5 15.5h9a3.8 3.8 0 0 0 .5-7.5A5.2 5.2 0 0 0 7 6.8a3.9 3.9 0 0 0 .5 8.7Z"
-        fill="currentColor"
-        fillOpacity="0.16"
-      />
-      <path d="M8.5 19h.01M12 20h.01M15.5 19h.01" strokeWidth={2.4} />
+      <path d="M7.5 15h9a3.6 3.6 0 0 0 .5-7.2 5 5 0 0 0-9.6-1A3.8 3.8 0 0 0 7.5 15Z" />
+      <path d="M9 18.5h.01M12.5 19.5h.01M16 18.5h.01" strokeWidth={2.2} />
     </>
   ),
 
-  // ── 3D 공공데이터 레이어 ──
+  // 레이어·카테고리
   building: (
     <>
-      <path
-        d="M5 20V5.5A1.5 1.5 0 0 1 6.5 4h7A1.5 1.5 0 0 1 15 5.5V20"
-        fill="currentColor"
-        fillOpacity="0.16"
-      />
-      <path d="M15 10h3a1.5 1.5 0 0 1 1.5 1.5V20M3.5 20h17M8.5 8h.01M11.5 8h.01M8.5 12h.01M11.5 12h.01M8.5 16h.01M11.5 16h.01" />
+      <path d="M5.5 20V5.5A1.5 1.5 0 0 1 7 4h6.5A1.5 1.5 0 0 1 15 5.5V20" />
+      <path d="M15 10.5h3.5V20M3.5 20h17" />
     </>
   ),
-  mountain: (
-    <>
-      <path
-        d="M3 19.5 9.5 7l4.2 7 2.8-4.2L21 19.5H3Z"
-        fill="currentColor"
-        fillOpacity="0.18"
-      />
-      <path d="M7.6 10.6 9.5 12l2-1.4" />
-    </>
-  ),
+  mountain: <path d="M3.5 19 9.5 7.5 13.8 14l2.7-4 4 9H3.5Z" />,
   layers: (
     <>
-      <path d="M12 4 3.5 8.5 12 13l8.5-4.5L12 4Z" fill="currentColor" fillOpacity="0.2" />
-      <path d="M3.5 12.8 12 17.3l8.5-4.5M3.5 16.5 12 21l8.5-4.5" />
+      <path d="M12 4.5 4 8.8 12 13l8-4.2-8-4.3Z" />
+      <path d="M4 13l8 4.2 8-4.2M4 17l8 4 8-4" />
     </>
   ),
   car: (
     <>
-      <path
-        d="M5 12.5 6.8 7.5A2 2 0 0 1 8.7 6.2h6.6a2 2 0 0 1 1.9 1.3l1.8 5v4.5a1 1 0 0 1-1 1h-1a1 1 0 0 1-1-1v-1H8v1a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-4.5Z"
-        fill="currentColor"
-        fillOpacity="0.16"
-      />
-      <path d="M5 12.5h14M7.8 15h.01M16.2 15h.01" />
+      <path d="M5 13 6.8 8a1.8 1.8 0 0 1 1.7-1.2h7A1.8 1.8 0 0 1 17.2 8L19 13v4.5h-2v-1H7v1H5V13Z" />
+      <path d="M5 13h14" />
     </>
   ),
   bus: (
     <>
-      <rect
-        x="4.5"
-        y="4.5"
-        width="15"
-        height="13.5"
-        rx="2.6"
-        fill="currentColor"
-        fillOpacity="0.16"
-      />
-      <path d="M4.5 11.5h15M8 15h.01M16 15h.01M7 18v2M17 18v2M9.5 7.5h5" />
+      <rect x="5" y="4.5" width="14" height="13.5" rx="2.5" />
+      <path d="M5 11.5h14M7.5 18v1.8M16.5 18v1.8M8.5 14.8h.01M15.5 14.8h.01" />
     </>
   ),
   medical: (
     <>
-      <rect
-        x="4"
-        y="4"
-        width="16"
-        height="16"
-        rx="4"
-        fill="currentColor"
-        fillOpacity="0.16"
-      />
-      <path d="M12 8.2v7.6M8.2 12h7.6" strokeWidth={2.2} />
+      <rect x="4.5" y="4.5" width="15" height="15" rx="3.5" />
+      <path d="M12 8.5v7M8.5 12h7" />
     </>
   ),
-  zap: (
-    <path
-      d="M13.2 3 5.5 13.2h5.8L10.3 21l8.2-10.4h-5.8L13.2 3Z"
-      fill="currentColor"
-      fillOpacity="0.22"
-    />
-  ),
-  factory: (
-    <>
-      <path
-        d="M3.5 20V10l5.5 3.5V10l5.5 3.5V6h5.5v14h-16.5Z"
-        fill="currentColor"
-        fillOpacity="0.16"
-      />
-      <path d="M8 17h.01M12 17h.01M16 17h.01" />
-    </>
-  ),
+  zap: <path d="M13 3.5 6 13h5.5L10.5 20.5 18 11h-5.5L13 3.5Z" />,
+  factory: <path d="M4 20v-9.5l5 3.2v-3.2l5 3.2V6.5h6V20H4Z" />,
   shield: (
     <>
-      <path
-        d="M12 3.5 5 6.4v5.3c0 4.6 3 8.1 7 9.5 4-1.4 7-4.9 7-9.5V6.4L12 3.5Z"
-        fill="currentColor"
-        fillOpacity="0.18"
-      />
-      <path d="M9.3 12.2 11.2 14l3.8-4" />
+      <path d="M12 4 5.5 6.6v5.2c0 4.3 2.8 7.5 6.5 8.8 3.7-1.3 6.5-4.5 6.5-8.8V6.6L12 4Z" />
+      <path d="M9.5 12.2 11.2 14l3.5-3.8" />
     </>
   ),
-
-  // ── 하단 모드 & 3D 명소 시점 ──
   utensils: (
     <>
-      <path d="M6.5 4v6.2a2.5 2.5 0 0 0 5 0V4M9 4v16" />
-      <path
-        d="M15.5 4v7.5a2 2 0 0 0 2 2H18V20M18 4a2.8 2.8 0 0 0-2.5 2.8"
-        fill="currentColor"
-        fillOpacity="0.15"
-      />
+      <path d="M7 4.5v6a2 2 0 0 0 4 0v-6M9 4.5v15" />
+      <path d="M16 4.5v15M16 4.5a2.5 2.5 0 0 1 2.5 2.5v4.5H16" />
     </>
   ),
   shoppingBag: (
     <>
-      <path
-        d="M5.5 8.5h13l-1 11a1.5 1.5 0 0 1-1.5 1.4H8a1.5 1.5 0 0 1-1.5-1.4l-1-11Z"
-        fill="currentColor"
-        fillOpacity="0.16"
-      />
-      <path d="M9 8.5V7a3 3 0 0 1 6 0v1.5" />
+      <path d="M6 8.5h12l-1 10.5a1.5 1.5 0 0 1-1.5 1.4h-7A1.5 1.5 0 0 1 7 19L6 8.5Z" />
+      <path d="M9.5 8.5V7a2.5 2.5 0 0 1 5 0v1.5" />
     </>
   ),
   recycle: (
     <>
-      <path d="M7.5 17.5H5.2a1.7 1.7 0 0 1-1.5-2.5l2.1-3.6" />
-      <path d="m10 15.2 2 2.3-2 2.3" />
-      <path d="M16.5 17.5h2.3a1.7 1.7 0 0 0 1.5-2.5l-2.1-3.6" />
-      <path d="m14.8 10.6 3.2.8-.6-3.2" />
-      <path d="M9.2 7.5 10.5 5a1.7 1.7 0 0 1 3 0l2.1 3.7" />
-      <path d="m6.5 10.2 1.2 3-3-.8" />
+      <path d="M8 17.5H5.5a1.5 1.5 0 0 1-1.3-2.2l2-3.5M16 17.5h2.5a1.5 1.5 0 0 0 1.3-2.2l-2-3.5M9.5 7.5 10.8 5a1.5 1.5 0 0 1 2.4 0l1.8 3.2" />
+      <path d="m10 15.5 2 2-2 2" />
     </>
   ),
   mapHome: (
     <>
-      <path
-        d="M12 21s6.5-5.6 6.5-11A6.5 6.5 0 1 0 5.5 10c0 5.4 6.5 11 6.5 11Z"
-        fill="currentColor"
-        fillOpacity="0.16"
-      />
-      <circle cx="12" cy="10" r="2.4" fill="currentColor" fillOpacity="0.3" />
+      <path d="M12 20.5s6-5.2 6-10.2a6 6 0 1 0-12 0c0 5 6 10.2 6 10.2Z" />
+      <circle cx="12" cy="10.2" r="2" />
     </>
   ),
   newspaper: (
     <>
-      <path
-        d="M4.5 5.5h11.5v13a1.5 1.5 0 0 1-1.5 1.5H6A1.5 1.5 0 0 1 4.5 18.5v-13Z"
-        fill="currentColor"
-        fillOpacity="0.16"
-      />
-      <path d="M16 9h3.5v9a2 2 0 0 1-2 2h-3M8 9.5h4.5M8 13h4.5M8 16.2h3" />
+      <path d="M5 5.5h11v13a1.5 1.5 0 0 1-1.5 1.5h-8A1.5 1.5 0 0 1 5 18.5v-13Z" />
+      <path d="M16 9.5h3v9a1.5 1.5 0 0 1-1.5 1.5h-2M8.5 9.5h4M8.5 13h4" />
     </>
   ),
   map: (
     <>
-      <path
-        d="M3.5 6.5 9 4.5l6 2 5.5-2v13L15 19.5l-6-2-5.5 2v-13Z"
-        fill="currentColor"
-        fillOpacity="0.14"
-      />
+      <path d="M4 6.5 9 4.5l6 2 5-2v13l-5 2-6-2-5 2v-13Z" />
       <path d="M9 4.5v13M15 6.5v13" />
     </>
   ),
   waves: (
     <>
-      <path d="M3.5 9.5c1.8-1.5 3.6-1.5 5.4 0s3.6 1.5 5.4 0 3.6-1.5 5.4 0" />
-      <path d="M3.5 14c1.8-1.5 3.6-1.5 5.4 0s3.6 1.5 5.4 0 3.6-1.5 5.4 0" />
-      <path d="M3.5 18.5c1.8-1.5 3.6-1.5 5.4 0s3.6 1.5 5.4 0 3.6-1.5 5.4 0" strokeOpacity="0.65" />
+      <path d="M4 10c1.8-1.4 3.6-1.4 5.3 0s3.6 1.4 5.4 0 3.5-1.4 5.3 0" />
+      <path d="M4 15c1.8-1.4 3.6-1.4 5.3 0s3.6 1.4 5.4 0 3.5-1.4 5.3 0" />
     </>
   ),
   city: (
     <>
-      <path d="M4 20V9h5v11M9 20V5h6v15M15 20v-8h5v8" fill="currentColor" fillOpacity="0.15" />
-      <path d="M3 20h18M12 8.5h.01M12 12h.01M12 15.5h.01" />
+      <path d="M4.5 20V10h4.5v10M9 20V5.5h6V20M15 20v-7.5h4.5V20M3.5 20h17" />
     </>
   ),
   landmark: (
     <>
-      <path d="M3.5 9.5 12 4.5l8.5 5H3.5Z" fill="currentColor" fillOpacity="0.2" />
-      <path d="M6 10v8M10 10v8M14 10v8M18 10v8M3.5 18.5h17" />
+      <path d="M4 9.5 12 5l8 4.5H4Z" />
+      <path d="M6.5 10v8M12 10v8M17.5 10v8M4 18.5h16" />
     </>
   ),
   train: (
     <>
-      <rect
-        x="5.5"
-        y="4"
-        width="13"
-        height="13.5"
-        rx="3"
-        fill="currentColor"
-        fillOpacity="0.16"
-      />
-      <path d="M5.5 11.5h13M9 14.5h.01M15 14.5h.01M8.5 17.5 6.5 21M15.5 17.5l2 3.5M9.5 7h5" />
+      <rect x="6" y="4.5" width="12" height="13" rx="2.8" />
+      <path d="M6 11.5h12M9 17.5 7 20.5M15 17.5l2 3" />
     </>
   ),
+  menu: <path d="M4.5 7h15M4.5 12h15M4.5 17h15" />,
+  check: <path d="m5.5 12.5 4.2 4.2 8.8-9" />,
 };
 
 export type IconName = keyof typeof PATHS;
@@ -417,9 +276,9 @@ export function weatherIconName(sky: string, precipitation: string): IconName {
 
 export default function Icon({
   name,
-  size = 20,
+  size = 18,
   className,
-  strokeWidth = 1.85,
+  strokeWidth = 1.75,
 }: {
   name: IconName;
   size?: number;
