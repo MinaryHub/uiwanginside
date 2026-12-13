@@ -446,6 +446,8 @@ export interface NoticesPayload {
 /** 의왕역(1호선) 실시간 열차 도착 1건 */
 export interface SubwayArrival {
   id: string;
+  /** 실제 열차 번호 (예: "0654", realtimePosition 과 매칭용) */
+  trainNo?: string;
   /** "up"=상행(서울/구로/광운대 방면), "down"=하행(수원/천안/신창 방면) */
   direction: "up" | "down";
   /** 예: "광운대행 - 당정방면" */
@@ -454,12 +456,42 @@ export interface SubwayArrival {
   arvlMsg: string;
   /** 도착 예정 초 (0 이면 곧 도착/진입) */
   etaSec: number | null;
-  /** "급행" | "일반" | "ITX" 등 */
+  /** 서울 열린데이터광장 도착/운행 상태 코드 (0:진입, 1:도착, 2:출발, 3:전역출발, 4:전역진입, 5:전역도착, 99:운행중) */
+  statusCode?: number | null;
+  /** 현재 열차가 위치한 역명 (예: "당정", "의왕", "성균관대") */
+  currentStation?: string;
+  /** "급행" | "일반" | "특급" | "ITX" 등 */
   trainType: string;
   /** 마지막 열차 여부 */
   isLast: boolean;
-  /** 수신 시각 */
+  /** 수신 시각 원문 ("YYYY-MM-DD HH:mm:ss" KST) */
   receivedAt: string;
+  /** 실제 코레일/서울교통공사 관측 시각 (Unix ms — recptnDt 기준) */
+  observedAt?: number;
+}
+
+/** 경부선 의왕 구간(금정~군포~당정~의왕~성균관대~화서) 실시간 1호선 통합 열차 1편성 */
+export interface SubwayLiveTrain {
+  /** 열차 고유 키 (예: "up:0654") */
+  id: string;
+  trainNo: string;
+  direction: "up" | "down";
+  /** 종착역명 (예: "광운대", "신창", "서동탄") */
+  destination: string;
+  /** "일반" | "급행" | "특급" | "ITX" */
+  trainType: string;
+  /** 현재 기준 역명 (예: "군포", "당정", "의왕", "성균관대") */
+  stationName: string;
+  /** 0:진입, 1:도착(정차), 2:출발, 3:전역출발, 4:전역진입, 5:전역도착, 99:운행중 */
+  statusCode: number;
+  /** 의왕역 도착 예정 초 (의왕역을 이미 통과한 열차는 null) */
+  etaSec: number | null;
+  /** 상태 표시 문구 */
+  arvlMsg: string;
+  isLast: boolean;
+  /** 실제 상류 관측 시각 (Unix ms, recptnDt 파싱) */
+  observedAt: number;
+  source: "position+arrival" | "position" | "arrival";
 }
 
 export interface SubwayPayload {
@@ -469,7 +501,11 @@ export interface SubwayPayload {
   lng: number;
   up: SubwayArrival[];
   down: SubwayArrival[];
+  /** realtimePosition + realtimeStationArrival 통합 실시간 열차 목록 (의왕 통과 후 열차 포함) */
+  trains?: SubwayLiveTrain[];
   source: "seoul-live" | "seoul-sample";
+  /** 가장 최근 관측 시각 (Unix ms) */
+  observedAt?: number;
   updatedAt: string;
 }
 

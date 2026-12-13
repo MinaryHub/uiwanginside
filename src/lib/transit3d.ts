@@ -8,7 +8,14 @@
  */
 
 import { bearingDeg, type LatLng } from "./busPath";
-import type { SubwayArrival, SubwayPayload } from "./types";
+import {
+  computeTruthTrackState,
+  extractLiveTrains,
+  type CorridorAnchors,
+  type SubwayTrackSync,
+  type SyncedSubwayTrain,
+} from "./subwaySync";
+import type { SubwayPayload } from "./types";
 
 const METERS_PER_LAT = 111_132;
 const METERS_PER_LNG = 88_650;
@@ -77,6 +84,20 @@ const LINE1_CUM_M: number[] = (() => {
 export const LINE1_TOTAL_M = LINE1_CUM_M[LINE1_CUM_M.length - 1];
 /** 의왕역의 선로 상 누적 거리 (index 16) */
 export const UIWANG_STATION_M = LINE1_CUM_M[16];
+
+/** 경부선 의왕 구간 6개역 실측 선로 누적 거리 앵커 (m) */
+export const LINE1_CORRIDOR_ANCHORS: CorridorAnchors = {
+  stationM: {
+    금정: -2580,
+    군포: LINE1_CUM_M[0],
+    당정: LINE1_CUM_M[4],
+    의왕: LINE1_CUM_M[16],
+    성균관대: LINE1_TOTAL_M,
+    화서: LINE1_TOTAL_M + 2610,
+  },
+  trackTotalM: LINE1_TOTAL_M,
+  uiwangM: UIWANG_STATION_M,
+};
 
 /** 선로 누적 거리 d(m)에 해당하는 좌표와 남행(군포→성균관대) 기준 접선 방위각 */
 export function sampleLine1(distanceM: number): { pos: LatLng; headingDown: number } | null {
@@ -313,98 +334,86 @@ export function appendBus3D(
 }
 
 /**
- * 실시간 의왕역 1호선 도착정보(ETA · 진입/도착/출발 메시지)로부터
- * 경부선 실측 복선 선로 위를 달리는 6량 편성 3D 전동차를 생성한다.
+ * 실시간 의왕역 · 경부선 1호선 열차 위치·도착정보(`realtimePosition` + `realtimeStationArrival`)를
+ * 실측 역간 물리·시간표(`SubwayTrackSync`)로 동기화해 경부선 복선 선로 위를 달리는
+ * 8량 편성 3D 전동차로 생성한다.
  *
- * - 상행(서울 방면): 우측 선로를 따라 남(성균관대) → 북(의왕→당정→군포) 이동
- * - 하행(수원/신창 방면): 반대편 선로를 따라 북(군포→당정→의왕) → 남(성균관대) 이동
- * - API 응답 시각(updatedAt) 이후 흐른 초를 실시간 반영해 선로를 따라 부드럽게 주행한다.
+ * - 한국 철도 좌측통행 규격 적용: 상행(남→북, 서울 방면)은 서쪽 선로, 하행(북→남, 수원 방면)은 동쪽 선로
+ * - `recptnDt` 관측 시각 보정 + 역별 승강장 정차(24초)·가감속 S-커브·급행 무정차 통과·역행 방지 반영
  */
-function estimateTrainEtaSec(arr: SubwayArrival, elapsedSec: number): number | null {
-  const msg = arr.arvlMsg ?? "";
-  let baseEta = arr.etaSec;
-
-  if (baseEta == null) {
-    if (/도착|승강장/.test(msg)) baseEta = 0;
-    else if (/진입/.test(msg)) baseEta = 18;
-    else if (/출발/.test(msg)) baseEta = -10;
-    else if (/전역/.test(msg)) baseEta = 120;
-    else return null;
-  }
-
-  // 도착 후 약 25초 정차했다가 천천히 출발하는 실제 전철 거동
-  const rawRemaining = baseEta - elapsedSec;
-  if (rawRemaining <= 0 && rawRemaining > -25) {
-    return 0; // 의왕역 승강장 정차 중
-  }
-  if (rawRemaining <= -25) {
-    return rawRemaining + 25; // 출발 후 가속 이탈 (음수 = 의왕역 통과 후 경과초)
-  }
-  return rawRemaining;
-}
-
-const SUBWAY_CRUISE_MPS = 14.8; // 약 53km/h (1호선 역간 표정속도 반영)
-const SUBWAY_CAR_COUNT = 6;
+const SUBWAY_CAR_COUNT = 8;
 
 export function appendSubwayTrains3D(
   batch: Vehicle3DBatch,
   subway: SubwayPayload | null,
   nowMs: number,
   zoomScale = 1,
+  tracker?: SubwayTrackSync,
 ): void {
-  if (!subway || (subway.up.length === 0 && subway.down.length === 0)) return;
-  const updatedMs = Date.parse(subway.updatedAt);
-  const elapsedSec = Number.isFinite(updatedMs)
-    ? Math.max(0, Math.min(90, (nowMs - updatedMs) / 1000))
-    : 0;
+  let synced: SyncedSubwayTrain[];
+  if (tracker) {
+    synced = tracker.step(subway, LINE1_CORRIDOR_ANCHORS, nowMs);
+  } else {
+    const raw = extractLiveTrains(subway);
+    synced = raw
+      .map((t) => {
+        const st = computeTruthTrackState(t, LINE1_CORRIDOR_ANCHORS, nowMs);
+        return {
+          id: t.id,
+          trainNo: t.trainNo,
+          direction: t.direction,
+          trainType: t.trainType,
+          destination: t.destination,
+          headDistM: st.distM,
+          statusLabel: st.statusLabel,
+          dwelling: st.dwelling,
+        };
+      })
+      .filter((t) => t.headDistM >= -350 && t.headDistM <= LINE1_TOTAL_M + 350);
+  }
 
-  const s = Math.max(0.9, Math.min(3.4, zoomScale));
-  const carL = 20.5 * s;
-  const carW = 5.4 * s;
-  const carGap = 23.0 * s;
-  const H = 1.2 * s;
+  if (synced.length === 0) return;
 
-  // 상·하행 모든 1호선 전동차를 빠짐없이 표시한다
-  const trains = [...subway.up, ...subway.down];
+  const s = Math.max(0.85, Math.min(3.2, zoomScale));
+  const carL = 19.2 * s;
+  const carW = 4.9 * s;
+  const carGap = 21.2 * s;
+  const H = 1.15 * s;
 
-  for (const t of trains) {
-    const remSec = estimateTrainEtaSec(t, elapsedSec);
-    if (remSec === null) continue;
-    // 의왕역 기준 선로 상 거리 계산 (군포~당정~의왕~성균관대 전 구간 커버)
-    const offsetFromUiwang = remSec * SUBWAY_CRUISE_MPS;
-    if (Math.abs(offsetFromUiwang) > 4600) continue;
+  // 한국 철도 좌측통행: 진행 방향 왼쪽(-)으로 복선 오프셋 배치
+  // 상행(남→북, heading ~0°) → 서쪽 선로 / 하행(북→남, heading ~180°) → 동쪽 선로
+  const trackOffsetM = -Math.max(3.6, carW * 0.66);
 
-    // 상행(남→북): 도착 전에는 의왕역보다 남쪽(+offset), 통과 후에는 북쪽(-offset)
-    // 하행(북→남): 도착 전에는 의왕역보다 북쪽(-offset), 통과 후에는 남쪽(+offset)
+  for (const t of synced) {
     const isUp = t.direction === "up";
-    const headDistM = isUp
-      ? UIWANG_STATION_M + offsetFromUiwang
-      : UIWANG_STATION_M - offsetFromUiwang;
-
-    const isExpress = /급행|특급/.test(t.trainType);
+    const isExpress = /급행|특급|ITX/i.test(t.trainType);
     const roofStripeColor = isExpress ? "#dc2626" : "#0052a4";
     const bodyColor = "#f1f5f9";
-    // 복선 평행 오프셋: 줌 스케일에 맞춰 상·하행 열차가 겹치지 않게 분리
-    const trackOffsetM = Math.max(3.8, carW * 0.68);
 
     const meta = {
       kind: "subway",
       trainId: t.id,
+      trainNo: t.trainNo,
       direction: t.direction,
       trainType: t.trainType,
+      statusLabel: t.statusLabel,
     };
 
     let leadPos: LatLng | null = null;
+    let firstVisible = true;
 
     for (let c = 0; c < SUBWAY_CAR_COUNT; c++) {
-      // 뒤따르는 객차는 선두차 뒤쪽(상행은 +남쪽, 하행은 -북쪽)에 순차 배치 → 곡선 선로를 따라 자연스럽게 휘어짐!
-      const carDistM = isUp ? headDistM + c * carGap : headDistM - c * carGap;
+      // 뒤따르는 객차는 선두차 뒤쪽(상행은 +남쪽, 하행은 -북쪽)에 순차 배치 → 곡선 선로를 따라 자연스럽게 휘어짐
+      const carDistM = isUp ? t.headDistM + c * carGap : t.headDistM - c * carGap;
       const sample = sampleLine1(carDistM);
       if (!sample) continue;
 
       const heading = isUp ? (sample.headingDown + 180) % 360 : sample.headingDown;
       const [lat, lng] = sample.pos;
-      if (c === 0) leadPos = [lat, lng];
+      if (firstVisible) {
+        leadPos = [lat, lng];
+        firstVisible = false;
+      }
 
       // 1) 선로 위 그림자
       batch.shadows.push({
@@ -413,7 +422,7 @@ export function appendSubwayTrains3D(
         geometry: {
           type: "Polygon",
           coordinates: [
-            orientedBoxRing(lat, lng, heading, carL * 1.06, carW * 1.18, 0, trackOffsetM + 0.8 * s),
+            orientedBoxRing(lat, lng, heading, carL * 1.06, carW * 1.16, 0, trackOffsetM + 0.8 * s),
           ],
         },
       });
@@ -460,7 +469,7 @@ export function appendSubwayTrains3D(
         },
       });
 
-      // 5) 선두차 전조등·운전실 (진행 방향 앞머리)
+      // 5) 선두차 전조등 (진행 방향 앞머리) / 후미차 붉은 미등 (진행 방향 꼬리)
       if (c === 0) {
         batch.extrusions.push({
           type: "Feature",
@@ -472,25 +481,28 @@ export function appendSubwayTrains3D(
             ],
           },
         });
+      } else if (c === SUBWAY_CAR_COUNT - 1) {
+        batch.extrusions.push({
+          type: "Feature",
+          properties: { ...meta, color: "#ef4444", base: 1.6 * H, height: 3.1 * H },
+          geometry: {
+            type: "Polygon",
+            coordinates: [
+              orientedBoxRing(lat, lng, heading, carL * 0.12, carW * 0.88, -carL * 0.48, trackOffsetM),
+            ],
+          },
+        });
       }
     }
 
     if (leadPos) {
-      const etaLabel =
-        remSec === 0
-          ? "의왕 정차"
-          : remSec < 0
-            ? "의왕 출발"
-            : remSec < 60
-              ? "곧 도착"
-              : `${Math.max(1, Math.round(remSec / 60))}분`;
       const dirLabel = isUp ? "상행" : "하행";
       const prefix = isExpress ? "1호선 급행" : "1호선";
       batch.labels.push({
         type: "Feature",
         properties: {
           ...meta,
-          label: `${prefix} ${dirLabel} · ${etaLabel}`,
+          label: `${prefix} ${dirLabel} · ${t.statusLabel}`,
           bg: roofStripeColor,
         },
         geometry: { type: "Point", coordinates: [leadPos[1], leadPos[0]] },

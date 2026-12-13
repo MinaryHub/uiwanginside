@@ -555,10 +555,10 @@ function DashboardInner({ appKey }: { appKey?: string }) {
     needs("subway") || effectiveLayers.transit ? "/api/subway" : null,
     swrFetcher,
     {
-      refreshInterval: 30_000,
+      refreshInterval: 15_000,
       keepPreviousData: true,
-      focusThrottleInterval: 20_000,
-      dedupingInterval: 15_000,
+      focusThrottleInterval: 12_000,
+      dedupingInterval: 10_000,
     },
   );
   const localCurrency = useSWR<ApiEnvelope<LocalCurrencyPayload>>(

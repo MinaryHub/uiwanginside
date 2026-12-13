@@ -1,27 +1,47 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import { Section, Skeleton, Empty, LiveDot, Notice, Unavailable } from "@/components/ui";
 import type { ApiEnvelope, SubwayArrival, SubwayPayload } from "@/lib/types";
 
-function formatEta(item: SubwayArrival): { text: string; urgent: boolean } {
+function formatEta(item: SubwayArrival, nowMs: number): { text: string; urgent: boolean } {
+  const ageSec =
+    typeof item.observedAt === "number" && Number.isFinite(item.observedAt)
+      ? Math.max(0, Math.min(120, (nowMs - item.observedAt) / 1000))
+      : 0;
+
+  if (item.etaSec != null) {
+    const rem = Math.round(item.etaSec - ageSec);
+    if (rem <= 15 && rem >= -24) {
+      return { text: item.statusCode === 0 ? "의왕 진입" : "의왕 도착", urgent: true };
+    }
+    if (rem < -24) {
+      return { text: "의왕 출발", urgent: false };
+    }
+    if (rem < 60) {
+      return { text: "곧 도착", urgent: true };
+    }
+    const min = Math.max(1, Math.round(rem / 60));
+    const stHint = item.currentStation ? ` (${item.currentStation})` : "";
+    return { text: `${min}분 후${stHint}`, urgent: min <= 3 };
+  }
   if (item.arvlMsg) {
-    const urgent = /도착|진입|전역/.test(item.arvlMsg) || (item.etaSec != null && item.etaSec <= 180);
+    const urgent = /도착|진입|전역/.test(item.arvlMsg);
     return { text: item.arvlMsg, urgent };
   }
-  if (item.etaSec == null) return { text: "정보 없음", urgent: false };
-  if (item.etaSec < 60) return { text: "곧 도착", urgent: true };
-  const min = Math.round(item.etaSec / 60);
-  return { text: `${min}분 후`, urgent: min <= 3 };
+  return { text: "정보 없음", urgent: false };
 }
 
 function DirectionCol({
   title,
   sub,
   items,
+  nowMs,
 }: {
   title: string;
   sub: string;
   items: SubwayArrival[];
+  nowMs: number;
 }) {
   return (
     <div className="rounded-[var(--radius)] bg-[var(--surface-2)] p-2.5">
@@ -40,9 +60,9 @@ function DirectionCol({
       ) : (
         <ul className="space-y-1.5">
           {items.slice(0, 3).map((t) => {
-            const eta = formatEta(t);
+            const eta = formatEta(t, nowMs);
             const dest = t.trainLineNm.split("-")[0]?.trim() || t.trainLineNm;
-            const isExpress = t.trainType.includes("급행") || t.trainType.includes("ITX");
+            const isExpress = t.trainType.includes("급행") || t.trainType.includes("특급") || t.trainType.includes("ITX");
             return (
               <li
                 key={t.id}
@@ -88,12 +108,23 @@ export default function SubwayPanel({
   onFocusStation: (lat: number, lng: number) => void;
 }) {
   const d = res?.data;
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNowMs(Date.now()), 5_000);
+    return () => clearInterval(t);
+  }, []);
+  const activeCount = d?.trains?.length ?? (d ? d.up.length + d.down.length : 0);
 
   return (
     <Section
       title="1호선 의왕역"
       right={
         <div className="flex items-center gap-2">
+          {d && activeCount > 0 && (
+            <span className="tnum text-[length:var(--text-2xs)] font-bold text-[var(--text-muted)]">
+              구간 {activeCount}편성
+            </span>
+          )}
           {d && (
             <button
               type="button"
@@ -103,7 +134,7 @@ export default function SubwayPanel({
               역 위치 ↗
             </button>
           )}
-          <LiveDot live={!!res?.ok && (d?.up.length ?? 0) + (d?.down.length ?? 0) > 0} />
+          <LiveDot live={!!res?.ok && activeCount > 0} />
         </div>
       }
     >
@@ -117,8 +148,8 @@ export default function SubwayPanel({
         <div className="space-y-2">
           {res.notice && <Notice>{res.notice}</Notice>}
           <div className="grid grid-cols-2 gap-2">
-            <DirectionCol title="▲ 상행" sub="서울·구로" items={d.up} />
-            <DirectionCol title="▼ 하행" sub="수원·천안" items={d.down} />
+            <DirectionCol title="▲ 상행" sub="서울·구로" items={d.up} nowMs={nowMs} />
+            <DirectionCol title="▼ 하행" sub="수원·천안" items={d.down} nowMs={nowMs} />
           </div>
         </div>
       )}
