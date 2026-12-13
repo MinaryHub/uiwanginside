@@ -77,6 +77,8 @@ import CctvCard from "@/components/CctvCard";
 import SearchOverlay from "@/components/SearchOverlay";
 import DongCard from "@/components/DongCard";
 import MapCard from "@/components/MapCard";
+import BuildingCard from "@/components/BuildingCard";
+import LayerControl3D from "@/components/LayerControl3D";
 import InstallHint from "@/components/InstallHint";
 import PlacesPanel from "@/components/panels/PlacesPanel";
 import WeatherPanel from "@/components/panels/WeatherPanel";
@@ -97,8 +99,19 @@ import NoticesPanel from "@/components/panels/NoticesPanel";
 import DongComparePanel from "@/components/panels/DongComparePanel";
 import SubwayPanel from "@/components/panels/SubwayPanel";
 import LocalCurrencyPanel from "@/components/panels/LocalCurrencyPanel";
+import {
+  DEFAULT_LAYERS_3D,
+  type CameraPreset,
+  type Dong3DMetric,
+  type MapEngineMode,
+  type PickedBuilding,
+  type PublicLayerId,
+  type PublicLayerState,
+  type QualityTier,
+} from "@/lib/map3d";
 
 const KakaoMap = dynamic(() => import("@/components/KakaoMap"), { ssr: false });
+const Map3D = dynamic(() => import("@/components/Map3D"), { ssr: false });
 
 /**
  * 빈 값은 모듈 상수로 고정한다.
@@ -119,6 +132,8 @@ const NO_PATHS: Record<string, LatLng[]> = {};
 const NO_EV: EvStation[] = [];
 const NO_SHELTERS: ShelterItem[] = [];
 const NO_LIBRARIES: LibraryItem[] = [];
+const NO_FACTORIES: FactoryItem[] = [];
+const NO_CURRENCY: LocalCurrencyMerchant[] = [];
 
 /** CDN 캐시 히트율을 높이기 위해 좌표를 약 200m 격자로 맞춘다 */
 const snapCoord = (v: number) => (Math.round(v * 500) / 500).toFixed(3);
@@ -176,9 +191,24 @@ export default function Dashboard({ appKey }: { appKey?: string }) {
     | { kind: "shelter"; shelter: ShelterItem }
     | { kind: "library"; library: LibraryItem }
     | { kind: "currency"; merchant: LocalCurrencyMerchant }
+    | { kind: "building"; building: PickedBuilding }
     | null
   >(null);
   const [activeDong, setActiveDong] = useState<string | null>(initial.dong);
+  const [mapEngine, setMapEngine] = useState<MapEngineMode>("3d");
+  const [layers3d, setLayers3d] = useState<PublicLayerState>(DEFAULT_LAYERS_3D);
+  const [layerPanelOpen, setLayerPanelOpen] = useState(false);
+  const [dong3dMetric, setDong3dMetric] = useState<Dong3DMetric>("population");
+  const [quality3d, setQuality3d] = useState<QualityTier>("auto");
+  const [cameraPreset, setCameraPreset] = useState<{ preset: CameraPreset; seq: number } | null>(
+    null,
+  );
+  const [cameraCommand, setCameraCommand] = useState<{
+    kind: "pitch" | "resetNorth";
+    value?: number;
+    seq: number;
+  } | null>(null);
+  const [cameraPose, setCameraPose] = useState({ pitch: 48, bearing: -12, zoom: 13.5 });
   const savedStops = useSavedStops();
   const homeDong = useHomeDong();
   const [tracked, setTracked] = useState<{ id: string; name: string } | null>(null);
@@ -320,6 +350,26 @@ export default function Dashboard({ appKey }: { appKey?: string }) {
   // ── 데이터 ────────────────────────────────────────────
   const needs = (c: CardId) => !!def?.cards.includes(c);
 
+  /** 3D 지도에서는 하단 모드와 사용자의 개별 공공데이터 레이어 토글을 합쳐 표시한다 */
+  const effectiveLayers = useMemo<PublicLayerState>(
+    () => ({
+      buildings: layers3d.buildings,
+      terrain: layers3d.terrain,
+      dong3d: layers3d.dong3d,
+      traffic: layers3d.traffic || !!def?.layers.traffic,
+      transit: layers3d.transit || !!def?.layers.bus || !!busAlert,
+      medical: layers3d.medical || mode === "medical",
+      ev: layers3d.ev || mode === "transit" || (layers3d.dong3d && dong3dMetric === "ev"),
+      factories:
+        layers3d.factories ||
+        mode === "dong" ||
+        (layers3d.dong3d && dong3dMetric === "factories"),
+      civic: layers3d.civic || mode === "weather" || mode === "life" || mode === "food",
+    }),
+    [layers3d, def, busAlert, mode, dong3dMetric],
+  );
+  const is3d = mapEngine === "3d";
+
   const places = useSWR<ApiEnvelope<PlacesPayload>>(
     def?.categories.length && searchArea
       ? `/api/places?categories=${[...def.categories].sort().join(",")}` +
@@ -362,7 +412,7 @@ export default function Dashboard({ appKey }: { appKey?: string }) {
     dedupingInterval: 5 * 60_000,
   });
   const emergency = useSWR<ApiEnvelope<EmergencyPayload>>(
-    needs("emergency") ? "/api/emergency" : null,
+    needs("emergency") || (is3d && effectiveLayers.medical) ? "/api/emergency" : null,
     swrFetcher,
     {
       refreshInterval: POLL.emergency,
@@ -372,7 +422,9 @@ export default function Dashboard({ appKey }: { appKey?: string }) {
     },
   );
   const transit = useSWR<ApiEnvelope<TransitPayload>>(
-    def?.layers.bus || needs("transit") || !!busAlert ? `/api/transit?${geo}` : null,
+    def?.layers.bus || needs("transit") || !!busAlert || (is3d && effectiveLayers.transit)
+      ? `/api/transit?${geo}`
+      : null,
     swrFetcher,
     {
       refreshInterval: busAlert ? 15_000 : POLL.transit,
@@ -413,12 +465,14 @@ export default function Dashboard({ appKey }: { appKey?: string }) {
     },
   );
   const factories = useSWR<ApiEnvelope<FactoriesPayload>>(
-    needs("industry") || needs("compare") || activeDong ? "/api/factories" : null,
+    needs("industry") || needs("compare") || activeDong || (is3d && effectiveLayers.factories)
+      ? "/api/factories"
+      : null,
     swrFetcher,
     { revalidateOnFocus: false, revalidateOnReconnect: false, dedupingInterval: 30 * 60_000 },
   );
   const evChargers = useSWR<ApiEnvelope<EvChargersPayload>>(
-    needs("ev") || needs("compare") ? "/api/ev-chargers" : null,
+    needs("ev") || needs("compare") || (is3d && effectiveLayers.ev) ? "/api/ev-chargers" : null,
     swrFetcher,
     {
       refreshInterval: 3 * 60_000,
@@ -429,12 +483,12 @@ export default function Dashboard({ appKey }: { appKey?: string }) {
     },
   );
   const shelters = useSWR<ApiEnvelope<SheltersPayload>>(
-    needs("shelter") ? "/api/shelters" : null,
+    needs("shelter") || (is3d && effectiveLayers.civic) ? "/api/shelters" : null,
     swrFetcher,
     { revalidateOnFocus: false, revalidateOnReconnect: false, dedupingInterval: 60 * 60_000 },
   );
   const libraries = useSWR<ApiEnvelope<LibrariesPayload>>(
-    needs("libraries") ? "/api/libraries" : null,
+    needs("libraries") || (is3d && effectiveLayers.civic) ? "/api/libraries" : null,
     swrFetcher,
     { revalidateOnFocus: false, revalidateOnReconnect: false, dedupingInterval: 60 * 60_000 },
   );
@@ -450,7 +504,7 @@ export default function Dashboard({ appKey }: { appKey?: string }) {
     },
   );
   const subway = useSWR<ApiEnvelope<SubwayPayload>>(
-    needs("subway") ? "/api/subway" : null,
+    needs("subway") || (is3d && effectiveLayers.transit) ? "/api/subway" : null,
     swrFetcher,
     {
       refreshInterval: 30_000,
@@ -460,7 +514,7 @@ export default function Dashboard({ appKey }: { appKey?: string }) {
     },
   );
   const localCurrency = useSWR<ApiEnvelope<LocalCurrencyPayload>>(
-    needs("currency") ? "/api/local-currency" : null,
+    needs("currency") || (is3d && effectiveLayers.civic) ? "/api/local-currency" : null,
     swrFetcher,
     { revalidateOnFocus: false, revalidateOnReconnect: false, dedupingInterval: 60 * 60_000 },
   );
@@ -473,6 +527,14 @@ export default function Dashboard({ appKey }: { appKey?: string }) {
     return Object.fromEntries(summary.byDong.map((t) => [t.key, t.count])) as Record<string, number>;
   }, [factories.data]);
 
+  const dongEvCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const s of evChargers.data?.data.stations ?? NO_EV) {
+      if (s.dong) counts[s.dong] = (counts[s.dong] ?? 0) + 1;
+    }
+    return counts;
+  }, [evChargers.data]);
+
   const placeList = useMemo(() => places.data?.data.places ?? [], [places.data]);
 
   /**
@@ -484,8 +546,9 @@ export default function Dashboard({ appKey }: { appKey?: string }) {
    *
    * 여기서는 자르지 않는다. 무엇을 띄울지는 아래에서 정한다.
    */
+  const busLayerActive = !!def?.layers.bus || (is3d && effectiveLayers.transit);
   const busCandidates = useMemo(() => {
-    if (!def?.layers.bus || tracked) return "";
+    if (!busLayerActive || tracked) return "";
     const seen = new Map<string, { name: string; sec: number }>();
     for (const s of transit.data?.data.stops ?? []) {
       for (const a of s.arrivals ?? []) {
@@ -500,7 +563,7 @@ export default function Dashboard({ appKey }: { appKey?: string }) {
       .sort((a, b) => a[1].sec - b[1].sec)
       .map(([id, v]) => `${id}:${v.name}`)
       .join(",");
-  }, [def?.layers.bus, tracked, transit.data]);
+  }, [busLayerActive, tracked, transit.data]);
 
   /** 지금 지도에 띄우고 있는 노선. 쉽게 바뀌지 않는다 */
   const [picked, setPicked] = useState({ at: "", fleet: EMPTY_FLEET });
@@ -966,10 +1029,14 @@ export default function Dashboard({ appKey }: { appKey?: string }) {
       ? [...narrowed, pinned]
       : narrowed;
   }, [basePlaces, pinned, only, mode, industryFilter]);
-  const mapIncidents = def?.layers.incidents
+  const showTrafficLayer = !!def?.layers.traffic || (is3d && effectiveLayers.traffic);
+  const showCctvLayer = !!def?.layers.cctv || (is3d && effectiveLayers.traffic);
+  const showIncidentsLayer = !!def?.layers.incidents || (is3d && effectiveLayers.traffic);
+
+  const mapIncidents = showIncidentsLayer
     ? (traffic.data?.data.incidents ?? NO_INCIDENTS)
     : NO_INCIDENTS;
-  const mapStops = def?.layers.bus ? (transit.data?.data.stops ?? NO_STOPS) : NO_STOPS;
+  const mapStops = busLayerActive ? (transit.data?.data.stops ?? NO_STOPS) : NO_STOPS;
 
   /**
    * 도로 소통상태.
@@ -978,25 +1045,25 @@ export default function Dashboard({ appKey }: { appKey?: string }) {
    * 7KB 남짓이다. 둘을 여기서 맞물려 그릴 조각을 만든다.
    */
   const roads = useSWR<ApiEnvelope<RoadsPayload>>(
-    def?.layers.traffic ? "/api/roads" : null,
+    showTrafficLayer ? "/api/roads" : null,
     swrFetcher,
     { revalidateOnFocus: false, revalidateIfStale: false, dedupingInterval: 6 * 60 * 60_000 },
   );
   const cctv = useSWR<ApiEnvelope<CctvPayload>>(
-    def?.layers.cctv ? "/api/cctv" : null,
+    showCctvLayer ? "/api/cctv" : null,
     swrFetcher,
     // 카메라 위치는 바뀌지 않는다. 영상만 카드에서 따로 갱신한다.
     { revalidateOnFocus: false, dedupingInterval: 30 * 60_000 },
   );
-  const mapCctvs = def?.layers.cctv ? (cctv.data?.data.cameras ?? NO_CCTVS) : NO_CCTVS;
+  const mapCctvs = showCctvLayer ? (cctv.data?.data.cameras ?? NO_CCTVS) : NO_CCTVS;
 
   const trafficSegments = useMemo(() => {
-    if (!def?.layers.traffic) return NO_SEGMENTS;
+    if (!showTrafficLayer) return NO_SEGMENTS;
     const ways = roads.data?.data.roads;
     const speeds = traffic.data?.data.speeds;
     if (!ways?.length || !speeds?.length) return NO_SEGMENTS;
     return buildSegments(ways, speeds);
-  }, [def?.layers.traffic, roads.data, traffic.data]);
+  }, [showTrafficLayer, roads.data, traffic.data]);
   const mapLandmarks = mode === null ? LANDMARKS : NO_LANDMARKS;
   /*
    * 노선을 좇는 중이면 그 노선만, 아니면 근처 노선들을 보여준다.
@@ -1032,19 +1099,20 @@ export default function Dashboard({ appKey }: { appKey?: string }) {
     return busFleet.data?.ok ? busFleet.data.data.routes : NO_BUSES;
   }, [tracked, busPositions.data, busFleet.data]);
 
+  const showMedicalLayer = mode === "medical" || (is3d && effectiveLayers.medical);
   const medicalMarkers = useMemo(
     () =>
-      mode === "medical"
+      showMedicalLayer
         ? (medical.data?.data.places ?? []).filter(
             (p) => p.openNow === true && p.lat != null && p.lng != null,
           )
         : NO_MEDICAL,
-    [mode, medical.data],
+    [showMedicalLayer, medical.data],
   );
 
   const emergencyMarkers = useMemo(
-    () => (mode === "medical" ? (emergency.data?.data.rooms ?? NO_EMERGENCY) : NO_EMERGENCY),
-    [mode, emergency.data],
+    () => (showMedicalLayer ? (emergency.data?.data.rooms ?? NO_EMERGENCY) : NO_EMERGENCY),
+    [showMedicalLayer, emergency.data],
   );
 
   const trackedRoutePath = useMemo(
@@ -1052,20 +1120,100 @@ export default function Dashboard({ appKey }: { appKey?: string }) {
     [tracked, busRoutePaths.data],
   );
 
+  const showEvLayer = mode === "transit" || (is3d && effectiveLayers.ev);
   const evMarkers = useMemo(
-    () => (mode === "transit" ? (evChargers.data?.data.stations ?? NO_EV) : NO_EV),
-    [mode, evChargers.data],
+    () => (showEvLayer ? (evChargers.data?.data.stations ?? NO_EV) : NO_EV),
+    [showEvLayer, evChargers.data],
   );
 
+  const showShelterLayer = mode === "weather" || (is3d && effectiveLayers.civic);
   const shelterMarkers = useMemo(
-    () => (mode === "weather" ? (shelters.data?.data.shelters ?? NO_SHELTERS) : NO_SHELTERS),
-    [mode, shelters.data],
+    () => (showShelterLayer ? (shelters.data?.data.shelters ?? NO_SHELTERS) : NO_SHELTERS),
+    [showShelterLayer, shelters.data],
   );
 
+  const showLibraryLayer = mode === "life" || (is3d && effectiveLayers.civic);
   const libraryMarkers = useMemo(
-    () => (mode === "life" ? (libraries.data?.data.libraries ?? NO_LIBRARIES) : NO_LIBRARIES),
-    [mode, libraries.data],
+    () => (showLibraryLayer ? (libraries.data?.data.libraries ?? NO_LIBRARIES) : NO_LIBRARIES),
+    [showLibraryLayer, libraries.data],
   );
+
+  const factoryMarkers = useMemo(() => {
+    if (!is3d || !effectiveLayers.factories) return NO_FACTORIES;
+    const list = factories.data?.data.factories ?? NO_FACTORIES;
+    if (mode === "dong" && industryFilter) {
+      return list.filter((f) => industryGroup(f.industry).id === industryFilter);
+    }
+    return list;
+  }, [is3d, effectiveLayers.factories, factories.data, mode, industryFilter]);
+
+  const currencyMarkers = useMemo(
+    () => (is3d && effectiveLayers.civic ? (localCurrency.data?.data.merchants ?? NO_CURRENCY) : NO_CURRENCY),
+    [is3d, effectiveLayers.civic, localCurrency.data],
+  );
+
+  const layerCounts3d = useMemo(
+    () => ({
+      traffic: trafficSegments.length + mapIncidents.length + mapCctvs.length,
+      transit:
+        mapStops.length +
+        mapBusPositions.reduce((s, r) => s + r.positions.length, 0),
+      medical: medicalMarkers.length + emergencyMarkers.length,
+      ev: evMarkers.length,
+      factories: factoryMarkers.filter((f) => f.lat != null && f.lng != null).length,
+      civic:
+        shelterMarkers.length +
+        libraryMarkers.length +
+        currencyMarkers.filter((m) => m.lat != null && m.lng != null).length,
+    }),
+    [
+      trafficSegments,
+      mapIncidents,
+      mapCctvs,
+      mapStops,
+      mapBusPositions,
+      medicalMarkers,
+      emergencyMarkers,
+      evMarkers,
+      factoryMarkers,
+      shelterMarkers,
+      libraryMarkers,
+      currencyMarkers,
+    ],
+  );
+
+  const toggleLayer3d = useCallback((id: PublicLayerId) => {
+    setLayers3d((prev) => ({ ...prev, [id]: !prev[id] }));
+  }, []);
+
+  const handlePickBuilding = useCallback(
+    (building: PickedBuilding) => {
+      setSelectedPlaceId(null);
+      setMarker({ kind: "building", building });
+      setLayerPanelOpen(false);
+      revealMap();
+    },
+    [revealMap],
+  );
+
+  const handleSelectPreset = useCallback((preset: CameraPreset) => {
+    setCameraPreset((cur) => ({ preset, seq: (cur?.seq ?? 0) + 1 }));
+    setLayerPanelOpen(false);
+  }, []);
+
+  const handleCyclePitch = useCallback(() => {
+    const nextPitch = cameraPose.pitch < 20 ? 48 : cameraPose.pitch < 55 ? 60 : 0;
+    setCameraCommand((cur) => ({ kind: "pitch", value: nextPitch, seq: (cur?.seq ?? 0) + 1 }));
+  }, [cameraPose.pitch]);
+
+  const handleResetNorth = useCallback(() => {
+    setCameraCommand((cur) => ({ kind: "resetNorth", seq: (cur?.seq ?? 0) + 1 }));
+  }, []);
+
+  const handleWebGLFallback = useCallback((reason: string) => {
+    setMapEngine("2d");
+    setLocNotice(reason);
+  }, []);
 
   // ── 시트 내용 ─────────────────────────────────────────
   const card = (id: CardId) => {
@@ -1327,50 +1475,117 @@ export default function Dashboard({ appKey }: { appKey?: string }) {
         메뉴 위로 올라와 화면에 지도만 남는다.
       */}
       <div className="dots absolute inset-0 isolate">
-        <KakaoMap
-          appKey={appKey}
-          center={center}
-          level={level}
-          places={mapPlaces}
-          incidents={mapIncidents}
-          busStops={mapStops}
-          medicalOpen={medicalMarkers}
-          emergencyRooms={emergencyMarkers}
-          busPositions={mapBusPositions}
-          busPaths={busRoutePaths.data?.data.paths ?? NO_PATHS}
-          trackedRoutePath={trackedRoutePath}
-          landmarks={mapLandmarks}
-          evStations={evMarkers}
-          shelters={shelterMarkers}
-          libraries={libraryMarkers}
-          showBoundary
-          activeDong={activeDong}
-          trafficSegments={trafficSegments}
-          me={me && me.inUiwang ? { lat: me.lat, lng: me.lng } : null}
-          cctvs={mapCctvs}
-          onSelectCctv={selectCctv}
-          fitBounds={fitBounds}
-          dimOutside={mode === null}
-          selectedPlaceId={selectedPlaceId}
-          selectedMarkerId={markerId}
-          onSelectPlace={handleSelectPlace}
-          onSelectMedical={selectMedical}
-          onSelectEmergency={selectEmergency}
-          onSelectLandmark={selectLandmark}
-          onSelectEv={selectEv}
-          onSelectShelter={selectShelter}
-          onSelectLibrary={selectLibrary}
-          onSelectBus={toggleBusTrack}
-          onSelectStop={selectStop}
-          onSelectIncident={selectIncident}
-          onMapMoved={setCenter}
-          onBoundsChanged={onBoundsChanged}
-          sheetOpen={!!def && sheetOpen}
-          onViewFitted={(c, lv) => {
-            setCenter(c);
-            setLevel(lv);
-          }}
-        />
+        {is3d ? (
+          <Map3D
+            center={center}
+            level={level}
+            places={mapPlaces}
+            incidents={mapIncidents}
+            busStops={mapStops}
+            medicalOpen={medicalMarkers}
+            emergencyRooms={emergencyMarkers}
+            busPositions={mapBusPositions}
+            busPaths={busRoutePaths.data?.data.paths ?? NO_PATHS}
+            trackedRoutePath={trackedRoutePath}
+            landmarks={mapLandmarks}
+            evStations={evMarkers}
+            shelters={shelterMarkers}
+            libraries={libraryMarkers}
+            factories={factoryMarkers}
+            localCurrency={currencyMarkers}
+            subway={subway.data?.ok ? subway.data.data : null}
+            trafficSegments={trafficSegments}
+            me={me && me.inUiwang ? { lat: me.lat, lng: me.lng } : null}
+            cctvs={mapCctvs}
+            activeDong={activeDong}
+            dongFactoryCounts={dongFactoryCounts}
+            dongEvCounts={dongEvCounts}
+            fitBounds={fitBounds}
+            dimOutside={mode === null}
+            sheetOpen={!!def && sheetOpen}
+            selectedPlaceId={selectedPlaceId}
+            activeLayers={effectiveLayers}
+            dong3dMetric={dong3dMetric}
+            quality={quality3d}
+            airGrade={airGrade}
+            weatherPrecip={weather.data?.ok ? (weather.data.data.now?.precipitation ?? null) : null}
+            cameraPreset={cameraPreset}
+            cameraCommand={cameraCommand}
+            pickedBuilding={marker?.kind === "building" ? marker.building : null}
+            onSelectPlace={handleSelectPlace}
+            onSelectMedical={selectMedical}
+            onSelectEmergency={selectEmergency}
+            onSelectLandmark={selectLandmark}
+            onSelectEv={selectEv}
+            onSelectShelter={selectShelter}
+            onSelectLibrary={selectLibrary}
+            onSelectCurrency={selectCurrencyMerchant}
+            onSelectFactory={selectFactory}
+            onSelectDong={(name) => toggleDong({ name })}
+            onSelectSubway={() => {
+              setMode("transit");
+              setSheetOpen(true);
+            }}
+            onSelectBus={toggleBusTrack}
+            onSelectStop={selectStop}
+            onSelectIncident={selectIncident}
+            onSelectCctv={selectCctv}
+            onPickBuilding={handlePickBuilding}
+            onMapMoved={setCenter}
+            onBoundsChanged={onBoundsChanged}
+            onViewFitted={(c, lv) => {
+              setCenter(c);
+              setLevel(lv);
+            }}
+            onCameraPose={setCameraPose}
+            onWebGLFallback={handleWebGLFallback}
+          />
+        ) : (
+          <KakaoMap
+            appKey={appKey}
+            center={center}
+            level={level}
+            places={mapPlaces}
+            incidents={mapIncidents}
+            busStops={mapStops}
+            medicalOpen={medicalMarkers}
+            emergencyRooms={emergencyMarkers}
+            busPositions={mapBusPositions}
+            busPaths={busRoutePaths.data?.data.paths ?? NO_PATHS}
+            trackedRoutePath={trackedRoutePath}
+            landmarks={mapLandmarks}
+            evStations={evMarkers}
+            shelters={shelterMarkers}
+            libraries={libraryMarkers}
+            showBoundary
+            activeDong={activeDong}
+            trafficSegments={trafficSegments}
+            me={me && me.inUiwang ? { lat: me.lat, lng: me.lng } : null}
+            cctvs={mapCctvs}
+            onSelectCctv={selectCctv}
+            fitBounds={fitBounds}
+            dimOutside={mode === null}
+            selectedPlaceId={selectedPlaceId}
+            selectedMarkerId={markerId}
+            onSelectPlace={handleSelectPlace}
+            onSelectMedical={selectMedical}
+            onSelectEmergency={selectEmergency}
+            onSelectLandmark={selectLandmark}
+            onSelectEv={selectEv}
+            onSelectShelter={selectShelter}
+            onSelectLibrary={selectLibrary}
+            onSelectBus={toggleBusTrack}
+            onSelectStop={selectStop}
+            onSelectIncident={selectIncident}
+            onMapMoved={setCenter}
+            onBoundsChanged={onBoundsChanged}
+            sheetOpen={!!def && sheetOpen}
+            onViewFitted={(c, lv) => {
+              setCenter(c);
+              setLevel(lv);
+            }}
+          />
+        )}
       </div>
 
       {/*
@@ -1419,7 +1634,7 @@ export default function Dashboard({ appKey }: { appKey?: string }) {
       </header>
 
       {/*
-        지도 컨트롤 — 내 위치와 확대·축소만.
+        지도 컨트롤 — 3D/2D 전환, 각도·나침반, 내 위치, 확대·축소.
         모바일에서는 하단 카드/시트가 없을 때 오른손 엄지 닿는 위치(하단 메뉴 바로 위)에 두고,
         바텀시트나 상세 카드가 열리면 지도가 보이는 위쪽 우측으로 자연스럽게 올린다.
       */}
@@ -1430,6 +1645,53 @@ export default function Dashboard({ appKey }: { appKey?: string }) {
             : "top-[calc(114px+env(safe-area-inset-top,0px))]"
         }`}
       >
+        <button
+          type="button"
+          onClick={() => {
+            setMapEngine((cur) => (cur === "3d" ? "2d" : "3d"));
+            setLayerPanelOpen(false);
+          }}
+          title={is3d ? "2D 카카오맵으로 전환" : "3D 입체 지도로 전환"}
+          aria-label={is3d ? "2D 지도로 전환" : "3D 지도로 전환"}
+          className={mapBtn}
+          style={
+            is3d
+              ? { background: "var(--brand-2)", color: "var(--ink)" }
+              : undefined
+          }
+        >
+          <span className="text-[13px] font-black tracking-tight">{is3d ? "3D" : "2D"}</span>
+        </button>
+        {is3d && (
+          <button
+            type="button"
+            onClick={handleCyclePitch}
+            title="3D 시점 각도 전환 (평면 ↔ 조감 ↔ 스카이라인)"
+            aria-label="3D 시점 각도 전환"
+            className={mapBtn}
+          >
+            <span className="tnum text-[11.5px] font-extrabold leading-none">
+              {cameraPose.pitch}°
+            </span>
+          </button>
+        )}
+        {is3d && Math.abs(cameraPose.bearing) > 3 && (
+          <button
+            type="button"
+            onClick={handleResetNorth}
+            title="정북 방향으로 맞추기"
+            aria-label="정북 방향으로 맞추기"
+            className={mapBtn}
+          >
+            <span
+              aria-hidden
+              className="inline-block text-[15px] font-black leading-none text-[var(--danger)] transition-transform duration-150"
+              style={{ transform: `rotate(${-cameraPose.bearing}deg)` }}
+            >
+              ▲
+            </span>
+          </button>
+        )}
         {homeDong && (
           <button
             type="button"
@@ -1512,6 +1774,25 @@ export default function Dashboard({ appKey }: { appKey?: string }) {
             <span className="block text-[length:var(--text-base)] font-extrabold">{airGrade}</span>
           </span>
         </button>
+      )}
+
+      {/* 3D 공공데이터 레이어 · 시점 · 화질 컨트롤 */}
+      {is3d && !sheetOpen && !bottomCard && (
+        <LayerControl3D
+          open={layerPanelOpen}
+          onToggleOpen={() => setLayerPanelOpen((o) => !o)}
+          layers={effectiveLayers}
+          onToggleLayer={toggleLayer3d}
+          dongMetric={dong3dMetric}
+          onChangeDongMetric={setDong3dMetric}
+          quality={quality3d}
+          onChangeQuality={setQuality3d}
+          onSelectPreset={handleSelectPreset}
+          counts={layerCounts3d}
+          offsetForAirBadge={
+            !!airGrade && !tracked && !busAlert && !locNotice && !firedAlert
+          }
+        />
       )}
 
       {/*
@@ -1972,6 +2253,15 @@ export default function Dashboard({ appKey }: { appKey?: string }) {
             )}
           </div>
         </MapCard>
+      )}
+
+      {marker?.kind === "building" && (
+        <BuildingCard
+          key={`${marker.building.lat.toFixed(4)},${marker.building.lng.toFixed(4)}`}
+          building={marker.building}
+          onFocusPoint={(lat, lng) => focus(lat, lng, 220)}
+          onClose={() => setMarker(null)}
+        />
       )}
 
       {selectedPlace && (

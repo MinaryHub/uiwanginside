@@ -418,3 +418,14 @@ a {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* MapLibre 3D 지도 출처 표시가 하단 메뉴에 가리지 않도록 위로 비켜 준다 */
+.maplibregl-ctrl-bottom-left {
+  bottom: calc(var(--dock-h) + 4px) !important;
+  left: 8px !important;
+}
+.maplibregl-ctrl-attrib.maplibregl-compact {
+  background: rgba(255, 255, 255, 0.86);
+  color: #23201c;
+  border: 1.5px solid rgba(35, 32, 28, 0.25);
+}

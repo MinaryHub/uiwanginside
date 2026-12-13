@@ -1,0 +1,2032 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import * as maplibregl from "maplibre-gl";
+import type {
+  ExpressionSpecification,
+  GeoJSONSource,
+  Map as MlMap,
+  Marker as MlMarker,
+  StyleSpecification,
+} from "maplibre-gl";
+import "maplibre-gl/dist/maplibre-gl.css";
+import { CATEGORY_MAP } from "@/lib/uiwang";
+import { UIWANG_BOUNDARY } from "@/lib/uiwang-boundary";
+import { DONG_BOUNDARIES } from "@/lib/dong-boundaries";
+import { DONG_POPULATION, density as calcDensity } from "@/lib/population";
+import { dongFor } from "@/lib/geo";
+import { LEVEL_COLOR, type TrafficSegment } from "@/lib/traffic";
+import { planRun, walk, type LatLng, type PathRun } from "@/lib/busPath";
+import { industryGroup } from "@/lib/factories";
+import { UIWANG_STATION } from "@/lib/subway";
+import {
+  DONG_METRIC_META,
+  isWebGLSupported,
+  kakaoLevelToZoom,
+  resolveQuality,
+  zoomToKakaoLevel,
+  type CameraPreset,
+  type Dong3DMetric,
+  type PickedBuilding,
+  type PublicLayerState,
+  type QualityTier,
+} from "@/lib/map3d";
+import type { Cctv } from "@/lib/cctvTypes";
+import type { LandmarkItem } from "@/components/KakaoMap";
+import type {
+  AirGrade,
+  BusPositionsPayload,
+  BusStop,
+  EmergencyRoom,
+  EvStation,
+  FactoryItem,
+  Incident,
+  LibraryItem,
+  LocalCurrencyMerchant,
+  MedicalPlace,
+  Place,
+  ShelterItem,
+  SubwayPayload,
+} from "@/lib/types";
+
+const OPENFREEMAP_STYLE_URL = "https://tiles.openfreemap.org/styles/liberty";
+const TERRARIUM_TILES = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png";
+
+const BUS_TWEEN_DEFAULT_MS = 20_000;
+const BUS_TWEEN_MIN_MS = 8_000;
+const BUS_TWEEN_MAX_MS = 60_000;
+
+function busEase(t: number): number {
+  return 0.5 * t + 0.5 * (0.5 - 0.5 * Math.cos(Math.PI * t));
+}
+
+let cachedStylePromise: Promise<StyleSpecification> | null = null;
+
+/** OpenFreeMap Liberty 스타일을 1회만 받아 한글 우선 라벨·3D 건축물 스타일로 가공한다 */
+async function loadBaseStyle(): Promise<StyleSpecification> {
+  if (!cachedStylePromise) {
+    cachedStylePromise = fetch(OPENFREEMAP_STYLE_URL)
+      .then((res) => {
+        if (!res.ok) throw new Error(`스타일 로드 실패 (${res.status})`);
+        return res.json() as Promise<StyleSpecification>;
+      })
+      .catch((err) => {
+        cachedStylePromise = null;
+        throw err;
+      });
+  }
+  const raw = await cachedStylePromise;
+  const cloned = structuredClone(raw);
+
+  // 모든 심볼 레이어가 한글(name:ko / name:nonlatin)을 우선 표시하도록 정리
+  for (const layer of cloned.layers) {
+    if (layer.type === "symbol" && layer.layout && "text-field" in layer.layout) {
+      const tf = (layer.layout as Record<string, unknown>)["text-field"];
+      if (tf && JSON.stringify(tf).includes("name")) {
+        (layer.layout as Record<string, unknown>)["text-field"] = [
+          "coalesce",
+          ["get", "name:ko"],
+          ["get", "name:nonlatin"],
+          ["get", "name"],
+          ["get", "name:latin"],
+        ];
+      }
+    }
+  }
+
+  // 기존 단순 회색 3D 건물 레이어를 제거하고 높이별 건축 톤을 입힌 커스텀 레이어로 교체한다
+  cloned.layers = cloned.layers.filter((l) => l.id !== "building-3d");
+
+  // 바닥 건물 풋프린트 윤곽을 또렷하게 다듬어 3D 건물 아래 접지감을 준다
+  for (const layer of cloned.layers) {
+    if (layer.id === "building" && layer.type === "fill") {
+      layer.minzoom = 12.5;
+      layer.paint = {
+        ...(layer.paint ?? {}),
+        "fill-color": "#e9dfd0",
+        "fill-outline-color": "rgba(92, 78, 62, 0.42)",
+      };
+    }
+  }
+
+  // SRTM 고도 타일(AWS Terrarium) — 청계산·백운산·모락산·광교산 실측 지형
+  cloned.sources["terrain-dem"] = {
+    type: "raster-dem",
+    tiles: [TERRARIUM_TILES],
+    encoding: "terrarium",
+    tileSize: 256,
+    maxzoom: 14,
+  };
+
+  // 산악 음영(hillshade)은 도로·건물 아래에 깔아 지형 기복이 자연스럽게 비치게 한다
+  const firstRoadIdx = cloned.layers.findIndex(
+    (l) => l.id.includes("road") || l.id.includes("tunnel") || l.id === "building",
+  );
+  const hillshadeLayer: StyleSpecification["layers"][number] = {
+    id: "uiwang-hillshade",
+    type: "hillshade",
+    source: "terrain-dem",
+    paint: {
+      "hillshade-exaggeration": 0.48,
+      "hillshade-illumination-anchor": "map",
+      "hillshade-illumination-direction": 315,
+      "hillshade-highlight-color": "#fff8e6",
+      "hillshade-shadow-color": "#4f5d6b",
+      "hillshade-accent-color": "#6c7a89",
+    },
+  };
+  if (firstRoadIdx >= 0) {
+    cloned.layers.splice(firstRoadIdx, 0, hillshadeLayer);
+  } else {
+    cloned.layers.push(hillshadeLayer);
+  }
+
+  // 높이별 건축 3D 익스트루전 레이어 (심볼 라벨 바로 아래에 삽입해 지명이 가리지 않게 함)
+  const firstSymbolIdx = cloned.layers.findIndex((l) => l.type === "symbol");
+  const building3dLayer: StyleSpecification["layers"][number] = {
+    id: "uiwang-buildings-3d",
+    type: "fill-extrusion",
+    source: "openmaptiles",
+    "source-layer": "building",
+    minzoom: 13.0,
+    filter: ["!", ["has", "hide_3d"]],
+    paint: {
+      // 높이별 건축 자재 톤 (저층 크림·중층 샌드스톤·아파트 아이보리슬레이트·고층 스카이글래스)
+      "fill-extrusion-color": [
+        "interpolate",
+        ["linear"],
+        ["coalesce", ["get", "render_height"], 8],
+        0,
+        "#f2e8d8",
+        10,
+        "#e6dac6",
+        22,
+        "#dce1e8",
+        42,
+        "#cbd9e8",
+        70,
+        "#b4cae2",
+      ],
+      "fill-extrusion-base": [
+        "interpolate",
+        ["linear"],
+        ["zoom"],
+        13.0,
+        0,
+        14.0,
+        ["coalesce", ["get", "render_min_height"], 0],
+      ],
+      "fill-extrusion-height": [
+        "interpolate",
+        ["linear"],
+        ["zoom"],
+        13.0,
+        0,
+        14.0,
+        ["coalesce", ["get", "render_height"], 8],
+      ],
+      "fill-extrusion-opacity": [
+        "interpolate",
+        ["linear"],
+        ["zoom"],
+        13.0,
+        0.0,
+        13.6,
+        0.92,
+      ],
+      "fill-extrusion-vertical-gradient": true,
+    },
+  };
+
+  if (firstSymbolIdx >= 0) {
+    cloned.layers.splice(firstSymbolIdx, 0, building3dLayer);
+  } else {
+    cloned.layers.push(building3dLayer);
+  }
+
+  return cloned;
+}
+
+function emptyFC(): GeoJSON.FeatureCollection {
+  return { type: "FeatureCollection", features: [] };
+}
+
+function ringToLngLat(ring: readonly (readonly [number, number])[]): [number, number][] {
+  const pts: [number, number][] = ring.map(([lat, lng]) => [lng, lat]);
+  if (pts.length > 0) {
+    const first = pts[0];
+    const last = pts[pts.length - 1];
+    if (first[0] !== last[0] || first[1] !== last[1]) pts.push([first[0], first[1]]);
+  }
+  return pts;
+}
+
+function buildMaskGeoJSON(): GeoJSON.FeatureCollection {
+  const outer: [number, number][] = [
+    [125.0, 36.0],
+    [129.0, 36.0],
+    [129.0, 38.8],
+    [125.0, 38.8],
+    [125.0, 36.0],
+  ];
+  const hole = ringToLngLat(UIWANG_BOUNDARY);
+  return {
+    type: "FeatureCollection",
+    features: [
+      {
+        type: "Feature",
+        properties: {},
+        geometry: {
+          type: "Polygon",
+          coordinates: [outer, hole],
+        },
+      },
+    ],
+  };
+}
+
+function buildCityBorderGeoJSON(): GeoJSON.FeatureCollection {
+  return {
+    type: "FeatureCollection",
+    features: [
+      {
+        type: "Feature",
+        properties: {},
+        geometry: {
+          type: "LineString",
+          coordinates: ringToLngLat(UIWANG_BOUNDARY),
+        },
+      },
+    ],
+  };
+}
+
+function interpolateHex(hexLow: string, hexHigh: string, t: number): string {
+  const clamped = Math.max(0, Math.min(1, t));
+  const parse = (h: string) => [
+    parseInt(h.slice(1, 3), 16),
+    parseInt(h.slice(3, 5), 16),
+    parseInt(h.slice(5, 7), 16),
+  ];
+  const [r1, g1, b1] = parse(hexLow);
+  const [r2, g2, b2] = parse(hexHigh);
+  const r = Math.round(r1 + (r2 - r1) * clamped);
+  const g = Math.round(g1 + (g2 - g1) * clamped);
+  const b = Math.round(b1 + (b2 - b1) * clamped);
+  return `#${[r, g, b].map((v) => v.toString(16).padStart(2, "0")).join("")}`;
+}
+
+function createBusMarkerEl(
+  routeName: string,
+  b: BusPositionsPayload["positions"][number],
+): HTMLDivElement {
+  const bg =
+    b.crowded === 4 || b.crowded === 3 ? "#e03131" : b.crowded === 2 ? "#e8590c" : "#1c7ed6";
+  const el = document.createElement("div");
+  el.style.cssText = `
+    display:flex;align-items:center;gap:4px;
+    padding:2px 7px 2px 5px;border-radius:999px;
+    background:${bg};color:#fff;border:2px solid #23201c;cursor:pointer;
+    box-shadow:2px 2px 0 #23201c;
+    font-size:11px;font-weight:800;white-space:nowrap;letter-spacing:-.02em;
+    font-family:Pretendard,-apple-system,"Apple SD Gothic Neo",sans-serif;`;
+  el.title = [routeName, b.nodeName, b.lowPlate ? "저상" : ""].filter(Boolean).join(" · ");
+
+  const icon = document.createElement("span");
+  icon.textContent = "🚍";
+  icon.style.fontSize = "10px";
+
+  const label = document.createElement("span");
+  label.textContent = routeName;
+
+  el.append(icon, label);
+  return el;
+}
+
+function createSubwayBadgeEl(subway: SubwayPayload | null): HTMLDivElement {
+  const el = document.createElement("div");
+  const upFirst = subway?.up?.[0];
+  const downFirst = subway?.down?.[0];
+  const fmt = (sec?: number | null, msg?: string) => {
+    if (sec != null && sec > 0) return `${Math.max(1, Math.round(sec / 60))}분`;
+    if (msg) return msg.slice(0, 6);
+    return "대기";
+  };
+  el.style.cssText = `
+    display:flex;align-items:center;gap:5px;
+    padding:4px 9px 4px 7px;border-radius:999px;
+    background:#0052a4;color:#fff;border:2px solid #23201c;cursor:pointer;
+    box-shadow:2px 2px 0 #23201c;
+    font-size:11px;font-weight:800;white-space:nowrap;
+    font-family:Pretendard,-apple-system,"Apple SD Gothic Neo",sans-serif;`;
+
+  const badge = document.createElement("span");
+  badge.textContent = "🚆 의왕역 1호선";
+  el.append(badge);
+
+  if (upFirst || downFirst) {
+    const eta = document.createElement("span");
+    eta.style.cssText = "font-weight:700;opacity:.92;font-size:10.5px";
+    const parts: string[] = [];
+    if (upFirst) parts.push(`상 ${fmt(upFirst.etaSec, upFirst.arvlMsg)}`);
+    if (downFirst) parts.push(`하 ${fmt(downFirst.etaSec, downFirst.arvlMsg)}`);
+    eta.textContent = parts.join(" · ");
+    el.append(eta);
+  }
+  return el;
+}
+
+function createMeEl(): HTMLDivElement {
+  const el = document.createElement("div");
+  el.title = "내 위치";
+  el.style.cssText = `
+    width:18px;height:18px;border-radius:999px;background:#1a5fb4;
+    border:3px solid #fff;box-shadow:0 0 0 4px rgba(26,95,180,.32),0 2px 8px rgba(16,32,43,.4);`;
+  return el;
+}
+
+export interface Map3DProps {
+  center: { lat: number; lng: number };
+  level: number;
+  places: Place[];
+  incidents: Incident[];
+  busStops: BusStop[];
+  medicalOpen: MedicalPlace[];
+  emergencyRooms: EmergencyRoom[];
+  busPositions: BusPositionsPayload[];
+  busPaths: Record<string, LatLng[]>;
+  trackedRoutePath?: LatLng[] | null;
+  landmarks: LandmarkItem[];
+  evStations: EvStation[];
+  shelters: ShelterItem[];
+  libraries: LibraryItem[];
+  factories: FactoryItem[];
+  localCurrency: LocalCurrencyMerchant[];
+  subway: SubwayPayload | null;
+  trafficSegments: TrafficSegment[];
+  me: { lat: number; lng: number } | null;
+  cctvs: Cctv[];
+  activeDong: string | null;
+  dongFactoryCounts: Record<string, number>;
+  dongEvCounts: Record<string, number>;
+  fitBounds: { minLat: number; maxLat: number; minLng: number; maxLng: number } | null;
+  dimOutside: boolean;
+  sheetOpen: boolean;
+  selectedPlaceId: string | null;
+  activeLayers: PublicLayerState;
+  dong3dMetric: Dong3DMetric;
+  quality: QualityTier;
+  airGrade: AirGrade | null;
+  weatherPrecip: string | null;
+  cameraPreset: { preset: CameraPreset; seq: number } | null;
+  cameraCommand: { kind: "pitch" | "resetNorth"; value?: number; seq: number } | null;
+  pickedBuilding: PickedBuilding | null;
+  onSelectPlace: (p: Place) => void;
+  onSelectMedical?: (m: MedicalPlace) => void;
+  onSelectEmergency?: (r: EmergencyRoom) => void;
+  onSelectLandmark?: (l: LandmarkItem) => void;
+  onSelectEv?: (s: EvStation) => void;
+  onSelectShelter?: (s: ShelterItem) => void;
+  onSelectLibrary?: (l: LibraryItem) => void;
+  onSelectCurrency?: (m: LocalCurrencyMerchant) => void;
+  onSelectFactory?: (f: FactoryItem) => void;
+  onSelectDong?: (dongName: string) => void;
+  onSelectSubway?: () => void;
+  onSelectBus?: (routeId: string, routeName: string) => void;
+  onSelectStop: (s: BusStop) => void;
+  onSelectIncident: (i: Incident) => void;
+  onSelectCctv: (c: Cctv) => void;
+  onPickBuilding?: (b: PickedBuilding) => void;
+  onMapMoved: (c: { lat: number; lng: number }) => void;
+  onBoundsChanged: (rect: string, center: { lat: number; lng: number }, level: number) => void;
+  onViewFitted: (center: { lat: number; lng: number }, level: number) => void;
+  onCameraPose?: (pose: { pitch: number; bearing: number; zoom: number }) => void;
+  onWebGLFallback?: (reason: string) => void;
+}
+
+export default function Map3D(props: Map3DProps) {
+  const {
+    center,
+    level,
+    places,
+    incidents,
+    busStops,
+    medicalOpen,
+    emergencyRooms,
+    busPositions,
+    busPaths,
+    trackedRoutePath,
+    landmarks,
+    evStations,
+    shelters,
+    libraries,
+    factories,
+    localCurrency,
+    subway,
+    trafficSegments,
+    me,
+    cctvs,
+    activeDong,
+    dongFactoryCounts,
+    dongEvCounts,
+    fitBounds,
+    dimOutside,
+    sheetOpen,
+    selectedPlaceId,
+    activeLayers,
+    dong3dMetric,
+    quality,
+    airGrade,
+    weatherPrecip,
+    cameraPreset,
+    cameraCommand,
+    pickedBuilding,
+  } = props;
+
+  const containerRef = useRef<HTMLDivElement>(null);
+  const mapRef = useRef<MlMap | null>(null);
+  const readyRef = useRef(false);
+  const ownViewRef = useRef<{ lat: number; lng: number; level: number } | null>(null);
+  const sheetRef = useRef(sheetOpen);
+
+  // 클릭 핸들러가 최신 props/데이터를 읽도록 ref 로 보관
+  const latestRef = useRef(props);
+  useEffect(() => {
+    latestRef.current = props;
+    sheetRef.current = sheetOpen;
+  });
+
+  // DOM 마커 참조 (실시간 버스, 의왕역 1호선, 내 위치, 랜드마크, 응급실)
+  const meMarkerRef = useRef<MlMarker | null>(null);
+  const subwayMarkerRef = useRef<MlMarker | null>(null);
+  const landmarkMarkersRef = useRef<MlMarker[]>([]);
+  const emergencyMarkersRef = useRef<MlMarker[]>([]);
+  const busMarksRef = useRef(
+    new Map<
+      string,
+      {
+        marker: MlMarker;
+        routeId: string;
+        routeName: string;
+        from: LatLng;
+        to: LatLng;
+        shown: LatLng;
+        at: number;
+        dur: number;
+        gap: number | null;
+        done: boolean;
+        run: PathRun | null;
+        sig: string;
+      }
+    >(),
+  );
+  const busRafRef = useRef<number | null>(null);
+  const [mapReady, setMapReady] = useState(false);
+
+  // ── 1. MapLibre GL 초기화 ──────────────────────────────────────────
+  useEffect(() => {
+    if (!containerRef.current) return;
+    if (!isWebGLSupported()) {
+      latestRef.current.onWebGLFallback?.("이 브라우저에서는 WebGL 3D 지도를 지원하지 않아 2D 지도로 전환했습니다.");
+      return;
+    }
+
+    let cancelled = false;
+    let map: MlMap | null = null;
+    const busMarks = busMarksRef.current;
+
+    (async () => {
+      try {
+        const style = await loadBaseStyle();
+        if (cancelled || !containerRef.current) return;
+
+        const initSpec = resolveQuality(latestRef.current.quality);
+        const initialZoom = kakaoLevelToZoom(latestRef.current.level);
+
+        const mlMap = new maplibregl.Map({
+          container: containerRef.current,
+          style,
+          center: [latestRef.current.center.lng, latestRef.current.center.lat],
+          zoom: initialZoom,
+          pitch: 48,
+          bearing: -12,
+          maxPitch: 64,
+          minZoom: 10.5,
+          maxZoom: 18.8,
+          pixelRatio: Math.min(window.devicePixelRatio || 1, initSpec.maxPixelRatio),
+          localIdeographFontFamily:
+            'Pretendard, -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", sans-serif',
+          attributionControl: false,
+        });
+        map = mlMap;
+
+        mlMap.addControl(
+          new maplibregl.AttributionControl({
+            compact: true,
+            customAttribution: "의왕시 공공데이터 · OpenFreeMap · OSM · SRTM",
+          }),
+          "bottom-left",
+        );
+
+        mlMap.on("load", () => {
+          if (cancelled || !map) return;
+
+          // 따뜻한 햇빛 방향광으로 3D 건물 벽면·지붕 명암 강조
+          map.setLight({
+            anchor: "viewport",
+            color: "#fff8eb",
+            intensity: 0.48,
+            position: [1.3, 210, 35],
+          });
+
+          // ── 공용 GeoJSON 소스 등록 ──
+          map.addSource("uiwang-mask-src", { type: "geojson", data: buildMaskGeoJSON() });
+          map.addSource("uiwang-border-src", { type: "geojson", data: buildCityBorderGeoJSON() });
+          map.addSource("dong-polys-src", { type: "geojson", data: emptyFC() });
+          map.addSource("dong-labels-src", { type: "geojson", data: emptyFC() });
+          map.addSource("picked-building-src", { type: "geojson", data: emptyFC() });
+          map.addSource("traffic-src", { type: "geojson", data: emptyFC() });
+          map.addSource("tracked-route-src", { type: "geojson", data: emptyFC() });
+          map.addSource("stops-src", { type: "geojson", data: emptyFC() });
+          map.addSource("incidents-src", { type: "geojson", data: emptyFC() });
+          map.addSource("cctv-src", { type: "geojson", data: emptyFC() });
+          map.addSource("medical-open-src", { type: "geojson", data: emptyFC() });
+          map.addSource("shelters-src", { type: "geojson", data: emptyFC() });
+          map.addSource("libraries-src", { type: "geojson", data: emptyFC() });
+          map.addSource("places-src", { type: "geojson", data: emptyFC() });
+
+          // 밀집 레이어(전기차 충전소·제조업 공장·의왕사랑상품권)는 WebGL 클러스터로 60fps 유지
+          map.addSource("ev-src", {
+            type: "geojson",
+            data: emptyFC(),
+            cluster: true,
+            clusterMaxZoom: 14,
+            clusterRadius: 38,
+          });
+          map.addSource("factories-src", {
+            type: "geojson",
+            data: emptyFC(),
+            cluster: true,
+            clusterMaxZoom: 14,
+            clusterRadius: 42,
+          });
+          map.addSource("currency-src", {
+            type: "geojson",
+            data: emptyFC(),
+            cluster: true,
+            clusterMaxZoom: 15,
+            clusterRadius: 42,
+          });
+
+          const beforeBuildings = map.getLayer("uiwang-buildings-3d")
+            ? "uiwang-buildings-3d"
+            : undefined;
+
+          // ── 시 경계 바깥 음영 & 의왕시 외곽선 ──
+          map.addLayer(
+            {
+              id: "uiwang-mask-fill",
+              type: "fill",
+              source: "uiwang-mask-src",
+              paint: {
+                "fill-color": "#16202b",
+                "fill-opacity": latestRef.current.dimOutside ? 0.14 : 0.05,
+              },
+            },
+            beforeBuildings,
+          );
+
+          map.addLayer(
+            {
+              id: "uiwang-border-casing",
+              type: "line",
+              source: "uiwang-border-src",
+              paint: {
+                "line-color": "#ffffff",
+                "line-width": 5,
+                "line-opacity": 0.72,
+              },
+            },
+            beforeBuildings,
+          );
+          map.addLayer(
+            {
+              id: "uiwang-border-line",
+              type: "line",
+              source: "uiwang-border-src",
+              paint: {
+                "line-color": "#c84600",
+                "line-width": 2.6,
+                "line-opacity": 0.92,
+              },
+            },
+            beforeBuildings,
+          );
+
+          // ── 6개 행정동 경계 & 3D 프리즘 ──
+          map.addLayer(
+            {
+              id: "dong-active-fill",
+              type: "fill",
+              source: "dong-polys-src",
+              paint: {
+                "fill-color": "#ff922b",
+                "fill-opacity": ["case", ["get", "active"], 0.16, 0.0],
+              },
+            },
+            beforeBuildings,
+          );
+          map.addLayer(
+            {
+              id: "dong-outline",
+              type: "line",
+              source: "dong-polys-src",
+              paint: {
+                "line-color": ["case", ["get", "active"], "#c84600", "#5e574d"],
+                "line-width": ["case", ["get", "active"], 3, 1.4],
+                "line-dasharray": [3, 2],
+                "line-opacity": ["case", ["get", "active"], 0.95, 0.45],
+              },
+            },
+            beforeBuildings,
+          );
+
+          map.addLayer({
+            id: "dong-3d-prism",
+            type: "fill-extrusion",
+            source: "dong-polys-src",
+            layout: { visibility: "none" },
+            paint: {
+              "fill-extrusion-color": ["get", "color"],
+              "fill-extrusion-height": ["get", "height"],
+              "fill-extrusion-base": 0,
+              "fill-extrusion-opacity": 0.44,
+              "fill-extrusion-vertical-gradient": true,
+            },
+          });
+
+          map.addLayer({
+            id: "dong-3d-label",
+            type: "symbol",
+            source: "dong-labels-src",
+            layout: {
+              visibility: "none",
+              "text-field": ["get", "label"],
+              "text-size": 12.5,
+              "text-font": ["Noto Sans Regular"],
+              "text-anchor": "center",
+              "text-allow-overlap": true,
+            },
+            paint: {
+              "text-color": "#23201c",
+              "text-halo-color": "rgba(255,255,255,0.96)",
+              "text-halo-width": 2.4,
+            },
+          });
+
+          // ── 클릭된 3D 건물 강조 하이라이트 ──
+          map.addLayer({
+            id: "uiwang-building-picked",
+            type: "fill-extrusion",
+            source: "picked-building-src",
+            paint: {
+              "fill-extrusion-color": "#ff7b1c",
+              "fill-extrusion-base": ["coalesce", ["get", "minHeight"], 0],
+              "fill-extrusion-height": ["coalesce", ["get", "height"], 12],
+              "fill-extrusion-opacity": 0.88,
+            },
+          });
+
+          // ── 실시간 도로 소통 리본 (ITS) ──
+          map.addLayer(
+            {
+              id: "traffic-casing",
+              type: "line",
+              source: "traffic-src",
+              layout: { "line-cap": "round", "line-join": "round" },
+              paint: {
+                "line-color": "#23201c",
+                "line-width": [
+                  "match",
+                  ["get", "level"],
+                  "congested",
+                  9,
+                  "slow",
+                  7.5,
+                  5.5,
+                ],
+                "line-opacity": [
+                  "match",
+                  ["get", "level"],
+                  "congested",
+                  0.6,
+                  "slow",
+                  0.45,
+                  0.2,
+                ],
+              },
+            },
+            beforeBuildings,
+          );
+          map.addLayer(
+            {
+              id: "traffic-line",
+              type: "line",
+              source: "traffic-src",
+              layout: { "line-cap": "round", "line-join": "round" },
+              paint: {
+                "line-color": [
+                  "match",
+                  ["get", "level"],
+                  "congested",
+                  LEVEL_COLOR.congested,
+                  "slow",
+                  LEVEL_COLOR.slow,
+                  LEVEL_COLOR.smooth,
+                ],
+                "line-width": [
+                  "match",
+                  ["get", "level"],
+                  "congested",
+                  6.2,
+                  "slow",
+                  5,
+                  3.6,
+                ],
+                "line-opacity": [
+                  "match",
+                  ["get", "level"],
+                  "congested",
+                  0.92,
+                  "slow",
+                  0.85,
+                  0.52,
+                ],
+              },
+            },
+            beforeBuildings,
+          );
+
+          // ── 추적 중인 버스 노선 경로선 ──
+          map.addLayer(
+            {
+              id: "tracked-route-casing",
+              type: "line",
+              source: "tracked-route-src",
+              layout: { "line-cap": "round", "line-join": "round" },
+              paint: { "line-color": "#ffffff", "line-width": 8.5, "line-opacity": 0.9 },
+            },
+            beforeBuildings,
+          );
+          map.addLayer(
+            {
+              id: "tracked-route-line",
+              type: "line",
+              source: "tracked-route-src",
+              layout: { "line-cap": "round", "line-join": "round" },
+              paint: { "line-color": "#1c7ed6", "line-width": 4.8, "line-opacity": 0.95 },
+            },
+            beforeBuildings,
+          );
+
+          // ── 제조업·공장 GPU 클러스터 ──
+          map.addLayer({
+            id: "factories-clusters",
+            type: "circle",
+            source: "factories-src",
+            filter: ["has", "point_count"],
+            paint: {
+              "circle-color": [
+                "step",
+                ["get", "point_count"],
+                "#fb923c",
+                15,
+                "#ea580c",
+                50,
+                "#c2410c",
+              ],
+              "circle-radius": ["step", ["get", "point_count"], 15, 15, 19, 50, 24],
+              "circle-stroke-width": 2,
+              "circle-stroke-color": "#23201c",
+              "circle-opacity": 0.9,
+            },
+          });
+          map.addLayer({
+            id: "factories-cluster-count",
+            type: "symbol",
+            source: "factories-src",
+            filter: ["has", "point_count"],
+            layout: {
+              "text-field": ["concat", "🏭 ", ["get", "point_count_abbreviated"]],
+              "text-size": 11,
+              "text-font": ["Noto Sans Regular"],
+            },
+            paint: { "text-color": "#ffffff" },
+          });
+          map.addLayer({
+            id: "factories-points",
+            type: "circle",
+            source: "factories-src",
+            filter: ["!", ["has", "point_count"]],
+            paint: {
+              "circle-color": ["coalesce", ["get", "color"], "#ea580c"],
+              "circle-radius": ["interpolate", ["linear"], ["zoom"], 12, 4.5, 16, 7.5],
+              "circle-stroke-width": 1.6,
+              "circle-stroke-color": "#ffffff",
+            },
+          });
+
+          // ── 의왕사랑상품권 가맹점 GPU 클러스터 ──
+          map.addLayer({
+            id: "currency-clusters",
+            type: "circle",
+            source: "currency-src",
+            filter: ["has", "point_count"],
+            paint: {
+              "circle-color": "#0d9488",
+              "circle-radius": ["step", ["get", "point_count"], 14, 20, 18, 60, 22],
+              "circle-stroke-width": 2,
+              "circle-stroke-color": "#ffffff",
+              "circle-opacity": 0.9,
+            },
+          });
+          map.addLayer({
+            id: "currency-cluster-count",
+            type: "symbol",
+            source: "currency-src",
+            filter: ["has", "point_count"],
+            layout: {
+              "text-field": ["concat", "💳 ", ["get", "point_count_abbreviated"]],
+              "text-size": 10.5,
+              "text-font": ["Noto Sans Regular"],
+            },
+            paint: { "text-color": "#ffffff" },
+          });
+          map.addLayer({
+            id: "currency-points",
+            type: "circle",
+            source: "currency-src",
+            filter: ["!", ["has", "point_count"]],
+            paint: {
+              "circle-color": "#0d9488",
+              "circle-radius": ["interpolate", ["linear"], ["zoom"], 13, 4.5, 16, 7],
+              "circle-stroke-width": 1.6,
+              "circle-stroke-color": "#ffffff",
+            },
+          });
+
+          // ── 쉼터 & 도서관 ──
+          map.addLayer({
+            id: "shelters-points",
+            type: "circle",
+            source: "shelters-src",
+            paint: {
+              "circle-color": "#2563eb",
+              "circle-radius": ["interpolate", ["linear"], ["zoom"], 12, 5.5, 16, 8.5],
+              "circle-stroke-width": 2,
+              "circle-stroke-color": "#ffffff",
+            },
+          });
+          map.addLayer({
+            id: "shelters-labels",
+            type: "symbol",
+            source: "shelters-src",
+            minzoom: 14.3,
+            layout: {
+              "text-field": ["concat", "🛡️ ", ["get", "name"]],
+              "text-size": 11,
+              "text-offset": [0, 1.35],
+              "text-anchor": "top",
+              "text-font": ["Noto Sans Regular"],
+            },
+            paint: {
+              "text-color": "#1e3a8a",
+              "text-halo-color": "#ffffff",
+              "text-halo-width": 1.8,
+            },
+          });
+
+          map.addLayer({
+            id: "libraries-points",
+            type: "circle",
+            source: "libraries-src",
+            paint: {
+              "circle-color": "#7c3aed",
+              "circle-radius": ["interpolate", ["linear"], ["zoom"], 12, 6.5, 16, 9.5],
+              "circle-stroke-width": 2,
+              "circle-stroke-color": "#ffffff",
+            },
+          });
+          map.addLayer({
+            id: "libraries-labels",
+            type: "symbol",
+            source: "libraries-src",
+            minzoom: 13.0,
+            layout: {
+              "text-field": ["concat", "📚 ", ["get", "name"]],
+              "text-size": 11.5,
+              "text-offset": [0, 1.35],
+              "text-anchor": "top",
+              "text-font": ["Noto Sans Regular"],
+            },
+            paint: {
+              "text-color": "#4c1d95",
+              "text-halo-color": "#ffffff",
+              "text-halo-width": 2,
+            },
+          });
+
+          // ── 전기차 충전소 GPU 클러스터 ──
+          map.addLayer({
+            id: "ev-clusters",
+            type: "circle",
+            source: "ev-src",
+            filter: ["has", "point_count"],
+            paint: {
+              "circle-color": "#16a34a",
+              "circle-radius": ["step", ["get", "point_count"], 15, 12, 19, 30, 23],
+              "circle-stroke-width": 2,
+              "circle-stroke-color": "#23201c",
+            },
+          });
+          map.addLayer({
+            id: "ev-cluster-count",
+            type: "symbol",
+            source: "ev-src",
+            filter: ["has", "point_count"],
+            layout: {
+              "text-field": ["concat", "⚡", ["get", "point_count_abbreviated"]],
+              "text-size": 11,
+              "text-font": ["Noto Sans Regular"],
+            },
+            paint: { "text-color": "#ffffff" },
+          });
+          map.addLayer({
+            id: "ev-points",
+            type: "circle",
+            source: "ev-src",
+            filter: ["!", ["has", "point_count"]],
+            paint: {
+              "circle-color": [
+                "case",
+                [">", ["get", "available"], 0],
+                "#16a34a",
+                "#64748b",
+              ],
+              "circle-radius": 9.5,
+              "circle-stroke-width": 2,
+              "circle-stroke-color": "#ffffff",
+            },
+          });
+          map.addLayer({
+            id: "ev-points-label",
+            type: "symbol",
+            source: "ev-src",
+            filter: ["!", ["has", "point_count"]],
+            layout: {
+              "text-field": ["to-string", ["get", "available"]],
+              "text-size": 10.5,
+              "text-font": ["Noto Sans Regular"],
+              "text-allow-overlap": true,
+            },
+            paint: { "text-color": "#ffffff" },
+          });
+
+          // ── 진료중 병원·약국 ──
+          map.addLayer({
+            id: "medical-open-points",
+            type: "circle",
+            source: "medical-open-src",
+            paint: {
+              "circle-color": [
+                "match",
+                ["get", "kind"],
+                "pharmacy",
+                "#16a34a",
+                "#e03131",
+              ],
+              "circle-radius": ["interpolate", ["linear"], ["zoom"], 12, 6, 16, 9],
+              "circle-stroke-width": 2,
+              "circle-stroke-color": "#ffffff",
+            },
+          });
+          map.addLayer({
+            id: "medical-open-labels",
+            type: "symbol",
+            source: "medical-open-src",
+            minzoom: 14.3,
+            layout: {
+              "text-field": ["get", "name"],
+              "text-size": 11,
+              "text-offset": [0, 1.35],
+              "text-anchor": "top",
+              "text-font": ["Noto Sans Regular"],
+            },
+            paint: {
+              "text-color": "#23201c",
+              "text-halo-color": "#ffffff",
+              "text-halo-width": 1.8,
+            },
+          });
+
+          // ── 버스 정류소 ──
+          map.addLayer({
+            id: "stops-points",
+            type: "circle",
+            source: "stops-src",
+            paint: {
+              "circle-color": "#0284c7",
+              "circle-radius": ["interpolate", ["linear"], ["zoom"], 13, 5.5, 16, 8],
+              "circle-stroke-width": 2,
+              "circle-stroke-color": "#ffffff",
+            },
+          });
+          map.addLayer({
+            id: "stops-labels",
+            type: "symbol",
+            source: "stops-src",
+            minzoom: 14.4,
+            layout: {
+              "text-field": ["concat", "🚏 ", ["get", "name"]],
+              "text-size": 11,
+              "text-offset": [0, 1.3],
+              "text-anchor": "top",
+              "text-font": ["Noto Sans Regular"],
+            },
+            paint: {
+              "text-color": "#0c4a6e",
+              "text-halo-color": "#ffffff",
+              "text-halo-width": 1.8,
+            },
+          });
+
+          // ── 모드별 장소 핀 (맛집·병원·공원·주차장·학교 등) ──
+          map.addLayer({
+            id: "places-points",
+            type: "circle",
+            source: "places-src",
+            paint: {
+              "circle-color": ["coalesce", ["get", "color"], "#c84600"],
+              "circle-radius": [
+                "case",
+                ["get", "selected"],
+                11,
+                ["interpolate", ["linear"], ["zoom"], 12, 5.5, 16, 8.5],
+              ],
+              "circle-stroke-width": ["case", ["get", "selected"], 3, 2],
+              "circle-stroke-color": ["case", ["get", "selected"], "#23201c", "#ffffff"],
+            },
+          });
+          map.addLayer({
+            id: "places-labels",
+            type: "symbol",
+            source: "places-src",
+            minzoom: 14.0,
+            layout: {
+              "text-field": ["get", "name"],
+              "text-size": 11.5,
+              "text-offset": [0, 1.35],
+              "text-anchor": "top",
+              "text-font": ["Noto Sans Regular"],
+            },
+            paint: {
+              "text-color": "#23201c",
+              "text-halo-color": "rgba(255,255,255,0.95)",
+              "text-halo-width": 2,
+            },
+          });
+
+          // ── 고속도로 CCTV & 돌발 사고 ──
+          map.addLayer({
+            id: "cctv-points",
+            type: "circle",
+            source: "cctv-src",
+            paint: {
+              "circle-color": "#1e293b",
+              "circle-radius": 9.5,
+              "circle-stroke-width": 2,
+              "circle-stroke-color": "#ffffff",
+            },
+          });
+          map.addLayer({
+            id: "cctv-labels",
+            type: "symbol",
+            source: "cctv-src",
+            layout: {
+              "text-field": "📹",
+              "text-size": 10.5,
+              "text-allow-overlap": true,
+            },
+          });
+
+          map.addLayer({
+            id: "incidents-points",
+            type: "circle",
+            source: "incidents-src",
+            paint: {
+              "circle-color": "#dc2626",
+              "circle-radius": 11,
+              "circle-stroke-width": 2.5,
+              "circle-stroke-color": "#fef08a",
+            },
+          });
+          map.addLayer({
+            id: "incidents-labels",
+            type: "symbol",
+            source: "incidents-src",
+            layout: {
+              "text-field": "🚨",
+              "text-size": 11.5,
+              "text-allow-overlap": true,
+            },
+          });
+
+          // ── 통합 클릭 핸들러 (상위 공공데이터 마커 우선 → 클러스터 → 3D 건물 → 행정동) ──
+          const interactiveLayers = [
+            "incidents-points",
+            "cctv-points",
+            "places-points",
+            "stops-points",
+            "medical-open-points",
+            "ev-points",
+            "ev-clusters",
+            "libraries-points",
+            "shelters-points",
+            "currency-points",
+            "currency-clusters",
+            "factories-points",
+            "factories-clusters",
+            "uiwang-buildings-3d",
+            "dong-3d-prism",
+          ];
+
+          map.on("mousemove", (e) => {
+            if (!map) return;
+            const existing = interactiveLayers.filter((id) => map!.getLayer(id));
+            const hits = map.queryRenderedFeatures(e.point, { layers: existing });
+            map.getCanvas().style.cursor = hits.length > 0 ? "pointer" : "";
+          });
+
+          map.on("click", (e) => {
+            if (!map) return;
+            const p = latestRef.current;
+            const existing = interactiveLayers.filter((id) => map!.getLayer(id));
+            const hits = map.queryRenderedFeatures(e.point, { layers: existing });
+            if (hits.length === 0) return;
+
+            const top = hits[0];
+            const lid = top.layer.id;
+            const propsObj = (top.properties ?? {}) as Record<string, unknown>;
+
+            if (lid === "incidents-points") {
+              const found = p.incidents.find((x) => x.id === propsObj.id);
+              if (found) p.onSelectIncident(found);
+              return;
+            }
+            if (lid === "cctv-points") {
+              const found = p.cctvs.find((x) => x.id === propsObj.id);
+              if (found) p.onSelectCctv(found);
+              return;
+            }
+            if (lid === "places-points") {
+              const found = p.places.find((x) => x.id === propsObj.id);
+              if (found) p.onSelectPlace(found);
+              return;
+            }
+            if (lid === "stops-points") {
+              const found = p.busStops.find((x) => x.stationId === propsObj.id);
+              if (found) p.onSelectStop(found);
+              return;
+            }
+            if (lid === "medical-open-points") {
+              const found = p.medicalOpen.find((x) => x.id === propsObj.id);
+              if (found) p.onSelectMedical?.(found);
+              return;
+            }
+            if (lid === "ev-points") {
+              const found = p.evStations.find((x) => x.id === propsObj.id);
+              if (found) p.onSelectEv?.(found);
+              return;
+            }
+            if (lid === "libraries-points") {
+              const found = p.libraries.find((x) => x.id === propsObj.id);
+              if (found) p.onSelectLibrary?.(found);
+              return;
+            }
+            if (lid === "shelters-points") {
+              const found = p.shelters.find((x) => x.id === propsObj.id);
+              if (found) p.onSelectShelter?.(found);
+              return;
+            }
+            if (lid === "currency-points") {
+              const found = p.localCurrency.find((x) => x.id === propsObj.id);
+              if (found) p.onSelectCurrency?.(found);
+              return;
+            }
+            if (lid === "factories-points") {
+              const found = p.factories.find((x) => x.name === propsObj.name);
+              if (found) p.onSelectFactory?.(found);
+              return;
+            }
+
+            // 클러스터 클릭 시 해당 클러스터로 부드럽게 확대
+            if (lid === "ev-clusters" || lid === "factories-clusters" || lid === "currency-clusters") {
+              const srcId =
+                lid === "ev-clusters"
+                  ? "ev-src"
+                  : lid === "factories-clusters"
+                    ? "factories-src"
+                    : "currency-src";
+              const src = map.getSource(srcId) as GeoJSONSource | undefined;
+              const clusterId = Number(propsObj.cluster_id);
+              if (src && Number.isFinite(clusterId) && top.geometry.type === "Point") {
+                const coords = top.geometry.coordinates as [number, number];
+                src
+                  .getClusterExpansionZoom(clusterId)
+                  .then((zoom) => {
+                    map?.easeTo({ center: coords, zoom: Math.min(17.5, zoom + 0.5), duration: 480 });
+                  })
+                  .catch(() => {});
+              }
+              return;
+            }
+
+            // 3D 건물 클릭 → 건물 실측 높이·층수·해발고도·주소·주변 공공시설 카드 표시
+            if (lid === "uiwang-buildings-3d") {
+              const rawH = Number(propsObj.render_height ?? propsObj.height);
+              const rawMinH = Number(propsObj.render_min_height ?? propsObj.min_height);
+              const heightM = Number.isFinite(rawH) && rawH > 0 ? rawH : 8;
+              const minHeightM = Number.isFinite(rawMinH) && rawMinH >= 0 ? rawMinH : 0;
+              const elev = map.queryTerrainElevation?.(e.lngLat);
+              const building: PickedBuilding = {
+                lat: e.lngLat.lat,
+                lng: e.lngLat.lng,
+                heightM,
+                minHeightM,
+                estimatedFloors: Math.max(1, Math.round((heightM - minHeightM) / 3.1)),
+                elevationM: typeof elev === "number" && Number.isFinite(elev) ? elev : null,
+                dong: dongFor(e.lngLat.lat, e.lngLat.lng),
+                osmName:
+                  typeof propsObj["name:ko"] === "string"
+                    ? propsObj["name:ko"]
+                    : typeof propsObj.name === "string"
+                      ? propsObj.name
+                      : null,
+                buildingClass:
+                  typeof propsObj.class === "string"
+                    ? propsObj.class
+                    : typeof propsObj.type === "string"
+                      ? propsObj.type
+                      : null,
+                featureId: top.id ?? null,
+              };
+
+              // 클릭한 건물 폴리곤을 주황색으로 하이라이트
+              const pickedSrc = map.getSource("picked-building-src") as GeoJSONSource | undefined;
+              if (pickedSrc && (top.geometry.type === "Polygon" || top.geometry.type === "MultiPolygon")) {
+                pickedSrc.setData({
+                  type: "FeatureCollection",
+                  features: [
+                    {
+                      type: "Feature",
+                      properties: { height: heightM + 0.8, minHeight: minHeightM },
+                      geometry: top.geometry,
+                    },
+                  ],
+                });
+              }
+              p.onPickBuilding?.(building);
+              return;
+            }
+
+            if (lid === "dong-3d-prism" && typeof propsObj.name === "string") {
+              p.onSelectDong?.(propsObj.name);
+            }
+          });
+
+          // ── 이동·회전·줌 이벤트 동기화 ──
+          const reportBounds = () => {
+            if (!map) return;
+            const c = map.getCenter();
+            const b = map.getBounds();
+            const lv = zoomToKakaoLevel(map.getZoom());
+            ownViewRef.current = { lat: c.lat, lng: c.lng, level: lv };
+            const rect = `${b.getWest().toFixed(4)},${b.getSouth().toFixed(4)},${b.getEast().toFixed(4)},${b.getNorth().toFixed(4)}`;
+            latestRef.current.onMapMoved({ lat: c.lat, lng: c.lng });
+            latestRef.current.onBoundsChanged(rect, { lat: c.lat, lng: c.lng }, lv);
+          };
+
+          const reportPose = () => {
+            if (!map) return;
+            latestRef.current.onCameraPose?.({
+              pitch: Math.round(map.getPitch()),
+              bearing: Math.round(map.getBearing()),
+              zoom: map.getZoom(),
+            });
+          };
+
+          map.on("moveend", () => {
+            reportBounds();
+            reportPose();
+          });
+          map.on("rotate", reportPose);
+          map.on("pitch", reportPose);
+
+          mapRef.current = map;
+          readyRef.current = true;
+          setMapReady(true);
+
+          reportBounds();
+          reportPose();
+        });
+
+        mlMap.on("error", (ev) => {
+          const msg = ev?.error?.message ?? "";
+          if (msg.includes("WebGL")) {
+            latestRef.current.onWebGLFallback?.("WebGL 초기화에 실패해 2D 지도로 전환했습니다.");
+          }
+        });
+      } catch (err) {
+        if (!cancelled) {
+          latestRef.current.onWebGLFallback?.(
+            err instanceof Error ? err.message : "3D 지도 스타일을 불러오지 못했습니다.",
+          );
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      readyRef.current = false;
+      if (busRafRef.current != null) cancelAnimationFrame(busRafRef.current);
+      meMarkerRef.current?.remove();
+      subwayMarkerRef.current?.remove();
+      for (const m of landmarkMarkersRef.current) m.remove();
+      for (const m of emergencyMarkersRef.current) m.remove();
+      for (const b of busMarks.values()) b.marker.remove();
+      busMarks.clear();
+      map?.remove();
+      mapRef.current = null;
+    };
+  }, []);
+
+  // ── 2. 품질·지형·대기·3D 건물 레이어 가시성 동기화 ─────────────────
+  const applyQualityAndEnv = () => {
+    const map = mapRef.current;
+    if (!map || !readyRef.current) return;
+    const p = latestRef.current;
+    const spec = resolveQuality(p.quality);
+
+    // 1) PixelRatio 동적 조정 (성능 최적화)
+    const targetPr = Math.min(window.devicePixelRatio || 1, spec.maxPixelRatio);
+    if (Math.abs(map.getPixelRatio() - targetPr) > 0.05) {
+      map.setPixelRatio(targetPr);
+    }
+
+    // 2) 3D 건물 가시성 및 줌 임계값 조정
+    if (map.getLayer("uiwang-buildings-3d")) {
+      map.setLayoutProperty(
+        "uiwang-buildings-3d",
+        "visibility",
+        p.activeLayers.buildings ? "visible" : "none",
+      );
+      map.setLayerZoomRange("uiwang-buildings-3d", spec.buildingMinZoom, 24);
+      const hExpr: ExpressionSpecification = [
+        "interpolate",
+        ["linear"],
+        ["zoom"],
+        spec.buildingMinZoom,
+        0,
+        spec.buildingFadeZoom,
+        ["coalesce", ["get", "render_height"], 8],
+      ];
+      map.setPaintProperty("uiwang-buildings-3d", "fill-extrusion-height", hExpr);
+    }
+
+    // 3) 산악 3D 지형(Terrain) & 음영(Hillshade)
+    const terrainOn = p.activeLayers.terrain && spec.terrain;
+    const currentTerrain = map.getTerrain();
+    if (terrainOn && !currentTerrain) {
+      map.setTerrain({ source: "terrain-dem", exaggeration: 1.32 });
+    } else if (!terrainOn && currentTerrain) {
+      map.setTerrain(null);
+    }
+
+    if (map.getLayer("uiwang-hillshade")) {
+      map.setLayoutProperty(
+        "uiwang-hillshade",
+        "visibility",
+        p.activeLayers.terrain && spec.hillshade ? "visible" : "none",
+      );
+    }
+
+    // 4) 실시간 날씨·미세먼지를 반영한 대기 스카이 톤
+    if (spec.sky) {
+      const badAir = p.airGrade === "나쁨" || p.airGrade === "매우나쁨";
+      const rainy = !!p.weatherPrecip && p.weatherPrecip !== "없음";
+      map.setSky({
+        "sky-color": rainy ? "#8fa1b3" : badAir ? "#c9b89c" : "#7cb8eb",
+        "horizon-color": rainy ? "#cfd8e3" : badAir ? "#e8d6b9" : "#eef6ff",
+        "fog-color": rainy ? "#d8e0e8" : badAir ? "#ede0cb" : "#f5f8fc",
+        "sky-horizon-blend": 0.6,
+        "horizon-fog-blend": 0.7,
+        "fog-ground-blend": 0.85,
+      });
+    } else {
+      map.setSky({ "atmosphere-blend": 0 });
+    }
+
+    // 5) 시 경계 바깥 음영
+    if (map.getLayer("uiwang-mask-fill")) {
+      map.setPaintProperty("uiwang-mask-fill", "fill-opacity", p.dimOutside ? 0.14 : 0.05);
+    }
+  };
+
+  // ── 3. 모든 공공데이터 레이어 GeoJSON 동기화 ──────────────────────
+  const syncDataLayers = () => {
+    const map = mapRef.current;
+    if (!map || !readyRef.current) return;
+    const p = latestRef.current;
+
+    const setSrc = (id: string, data: GeoJSON.FeatureCollection) => {
+      const src = map.getSource(id) as GeoJSONSource | undefined;
+      if (src) src.setData(data);
+    };
+
+    // 3-1) 행정동 경계 & 3D 프리즘
+    const metricMeta = DONG_METRIC_META[p.dong3dMetric];
+    const metricValue = (d: (typeof DONG_POPULATION)[number]) => {
+      if (p.dong3dMetric === "population") return d.population;
+      if (p.dong3dMetric === "density") return calcDensity(d.population, d.area);
+      if (p.dong3dMetric === "factories") return p.dongFactoryCounts[d.name] ?? 0;
+      return p.dongEvCounts[d.name] ?? 0;
+    };
+    const vals = DONG_POPULATION.map(metricValue);
+    const maxVal = Math.max(1, ...vals);
+    const minVal = Math.min(...vals);
+
+    setSrc("dong-polys-src", {
+      type: "FeatureCollection",
+      features: DONG_POPULATION.map((d) => {
+        const v = metricValue(d);
+        const ratio = maxVal === minVal ? 0.5 : (v - minVal) / (maxVal - minVal);
+        return {
+          type: "Feature",
+          properties: {
+            name: d.name,
+            active: p.activeDong === d.name,
+            value: v,
+            height: Math.round(45 + ratio * 220),
+            color: interpolateHex(metricMeta.colorLow, metricMeta.colorHigh, ratio),
+          },
+          geometry: {
+            type: "Polygon",
+            coordinates: [ringToLngLat(DONG_BOUNDARIES[d.name])],
+          },
+        };
+      }),
+    });
+
+    setSrc("dong-labels-src", {
+      type: "FeatureCollection",
+      features: DONG_POPULATION.map((d) => {
+        const v = metricValue(d);
+        return {
+          type: "Feature",
+          properties: {
+            name: d.name,
+            label: `${d.name}\n${v.toLocaleString("ko-KR")}${metricMeta.unit}`,
+          },
+          geometry: { type: "Point", coordinates: [d.lng, d.lat] },
+        };
+      }),
+    });
+
+    const dongVis = p.activeLayers.dong3d ? "visible" : "none";
+    if (map.getLayer("dong-3d-prism")) map.setLayoutProperty("dong-3d-prism", "visibility", dongVis);
+    if (map.getLayer("dong-3d-label")) map.setLayoutProperty("dong-3d-label", "visibility", dongVis);
+
+    // 3-2) 선택 해제 시 건물 하이라이트 비우기
+    if (!p.pickedBuilding) {
+      setSrc("picked-building-src", emptyFC());
+    }
+
+    // 3-3) 실시간 도로 소통 & 돌발 & CCTV
+    setSrc(
+      "traffic-src",
+      p.activeLayers.traffic
+        ? {
+            type: "FeatureCollection",
+            features: p.trafficSegments.map((seg) => ({
+              type: "Feature",
+              properties: { id: seg.key, level: seg.level, speed: seg.speed },
+              geometry: {
+                type: "LineString",
+                coordinates: seg.path.map(([lat, lng]) => [lng, lat]),
+              },
+            })),
+          }
+        : emptyFC(),
+    );
+
+    setSrc(
+      "incidents-src",
+      p.activeLayers.traffic
+        ? {
+            type: "FeatureCollection",
+            features: p.incidents
+              .filter((inc) => inc.lat != null && inc.lng != null)
+              .map((inc) => ({
+                type: "Feature",
+                properties: { id: inc.id, type: inc.type },
+                geometry: { type: "Point", coordinates: [inc.lng!, inc.lat!] },
+              })),
+          }
+        : emptyFC(),
+    );
+
+    setSrc(
+      "cctv-src",
+      p.activeLayers.traffic
+        ? {
+            type: "FeatureCollection",
+            features: p.cctvs.map((c) => ({
+              type: "Feature",
+              properties: { id: c.id, name: c.name },
+              geometry: { type: "Point", coordinates: [c.lng, c.lat] },
+            })),
+          }
+        : emptyFC(),
+    );
+
+    // 3-4) 추적 버스 노선 & 정류소
+    setSrc(
+      "tracked-route-src",
+      p.trackedRoutePath && p.trackedRoutePath.length >= 2
+        ? {
+            type: "FeatureCollection",
+            features: [
+              {
+                type: "Feature",
+                properties: {},
+                geometry: {
+                  type: "LineString",
+                  coordinates: p.trackedRoutePath.map(([lat, lng]) => [lng, lat]),
+                },
+              },
+            ],
+          }
+        : emptyFC(),
+    );
+
+    setSrc(
+      "stops-src",
+      p.activeLayers.transit
+        ? {
+            type: "FeatureCollection",
+            features: p.busStops.map((s) => ({
+              type: "Feature",
+              properties: { id: s.stationId, name: s.name },
+              geometry: { type: "Point", coordinates: [s.lng, s.lat] },
+            })),
+          }
+        : emptyFC(),
+    );
+
+    // 3-5) 진료중 병원·약국
+    setSrc(
+      "medical-open-src",
+      p.activeLayers.medical
+        ? {
+            type: "FeatureCollection",
+            features: p.medicalOpen
+              .filter((m) => m.lat != null && m.lng != null)
+              .map((m) => ({
+                type: "Feature",
+                properties: { id: m.id, name: m.name, kind: m.kind },
+                geometry: { type: "Point", coordinates: [m.lng!, m.lat!] },
+              })),
+          }
+        : emptyFC(),
+    );
+
+    // 3-6) 전기차 충전소
+    setSrc(
+      "ev-src",
+      p.activeLayers.ev
+        ? {
+            type: "FeatureCollection",
+            features: p.evStations.map((ev) => ({
+              type: "Feature",
+              properties: { id: ev.id, name: ev.name, available: ev.available },
+              geometry: { type: "Point", coordinates: [ev.lng, ev.lat] },
+            })),
+          }
+        : emptyFC(),
+    );
+
+    // 3-7) 제조업·공장 분포
+    setSrc(
+      "factories-src",
+      p.activeLayers.factories
+        ? {
+            type: "FeatureCollection",
+            features: p.factories
+              .filter((f) => f.lat != null && f.lng != null)
+              .map((f) => ({
+                type: "Feature",
+                properties: {
+                  name: f.name,
+                  color: industryGroup(f.industry).color,
+                },
+                geometry: { type: "Point", coordinates: [f.lng!, f.lat!] },
+              })),
+          }
+        : emptyFC(),
+    );
+
+    // 3-8) 쉼터·도서관·의왕사랑상품권
+    setSrc(
+      "shelters-src",
+      p.activeLayers.civic
+        ? {
+            type: "FeatureCollection",
+            features: p.shelters.map((s) => ({
+              type: "Feature",
+              properties: { id: s.id, name: s.name },
+              geometry: { type: "Point", coordinates: [s.lng, s.lat] },
+            })),
+          }
+        : emptyFC(),
+    );
+
+    setSrc(
+      "libraries-src",
+      p.activeLayers.civic
+        ? {
+            type: "FeatureCollection",
+            features: p.libraries
+              .filter((l) => l.lat != null && l.lng != null)
+              .map((l) => ({
+                type: "Feature",
+                properties: { id: l.id, name: l.name },
+                geometry: { type: "Point", coordinates: [l.lng!, l.lat!] },
+              })),
+          }
+        : emptyFC(),
+    );
+
+    setSrc(
+      "currency-src",
+      p.activeLayers.civic
+        ? {
+            type: "FeatureCollection",
+            features: p.localCurrency
+              .filter((c) => c.lat != null && c.lng != null)
+              .map((c) => ({
+                type: "Feature",
+                properties: { id: c.id, name: c.name },
+                geometry: { type: "Point", coordinates: [c.lng!, c.lat!] },
+              })),
+          }
+        : emptyFC(),
+    );
+
+    // 3-9) 모드별 장소 (맛집·주차장·공원·학교·병원 등)
+    setSrc("places-src", {
+      type: "FeatureCollection",
+      features: p.places.map((pl) => ({
+        type: "Feature",
+        properties: {
+          id: pl.id,
+          name: pl.name,
+          color: CATEGORY_MAP[pl.category]?.color ?? "#c84600",
+          selected: p.selectedPlaceId === pl.id,
+        },
+        geometry: { type: "Point", coordinates: [pl.lng, pl.lat] },
+      })),
+    });
+
+    // 3-10) 의왕역 1호선 실시간 마커
+    subwayMarkerRef.current?.remove();
+    subwayMarkerRef.current = null;
+    if (p.activeLayers.transit) {
+      const el = createSubwayBadgeEl(p.subway);
+      el.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        latestRef.current.onSelectSubway?.();
+      });
+      subwayMarkerRef.current = new maplibregl.Marker({ element: el, anchor: "bottom" })
+        .setLngLat([UIWANG_STATION.lng, UIWANG_STATION.lat])
+        .addTo(map);
+    }
+
+    // 3-11) 응급실 실시간 가용 병상 배지 마커 (소수 3~5곳이라 DOM 배지로 시인성 극대화)
+    for (const m of emergencyMarkersRef.current) m.remove();
+    emergencyMarkersRef.current = [];
+    if (p.activeLayers.medical) {
+      for (const room of p.emergencyRooms) {
+        const el = document.createElement("div");
+        const bedsText =
+          room.beds == null ? "응급" : room.beds <= 0 ? "포화" : `${room.beds}병상`;
+        const bg =
+          room.beds == null ? "#64748b" : room.beds <= 0 ? "#dc2626" : room.beds <= 2 ? "#d97706" : "#15803d";
+        el.style.cssText = `
+          display:flex;align-items:center;gap:4px;
+          padding:3px 8px;border-radius:999px;
+          background:${bg};color:#fff;border:2px solid #23201c;cursor:pointer;
+          box-shadow:2px 2px 0 #23201c;font-size:11px;font-weight:800;white-space:nowrap;
+          font-family:Pretendard,-apple-system,"Apple SD Gothic Neo",sans-serif;`;
+        el.textContent = `🚨 ${room.name.slice(0, 8)} · ${bedsText}`;
+        el.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          latestRef.current.onSelectEmergency?.(room);
+        });
+        emergencyMarkersRef.current.push(
+          new maplibregl.Marker({ element: el, anchor: "bottom" })
+            .setLngLat([room.lng, room.lat])
+            .addTo(map),
+        );
+      }
+    }
+
+    // 3-12) 대표 명소 마커 (둘러보기 모드)
+    for (const m of landmarkMarkersRef.current) m.remove();
+    landmarkMarkersRef.current = [];
+    for (const lm of p.landmarks) {
+      const el = document.createElement("div");
+      el.style.cssText = `
+        display:flex;align-items:center;gap:4px;
+        padding:3px 8px;border-radius:999px;
+        background:rgba(255,255,255,0.94);color:#23201c;border:1.5px solid #7c3aed;
+        box-shadow:1px 2px 0 rgba(35,32,28,.45);cursor:pointer;
+        font-size:11px;font-weight:800;white-space:nowrap;
+        font-family:Pretendard,-apple-system,"Apple SD Gothic Neo",sans-serif;`;
+      el.textContent = `✨ ${lm.name}`;
+      el.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        latestRef.current.onSelectLandmark?.(lm);
+      });
+      landmarkMarkersRef.current.push(
+        new maplibregl.Marker({ element: el, anchor: "bottom" })
+          .setLngLat([lm.lng, lm.lat])
+          .addTo(map),
+      );
+    }
+
+    // 3-13) 내 위치 마커
+    meMarkerRef.current?.remove();
+    meMarkerRef.current = null;
+    if (p.me) {
+      meMarkerRef.current = new maplibregl.Marker({ element: createMeEl(), anchor: "center" })
+        .setLngLat([p.me.lng, p.me.lat])
+        .addTo(map);
+    }
+  };
+
+  // ── 4. 실시간 버스 부드러운 60fps 주행 애니메이션 ────────────────
+  const syncBuses = () => {
+    const map = mapRef.current;
+    if (!map || !readyRef.current) return;
+    const p = latestRef.current;
+    const marks = busMarksRef.current;
+    const keep = new Set<string>();
+    const now = performance.now();
+
+    if (p.activeLayers.transit) {
+      for (const route of p.busPositions) {
+        const path = p.busPaths[route.routeId];
+        for (const b of route.positions) {
+          const key = `${route.routeId}:${b.vehicleNo || `${b.lat.toFixed(4)},${b.lng.toFixed(4)}`}`;
+          keep.add(key);
+          const to: LatLng = [b.lat, b.lng];
+          const sig = `${route.routeName}|${b.crowded ?? ""}|${b.lowPlate ? 1 : 0}`;
+          const prev = marks.get(key);
+
+          if (!prev) {
+            const el = createBusMarkerEl(route.routeName, b);
+            el.addEventListener("click", (ev) => {
+              ev.stopPropagation();
+              latestRef.current.onSelectBus?.(route.routeId, route.routeName);
+            });
+            const marker = new maplibregl.Marker({ element: el, anchor: "center" })
+              .setLngLat([b.lng, b.lat])
+              .addTo(map);
+            marks.set(key, {
+              marker,
+              routeId: route.routeId,
+              routeName: route.routeName,
+              from: to,
+              to,
+              shown: to,
+              at: now,
+              dur: BUS_TWEEN_DEFAULT_MS,
+              gap: null,
+              done: true,
+              run: null,
+              sig,
+            });
+          } else {
+            if (prev.sig !== sig) {
+              const nextEl = createBusMarkerEl(route.routeName, b);
+              nextEl.addEventListener("click", (ev) => {
+                ev.stopPropagation();
+                latestRef.current.onSelectBus?.(route.routeId, route.routeName);
+              });
+              prev.marker.remove();
+              prev.marker = new maplibregl.Marker({ element: nextEl, anchor: "center" })
+                .setLngLat([prev.shown[1], prev.shown[0]])
+                .addTo(map);
+              prev.sig = sig;
+            }
+            const moved = Math.hypot(to[0] - prev.to[0], to[1] - prev.to[1]) > 0.00008;
+            if (moved) {
+              const dt = now - prev.at;
+              const gap =
+                dt > 4_000 && dt < 120_000
+                  ? prev.gap == null
+                    ? dt
+                    : prev.gap * 0.65 + dt * 0.35
+                  : prev.gap;
+              prev.gap = gap;
+              prev.from = prev.shown;
+              prev.to = to;
+              prev.at = now;
+              prev.dur = Math.max(
+                BUS_TWEEN_MIN_MS,
+                Math.min(BUS_TWEEN_MAX_MS, gap ?? BUS_TWEEN_DEFAULT_MS),
+              );
+              prev.run = path && path.length >= 2 ? planRun(path, prev.from, to) : null;
+              prev.done = false;
+            }
+          }
+        }
+      }
+    }
+
+    for (const [k, item] of marks.entries()) {
+      if (!keep.has(k)) {
+        item.marker.remove();
+        marks.delete(k);
+      }
+    }
+
+    // 이동 중인 버스가 있으면 RAF 루프 시작
+    if (busRafRef.current == null && marks.size > 0) {
+      const tick = (t: number) => {
+        let moving = false;
+        for (const item of marks.values()) {
+          if (item.done) continue;
+          const u = Math.min(1, (t - item.at) / item.dur);
+          const eased = busEase(u);
+          const pos: LatLng = item.run
+            ? walk(item.run, eased)
+            : [
+                item.from[0] + (item.to[0] - item.from[0]) * eased,
+                item.from[1] + (item.to[1] - item.from[1]) * eased,
+              ];
+          item.shown = pos;
+          item.marker.setLngLat([pos[1], pos[0]]);
+          if (u >= 1) item.done = true;
+          else moving = true;
+        }
+        busRafRef.current = moving ? requestAnimationFrame(tick) : null;
+      };
+      busRafRef.current = requestAnimationFrame(tick);
+    }
+  };
+
+  // 품질·환경·레이어 가시성 변경 반영
+  useEffect(() => {
+    if (!mapReady) return;
+    applyQualityAndEnv();
+  }, [
+    mapReady,
+    quality,
+    activeLayers.buildings,
+    activeLayers.terrain,
+    airGrade,
+    weatherPrecip,
+    dimOutside,
+  ]);
+
+  // 공공데이터 소스 갱신 반영
+  useEffect(() => {
+    if (!mapReady) return;
+    syncDataLayers();
+  }, [
+    mapReady,
+    places,
+    incidents,
+    busStops,
+    medicalOpen,
+    emergencyRooms,
+    trackedRoutePath,
+    landmarks,
+    evStations,
+    shelters,
+    libraries,
+    factories,
+    localCurrency,
+    subway,
+    trafficSegments,
+    me,
+    cctvs,
+    activeDong,
+    dongFactoryCounts,
+    dongEvCounts,
+    selectedPlaceId,
+    activeLayers,
+    dong3dMetric,
+    pickedBuilding,
+  ]);
+
+  // 실시간 버스 위치·경로 갱신 반영
+  useEffect(() => {
+    if (!mapReady) return;
+    syncBuses();
+  }, [mapReady, busPositions, busPaths, activeLayers.transit]);
+
+  // ── 5. 외부 카메라 이동 명령 동기화 (center / level / fitBounds / preset / angle) ──
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !readyRef.current) return;
+    const own = ownViewRef.current;
+    if (
+      own &&
+      Math.abs(own.lat - center.lat) < 0.0005 &&
+      Math.abs(own.lng - center.lng) < 0.0005 &&
+      own.level === level
+    ) {
+      return;
+    }
+    map.easeTo({
+      center: [center.lng, center.lat],
+      zoom: kakaoLevelToZoom(level),
+      duration: 420,
+    });
+  }, [center.lat, center.lng, level]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !readyRef.current || !fitBounds) return;
+    const padRight = sheetRef.current && window.innerWidth >= 640 ? 410 : 40;
+    const padBottom = sheetRef.current && window.innerWidth < 640 ? 280 : 120;
+    map.fitBounds(
+      [
+        [fitBounds.minLng, fitBounds.minLat],
+        [fitBounds.maxLng, fitBounds.maxLat],
+      ],
+      {
+        padding: { top: 96, left: 40, right: padRight, bottom: padBottom },
+        maxZoom: 16.4,
+        duration: 620,
+      },
+    );
+    map.once("moveend", () => {
+      const c = map.getCenter();
+      const lv = zoomToKakaoLevel(map.getZoom());
+      ownViewRef.current = { lat: c.lat, lng: c.lng, level: lv };
+      latestRef.current.onViewFitted({ lat: c.lat, lng: c.lng }, lv);
+    });
+  }, [fitBounds]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !readyRef.current || !cameraPreset) return;
+    const { preset } = cameraPreset;
+    map.flyTo({
+      center: [preset.lng, preset.lat],
+      zoom: preset.zoom,
+      pitch: preset.pitch,
+      bearing: preset.bearing,
+      duration: 1100,
+      essential: true,
+    });
+  }, [cameraPreset]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !readyRef.current || !cameraCommand) return;
+    if (cameraCommand.kind === "pitch" && cameraCommand.value != null) {
+      map.easeTo({ pitch: cameraCommand.value, duration: 420 });
+    } else if (cameraCommand.kind === "resetNorth") {
+      map.easeTo({ bearing: 0, duration: 420 });
+    }
+  }, [cameraCommand]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !readyRef.current) return;
+    const t = setTimeout(() => map.resize(), 180);
+    return () => clearTimeout(t);
+  }, [sheetOpen]);
+
+  return (
+    <div
+      ref={containerRef}
+      className="h-full w-full"
+      aria-label="의왕시 3D 인터랙티브 지도"
+    />
+  );
+}
