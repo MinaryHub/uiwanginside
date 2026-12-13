@@ -10,12 +10,14 @@ import type { LibrariesPayload, LibraryItem } from "./types";
 /**
  * 의왕시 공공도서관 현황.
  *
- * 1순위: 경기데이터드림 공공도서관 현황 (`openapi.gg.go.kr/PublicLbrry`, GG_DATA_KEY)
- *        — 좌표·운영시간·휴관일·좌석수·장서수·홈페이지까지 한 번에 제공한다.
+ * 1순위: 경기데이터드림 '경기도 공공도서관 현황' (`openapi.gg.go.kr/TBGGIBLLBR`, GG_DATA_KEY)
+ *        — 좌표·운영시간·휴관일·장서수·홈페이지까지 한 번에 제공한다.
+ *        (예전 `PublicLbrry` 는 존재하지 않는 서비스명이라 ERROR-310 이 났다.
+ *         서비스명은 데이터셋 페이지 → OPEN API 탭의 '요청주소' 기준.)
  * 2순위: 공공데이터포털 경기도 의왕시_관내 도서관 (`15136382`, ODCloud OAS 자동탐색,
  *        LIBRARY_SERVICE_KEY 또는 KMA_SERVICE_KEY).
  */
-const GG_LIBRARY = "https://openapi.gg.go.kr/PublicLbrry";
+const GG_LIBRARY = "https://openapi.gg.go.kr/TBGGIBLLBR";
 const ODCLOUD_OAS = "https://infuser.odcloud.kr/oas/docs?namespace=15136382/v1";
 const UA =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/126.0 Safari/537.36";
@@ -54,33 +56,39 @@ async function fetchFromGg(ggKey: string): Promise<LibrariesPayload> {
   const libraries: LibraryItem[] = [];
   for (let i = 0; i < rows.length; i++) {
     const r = rows[i];
-    const name = String(r.LIBRRY_NM ?? r.LBRRY_NM ?? "").trim();
+    const name = String(r.LIBRRY_NM ?? "").trim();
     if (!name) continue;
-    const lat = Number(r.REFINE_WGS84_LAT ?? r.WGS84_LAT);
-    const lng = Number(r.REFINE_WGS84_LOGT ?? r.WGS84_LOGT);
+    const lat = Number(r.REFINE_WGS84_LAT);
+    const lng = Number(r.REFINE_WGS84_LOGT);
     const hasCoord = Number.isFinite(lat) && Number.isFinite(lng) && inUiwang(lat, lng);
 
-    const seats = Number(r.READROOM_SEAT_CNT ?? r.SEAT_CNT);
-    const books = Number(r.BOOK_DATA_CNT ?? r.DATA_CNT);
-    const wkStart = String(r.WKDAY_OPER_BEGIN_TM ?? "").trim();
-    const wkEnd = String(r.WKDAY_OPER_END_TM ?? "").trim();
-    const satStart = String(r.SAT_OPER_BEGIN_TM ?? "").trim();
-    const satEnd = String(r.SAT_OPER_END_TM ?? "").trim();
+    // 이 데이터셋에는 좌석수가 없다. 장서수는 국내도서+국외도서+비도서 합계.
+    const books = [r.DMSTC_BOOK_DATA_CNT, r.FRN_BOOK_DATA_CNT, r.NONBOOK_DATA_CNT]
+      .map((v) => Number(v))
+      .filter((v) => Number.isFinite(v) && v > 0)
+      .reduce((a, b) => a + b, 0);
+
+    // "해당없음" 같은 자리채움 문자열은 빈 값으로 처리한다.
+    const clean = (v: unknown) => {
+      const t = String(v ?? "").trim();
+      return t === "해당없음" || t === "-" ? "" : t;
+    };
 
     libraries.push({
       id: `gg:lib:${i}:${name}`,
       name,
-      kind: String(r.LIBRRY_TY_NM ?? r.LBRRY_SE_NM ?? "공공도서관").trim(),
-      address: String(r.REFINE_ROADNM_ADDR ?? r.REFINE_LOTNO_ADDR ?? "").trim(),
-      phone: String(r.TELNO ?? "").trim(),
+      kind: "공공도서관",
+      address: clean(r.LOCPLC_ADDR),
+      phone: clean(r.TELNO),
       lat: hasCoord ? lat : null,
       lng: hasCoord ? lng : null,
       dong: hasCoord ? (dongFor(lat, lng) ?? "") : "",
-      seats: Number.isFinite(seats) && seats > 0 ? seats : null,
-      books: Number.isFinite(books) && books > 0 ? books : null,
-      weekdayHours: wkStart && wkEnd ? `${wkStart}~${wkEnd}` : "",
-      weekendHours: satStart && satEnd ? `${satStart}~${satEnd}` : "",
-      closedDays: String(r.RECES_DAY_INFO ?? r.CLOSE_DAY ?? "").trim(),
+      seats: null,
+      books: books > 0 ? books : null,
+      // 자료실 개방시간 문자열에 평일·주말이 함께 들어 있다.
+      weekdayHours: clean(r.RECSROOM_OPEN_TM_INFO),
+      weekendHours: "",
+      closedDays: clean(r.RECSROOM_REST_DE_INFO),
       homepage: normalizeHomepage(String(r.HMPG_ADDR ?? "")),
     });
   }
