@@ -1,15 +1,112 @@
 /**
- * 의왕 인사이드 3D 지도(MapLibre GL WebGL) 설정·레이어·성능 티어·프리셋 정의.
+ * 의왕 인사이드 3D 중심 지도(MapLibre GL WebGL) 설정·레이어·조명·성능 티어·프리셋 정의.
  *
  * 브라우저는 기기마다 GPU 성능 차이가 크다. 하드웨어 코어 수·메모리·모션
- * 선호도를 바탕으로 기본 화질을 자동 선택하고, 사용자가 언제든 고화질/표준/절전
- * 또는 2D 카카오맵으로 전환할 수 있게 분리했다.
+ * 선호도를 바탕으로 기본 화질을 자동 선택하고, 사용자가 언제든 고화질/표준/절전·
+ * 조명(낮/노을/야경)·평면(0°)으로 전환할 수 있게 분리했다.
  */
 
 export type MapEngineMode = "3d" | "2d";
 
 export type QualityTier = "auto" | "high" | "medium" | "low";
 export type ResolvedQuality = "high" | "medium" | "low";
+
+export type LightingMood = "auto" | "day" | "sunset" | "night";
+export type ResolvedMood = "day" | "sunset" | "night";
+
+export interface MoodSpec {
+  id: ResolvedMood;
+  label: string;
+  emoji: string;
+  lightColor: string;
+  lightIntensity: number;
+  lightPosition: [number, number, number];
+  skyColor: string;
+  horizonColor: string;
+  fogColor: string;
+  /** 높이별 [0m, 10m, 22m, 42m, 70m] 건축 자재 톤 */
+  buildingColors: [string, string, string, string, string];
+  footprintFill: string;
+  footprintOutline: string;
+  hillshadeHighlight: string;
+  hillshadeShadow: string;
+  hillshadeAccent: string;
+  maskColor: string;
+  maskOpacityDim: number;
+  maskOpacitySoft: number;
+}
+
+export const MOOD_SPECS: Record<ResolvedMood, MoodSpec> = {
+  day: {
+    id: "day",
+    label: "낮",
+    emoji: "☀️",
+    lightColor: "#fff8eb",
+    lightIntensity: 0.5,
+    lightPosition: [1.3, 210, 38],
+    skyColor: "#7cb8eb",
+    horizonColor: "#eef6ff",
+    fogColor: "#f5f8fc",
+    buildingColors: ["#efe2cd", "#e0d0b8", "#d2dbe6", "#bcd0e5", "#9fbce0"],
+    footprintFill: "#e9dfd0",
+    footprintOutline: "rgba(92, 78, 62, 0.44)",
+    hillshadeHighlight: "#fff8e6",
+    hillshadeShadow: "#4f5d6b",
+    hillshadeAccent: "#6c7a89",
+    maskColor: "#16202b",
+    maskOpacityDim: 0.14,
+    maskOpacitySoft: 0.05,
+  },
+  sunset: {
+    id: "sunset",
+    label: "노을",
+    emoji: "🌅",
+    lightColor: "#ffc078",
+    lightIntensity: 0.62,
+    lightPosition: [1.6, 255, 22],
+    skyColor: "#6c639b",
+    horizonColor: "#f6a97b",
+    fogColor: "#f7d5b5",
+    buildingColors: ["#f0d2b4", "#e3b896", "#cfa99d", "#b49db8", "#8f8bb4"],
+    footprintFill: "#e6ccb3",
+    footprintOutline: "rgba(94, 58, 42, 0.5)",
+    hillshadeHighlight: "#ffe0b2",
+    hillshadeShadow: "#4a3b5c",
+    hillshadeAccent: "#7c5c75",
+    maskColor: "#26172c",
+    maskOpacityDim: 0.22,
+    maskOpacitySoft: 0.09,
+  },
+  night: {
+    id: "night",
+    label: "야경",
+    emoji: "🌙",
+    lightColor: "#93c5fd",
+    lightIntensity: 0.36,
+    lightPosition: [1.2, 160, 48],
+    skyColor: "#0c1428",
+    horizonColor: "#1e2e4f",
+    fogColor: "#16223b",
+    buildingColors: ["#233047", "#2b3d5c", "#354d75", "#436294", "#587eb8"],
+    footprintFill: "#1a2438",
+    footprintOutline: "rgba(147, 197, 253, 0.32)",
+    hillshadeHighlight: "#3b5175",
+    hillshadeShadow: "#090f1c",
+    hillshadeAccent: "#182640",
+    maskColor: "#060a14",
+    maskOpacityDim: 0.36,
+    maskOpacitySoft: 0.2,
+  },
+};
+
+/** KST(UTC+9) 시각 기준으로 낮·노을·야경 자동 판정 */
+export function resolveLightingMood(mood: LightingMood): ResolvedMood {
+  if (mood !== "auto") return mood;
+  const kstHour = new Date(Date.now() + 9 * 3600_000).getUTCHours();
+  if (kstHour >= 17 && kstHour <= 19) return "sunset";
+  if (kstHour >= 20 || kstHour < 6) return "night";
+  return "day";
+}
 
 export interface QualitySpec {
   id: ResolvedQuality;
@@ -108,6 +205,7 @@ export type PublicLayerState = Record<PublicLayerId, boolean>;
 export interface PublicLayerMeta {
   id: PublicLayerId;
   label: string;
+  shortLabel: string;
   emoji: string;
   color: string;
   source: string;
@@ -118,6 +216,7 @@ export const PUBLIC_LAYERS: PublicLayerMeta[] = [
   {
     id: "buildings",
     label: "3D 건물",
+    shortLabel: "건물",
     emoji: "🏢",
     color: "#4f6d9a",
     source: "OSM · 높이/층수",
@@ -126,6 +225,7 @@ export const PUBLIC_LAYERS: PublicLayerMeta[] = [
   {
     id: "terrain",
     label: "산악 지형",
+    shortLabel: "지형",
     emoji: "⛰️",
     color: "#3f7d4c",
     source: "SRTM 고도 DEM",
@@ -134,6 +234,7 @@ export const PUBLIC_LAYERS: PublicLayerMeta[] = [
   {
     id: "dong3d",
     label: "행정동 3D",
+    shortLabel: "동3D",
     emoji: "🏘️",
     color: "#7c3aed",
     source: "행안부·ODCloud",
@@ -142,6 +243,7 @@ export const PUBLIC_LAYERS: PublicLayerMeta[] = [
   {
     id: "traffic",
     label: "실시간 교통",
+    shortLabel: "교통",
     emoji: "🚗",
     color: "#e03131",
     source: "ITS 국토부",
@@ -150,6 +252,7 @@ export const PUBLIC_LAYERS: PublicLayerMeta[] = [
   {
     id: "transit",
     label: "버스·1호선",
+    shortLabel: "버스·1호선",
     emoji: "🚌",
     color: "#1c7ed6",
     source: "GBIS·TAGO·서울",
@@ -158,6 +261,7 @@ export const PUBLIC_LAYERS: PublicLayerMeta[] = [
   {
     id: "medical",
     label: "의료·응급",
+    shortLabel: "의료",
     emoji: "🏥",
     color: "#d92626",
     source: "국립중앙의료원",
@@ -166,6 +270,7 @@ export const PUBLIC_LAYERS: PublicLayerMeta[] = [
   {
     id: "ev",
     label: "전기차 충전",
+    shortLabel: "충전",
     emoji: "⚡",
     color: "#16a34a",
     source: "한국환경공단",
@@ -174,6 +279,7 @@ export const PUBLIC_LAYERS: PublicLayerMeta[] = [
   {
     id: "factories",
     label: "제조업·공장",
+    shortLabel: "공장",
     emoji: "🏭",
     color: "#ea580c",
     source: "의왕시 ODCloud",
@@ -182,6 +288,7 @@ export const PUBLIC_LAYERS: PublicLayerMeta[] = [
   {
     id: "civic",
     label: "쉼터·도서관",
+    shortLabel: "쉼터·도서관",
     emoji: "🛡️",
     color: "#0d9488",
     source: "쉼터·도서관·상품권",
@@ -252,8 +359,8 @@ export const CAMERA_PRESETS: CameraPreset[] = [
     lat: 37.352,
     lng: 126.976,
     zoom: 12.6,
-    pitch: 46,
-    bearing: -12,
+    pitch: 50,
+    bearing: -14,
   },
   {
     id: "baegun",
@@ -307,6 +414,14 @@ export const CAMERA_PRESETS: CameraPreset[] = [
   },
 ];
 
+export interface FocusTarget3D {
+  lat: number;
+  lng: number;
+  zoom: number;
+  pitch?: number;
+  seq: number;
+}
+
 export interface PickedBuilding {
   lat: number;
   lng: number;
@@ -348,4 +463,12 @@ export function kakaoLevelToZoom(level: number): number {
 
 export function zoomToKakaoLevel(zoom: number): number {
   return Math.max(1, Math.min(12, Math.round(21.0 - zoom)));
+}
+
+/** spanM(가운데에서 보일 반경 m) → 3D 포커스용 적정 WebGL 줌 */
+export function spanToZoom3D(spanM: number): number {
+  if (spanM <= 240) return 16.5;
+  if (spanM <= 350) return 16.0;
+  if (spanM <= 550) return 15.2;
+  return 14.4;
 }

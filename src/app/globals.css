@@ -419,10 +419,15 @@ a {
   }
 }
 
-/* MapLibre 3D 지도 출처 표시가 하단 메뉴에 가리지 않도록 위로 비켜 준다 */
+/* MapLibre 3D 지도 출처 표시가 하단 메뉴·명소 바와 겹치지 않도록 배치한다 */
 .maplibregl-ctrl-bottom-left {
-  bottom: calc(var(--dock-h) + 4px) !important;
+  bottom: 8px !important;
   left: 8px !important;
+}
+@media (max-width: 639px) {
+  .maplibregl-ctrl-bottom-left {
+    bottom: calc(var(--dock-h) + 48px) !important;
+  }
 }
 .maplibregl-ctrl-attrib.maplibregl-compact {
   background: rgba(255, 255, 255, 0.86);
