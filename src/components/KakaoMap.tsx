@@ -7,6 +7,7 @@ import { DONG_BOUNDARIES } from "@/lib/dong-boundaries";
 import { LEVEL_COLOR, type TrafficLevel, type TrafficSegment } from "@/lib/traffic";
 import "leaflet/dist/leaflet.css";
 import {
+  collapseCenterlineForDisplay,
   planRun,
   snapWithHeading,
   walk,
@@ -844,10 +845,11 @@ export default function KakaoMap({
     const map = mapRef.current;
     trackedRouteRef.current.forEach((p) => p.setMap(null));
     trackedRouteRef.current = [];
-    if (!trackedRoutePath || trackedRoutePath.length === 0) return;
+    const displayChunks = collapseCenterlineForDisplay(trackedRoutePath);
+    if (displayChunks.length === 0) return;
 
     const lines: kakao.maps.Polyline[] = [];
-    for (const chunk of trackedRoutePath) {
+    for (const chunk of displayChunks) {
       if (chunk.length < 2) continue;
       const path = chunk.map(([lat, lng]) => new window.kakao.maps.LatLng(lat, lng));
       const halo = new window.kakao.maps.Polyline({

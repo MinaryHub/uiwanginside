@@ -19,6 +19,7 @@ import { LEVEL_COLOR, type TrafficSegment } from "@/lib/traffic";
 import {
   advanceAlongPath,
   bearingDeg,
+  collapseCenterlineForDisplay,
   distM,
   planRun,
   snapWithHeading,
@@ -2412,13 +2413,14 @@ export default function Map3D(props: Map3DProps) {
         : emptyFC(),
     );
 
-    // 3-4) 추적 버스 노선 & 정류소 (연속 구간별 LineString 분리로 직선 점프 방지)
+    // 3-4) 추적 버스 노선 & 정류소 (양방향 X자 꼬임 제거 + 연속 구간별 LineString 분리)
+    const displayTrackedChunks = collapseCenterlineForDisplay(p.trackedRoutePath);
     setSrc(
       "tracked-route-src",
-      p.trackedRoutePath && p.trackedRoutePath.length > 0
+      displayTrackedChunks.length > 0
         ? {
             type: "FeatureCollection",
-            features: p.trackedRoutePath
+            features: displayTrackedChunks
               .filter((chunk) => chunk.length >= 2)
               .map((chunk, idx) => ({
                 type: "Feature",
@@ -2672,28 +2674,10 @@ export default function Map3D(props: Map3DProps) {
       if (src) src.setData(data);
     };
 
-    // 실시간 운행 노선의 실제 도로 폴리라인 표시 (연속 구간별로 분리해 시 외곽 직선 점프 제거, 배경선은 상위 10개 노선으로 시인성 유지)
-    const routeEntries = Object.entries(p.busPaths).slice(0, 10);
-    setSrc(
-      "bus-routes-src",
-      p.activeLayers.transit
-        ? {
-            type: "FeatureCollection",
-            features: routeEntries.flatMap(([routeId, chunks]) =>
-              chunks
-                .filter((coords) => coords.length >= 2)
-                .map((coords, idx) => ({
-                  type: "Feature" as const,
-                  properties: { routeId, idx },
-                  geometry: {
-                    type: "LineString" as const,
-                    coordinates: coords.map(([lat, lng]) => [lng, lat]),
-                  },
-                })),
-            ),
-          }
-        : emptyFC(),
-    );
+    // 배경 다중 노선선은 도로 교차로에서 여러 노선의 상·하행 선이 겹쳐 X자 혼잡을 만들므로
+    // 기본 화면에서는 그리지 않고, 버스를 눌러 특정 노선을 추적할 때(tracked-route-src)만
+    // 중앙선 보정된 단일 경로선으로 선명하게 표시한다. (실제 3D 버스 주행에는 busPaths 전체를 그대로 사용)
+    setSrc("bus-routes-src", emptyFC());
 
     if (p.activeLayers.transit) {
       for (const route of p.busPositions) {

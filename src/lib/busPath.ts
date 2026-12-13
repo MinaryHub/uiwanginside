@@ -447,3 +447,56 @@ export function advanceAlongPath(
   const lastB = path[path.length - 1];
   return { pos: lastB, heading: bearingDeg(lastA, lastB) };
 }
+
+/**
+ * 표준노드링크(GBIS) 양방향 노선선의 교차로 X자 꼬임(bowtie) 제거용 표시 보정.
+ *
+ * 표준노드링크는 왕복 상·하행 선을 도로 양쪽 차선(8~20m 간격)으로 분리했다가
+ * 교차로마다 단일 중심 노드 하나로 모으기 때문에, 두 선을 그대로 그리면
+ * 모든 교차로와 횡단보도에서 선이 X자로 엇갈려 보인다.
+ *
+ * 28m 이내에 역방향(135° 이상) 쌍둥이 선분이 있는 정점을 도로 중앙선 중점으로
+ * 수렴시켜 1개의 매끈한 단일 노선선으로 정돈한다. (편도 순환 구간은 그대로 유지)
+ * 실제 버스 주행 스냅에는 원본 방향별 좌표를 그대로 사용한다.
+ */
+export function collapseCenterlineForDisplay(
+  input: RoutePathInput | null | undefined,
+): RouteSegments {
+  const chunks = toSegments(input);
+  if (chunks.length === 0) return [];
+
+  const segs: { ci: number; i: number; a: LatLng; b: LatLng; h: number }[] = [];
+  chunks.forEach((ch, ci) => {
+    for (let i = 0; i < ch.length - 1; i++) {
+      if (distM(ch[i], ch[i + 1]) < 0.5) continue;
+      segs.push({ ci, i, a: ch[i], b: ch[i + 1], h: bearingDeg(ch[i], ch[i + 1]) });
+    }
+  });
+
+  const MAX_PAIR_M = 28;
+
+  return chunks.map((ch, ci) =>
+    ch.map((p, i) => {
+      const h =
+        i < ch.length - 1 && distM(ch[i], ch[i + 1]) >= 0.5
+          ? bearingDeg(ch[i], ch[i + 1])
+          : i > 0 && distM(ch[i - 1], ch[i]) >= 0.5
+            ? bearingDeg(ch[i - 1], ch[i])
+            : null;
+      if (h == null) return p;
+
+      let bestQ: LatLng | null = null;
+      let bestD = MAX_PAIR_M;
+      for (const s of segs) {
+        if (s.ci === ci && Math.abs(s.i - i) <= 4) continue;
+        if (angleDiffDeg(h, s.h) < 135) continue;
+        const { t, d } = project(p, s.a, s.b);
+        if (d < bestD) {
+          bestD = d;
+          bestQ = [s.a[0] + (s.b[0] - s.a[0]) * t, s.a[1] + (s.b[1] - s.a[1]) * t];
+        }
+      }
+      return bestQ ? ([(p[0] + bestQ[0]) / 2, (p[1] + bestQ[1]) / 2] as LatLng) : p;
+    }),
+  );
+}
