@@ -14,12 +14,11 @@ const EMPTY = (): SheltersPayload => ({
 
 export async function GET() {
   const safetyKey = process.env.SAFETY_DATA_KEY;
-  const moisKey = process.env.SHELTER_SERVICE_KEY || process.env.KMA_SERVICE_KEY;
 
-  if (!safetyKey && !moisKey) {
+  if (!safetyKey) {
     return fail(
       EMPTY(),
-      "SAFETY_DATA_KEY 또는 SHELTER_SERVICE_KEY(KMA_SERVICE_KEY)가 설정되지 않았습니다. 행정안전부 무더위·한파 쉼터 API 활용신청 후 키를 등록해 주세요.",
+      "SAFETY_DATA_KEY 가 설정되지 않았습니다. 쉼터 데이터는 재난안전데이터공유플랫폼(safetydata.go.kr)에서만 제공되므로, 그곳에서 인증키를 발급받아 등록해 주세요.",
     );
   }
 
@@ -29,7 +28,7 @@ export async function GET() {
       ttlMs: 6 * 3600_000,
       staleMaxMs: 48 * 3600_000,
       failCooldownMs: 120_000,
-      fetcher: async () => ({ value: await fetchUiwangShelters({ safetyKey, moisKey }) }),
+      fetcher: async () => ({ value: await fetchUiwangShelters({ safetyKey }) }),
     });
     return ok(cached.value, cached.notice, cached.stale ? 300 : 3600);
   } catch (err) {

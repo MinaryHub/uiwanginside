@@ -494,13 +494,15 @@ async function checkEvChargers(): Promise<Partial<HealthCheck>> {
 
 async function checkShelters(): Promise<Partial<HealthCheck>> {
   const safetyKey = process.env.SAFETY_DATA_KEY;
-  const moisKey = process.env.SHELTER_SERVICE_KEY || process.env.KMA_SERVICE_KEY;
-  if (!safetyKey && !moisKey) {
-    return { status: "missing", detail: "SAFETY_DATA_KEY / SHELTER_SERVICE_KEY 없음" };
+  if (!safetyKey) {
+    return {
+      status: "missing",
+      detail: "SAFETY_DATA_KEY 없음 — 쉼터는 safetydata.go.kr 에서만 제공됩니다",
+    };
   }
   const t0 = Date.now();
   try {
-    const data = await fetchUiwangShelters({ safetyKey, moisKey });
+    const data = await fetchUiwangShelters({ safetyKey });
     return {
       status: "live",
       detail: `의왕 쉼터 ${data.shelters.length}곳 (${data.source})`,
@@ -532,17 +534,19 @@ async function checkLibraries(): Promise<Partial<HealthCheck>> {
 
 async function checkSubway(): Promise<Partial<HealthCheck>> {
   const key = process.env.SEOUL_SUBWAY_KEY;
+  if (!key) {
+    return {
+      status: "missing",
+      detail: "SEOUL_SUBWAY_KEY 없음 — 이 API 는 공용 sample 키를 지원하지 않습니다",
+    };
+  }
   const t0 = Date.now();
   try {
     const data = await fetchUiwangSubway(key);
     const total = data.up.length + data.down.length;
     return {
-      status: data.source === "seoul-live" ? "live" : "fallback",
-      detail:
-        data.source === "seoul-live"
-          ? `의왕역 1호선 열차 ${total}편 조회됨`
-          : `샘플 키 동작 중 (열차 ${total}편 · SEOUL_SUBWAY_KEY 등록 권장)`,
-      fallback: data.source === "seoul-sample" ? "서울 열린데이터광장 sample 키" : undefined,
+      status: "live",
+      detail: `의왕역 1호선 열차 ${total}편 조회됨`,
       latencyMs: Date.now() - t0,
     };
   } catch (e) {
@@ -642,10 +646,11 @@ const SPECS: Spec[] = [
   {
     id: "shelters",
     label: "무더위 · 한파 쉼터",
-    envVars: ["SAFETY_DATA_KEY", "SHELTER_SERVICE_KEY", "KMA_SERVICE_KEY"],
-    isConfigured: () =>
-      !!(process.env.SAFETY_DATA_KEY ?? process.env.SHELTER_SERVICE_KEY ?? process.env.KMA_SERVICE_KEY),
-    howTo: "safetydata.go.kr(DSSP-IF-10941) 또는 data.go.kr → '행정안전부_무더위쉼터' 활용신청",
+    envVars: ["SAFETY_DATA_KEY"],
+    isConfigured: () => !!process.env.SAFETY_DATA_KEY,
+    howTo:
+      "safetydata.go.kr 회원가입 → 쉼터(DSSP-IF-10941) 활용신청 후 인증키를 SAFETY_DATA_KEY 로 등록. " +
+      "data.go.kr 의 '행정안전부_무더위쉼터'는 LINK 유형이라 같은 플랫폼으로 연결되며, 옛 HeatWaveShelter2 엔드포인트는 폐기됐습니다.",
   },
   {
     id: "libraries",
@@ -653,14 +658,18 @@ const SPECS: Spec[] = [
     envVars: ["GG_DATA_KEY", "LIBRARY_SERVICE_KEY", "KMA_SERVICE_KEY"],
     isConfigured: () =>
       !!(process.env.GG_DATA_KEY ?? process.env.LIBRARY_SERVICE_KEY ?? process.env.KMA_SERVICE_KEY),
-    howTo: "data.gg.go.kr(PublicLbrry) 또는 data.go.kr → '경기도 의왕시_관내 도서관' 활용신청",
+    howTo:
+      "data.gg.go.kr → OpenAPI 인증키(GG_DATA_KEY) 발급이 가장 빠릅니다(정류소·상품권과 공용). " +
+      "또는 data.go.kr → '경기도 의왕시_관내 도서관'(15136382) 활용신청 후 승인돼야 기존 키로 조회됩니다.",
   },
   {
     id: "subway",
     label: "의왕역 1호선 실시간 도착",
     envVars: ["SEOUL_SUBWAY_KEY"],
     isConfigured: () => !!process.env.SEOUL_SUBWAY_KEY,
-    howTo: "data.seoul.go.kr → 실시간 지하철 도착정보 인증키 신청 (미설정 시 샘플 키 5건 조회)",
+    howTo:
+      "data.seoul.go.kr 로그인 → '서울시 지하철 실시간 도착정보' 인증키 신청(무료·즉시 발급). " +
+      "이 API 는 sample 키를 지원하지 않아 키가 없으면 조회되지 않습니다.",
   },
   {
     id: "local-currency",

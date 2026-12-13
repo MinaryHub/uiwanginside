@@ -5,9 +5,11 @@ import type { SubwayArrival, SubwayPayload } from "./types";
  * 의왕역 (수도권 전철 1호선 · 경부선) 실시간 열차 도착 정보.
  *
  * 서울 열린데이터광장 실시간 지하철 도착정보 API(`realtimeStationArrival`)를 사용한다.
- * - `SEOUL_SUBWAY_KEY` 가 있으면 전체 도착 열차(최대 16건)를 조회한다.
- * - 키가 비어 있으면 서울 열린데이터광장 공식 `sample` 엔드포인트(최대 5건)로
- *   실시간 조회를 시도한다.
+ * - `SEOUL_SUBWAY_KEY` 가 있어야만 조회된다(최대 16건).
+ * - 이 API 는 공용 `sample` 키를 받지 않는다. 샘플 키로 호출하면 요청 건수와
+ *   무관하게 항상 `ERROR-336` 을 돌려주므로(다른 열린데이터광장 API 와 다름),
+ *   키가 없으면 호출하지 않고 즉시 MISSING_KEY 로 끊어 /status 에
+ *   "오류" 가 아닌 "키 없음" 으로 표시되게 한다.
  */
 export const UIWANG_STATION = {
   name: "의왕역",
@@ -46,17 +48,23 @@ interface SeoulSubwayResponse {
   realtimeArrivalList?: RawArrival[];
 }
 
+/** SEOUL_SUBWAY_KEY 가 없을 때 던지는 고정 메시지 (호출부에서 "키 없음" 판별용) */
+export const SUBWAY_MISSING_KEY = "SEOUL_SUBWAY_KEY 미설정";
+
+export function hasSubwayKey(rawKey?: string): boolean {
+  return !!rawKey?.trim();
+}
+
 export async function fetchUiwangSubway(rawKey?: string): Promise<SubwayPayload> {
-  const key = rawKey?.trim() || "sample";
-  const isSample = key === "sample";
-  const cacheKey = isSample ? "sample" : "live";
+  const key = rawKey?.trim();
+  if (!key) throw new Error(SUBWAY_MISSING_KEY);
+  const cacheKey = "live";
 
   const hit = cache.get(cacheKey);
   if (hit) return hit;
 
   return inFlight(cacheKey, async () => {
-    const endIdx = isSample ? 5 : 16;
-    const url = `http://swopenAPI.seoul.go.kr/api/subway/${encodeURIComponent(key)}/json/realtimeStationArrival/0/${endIdx}/${encodeURIComponent(UIWANG_STATION.query)}`;
+    const url = `http://swopenAPI.seoul.go.kr/api/subway/${encodeURIComponent(key)}/json/realtimeStationArrival/0/16/${encodeURIComponent(UIWANG_STATION.query)}`;
     const res = await timedFetch(url, {}, 8_000);
     if (!res.ok) throw new Error(`지하철 API HTTP ${res.status}`);
 
@@ -105,7 +113,7 @@ export async function fetchUiwangSubway(rawKey?: string): Promise<SubwayPayload>
       lng: UIWANG_STATION.lng,
       up: up.slice(0, 4),
       down: down.slice(0, 4),
-      source: isSample ? "seoul-sample" : "seoul-live",
+      source: "seoul-live",
       updatedAt: new Date().toISOString(),
     };
     cache.set(cacheKey, payload);

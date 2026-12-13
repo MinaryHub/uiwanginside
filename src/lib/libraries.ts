@@ -102,7 +102,17 @@ async function fetchFromOdcloud(rawKey: string): Promise<LibrariesPayload> {
   const key = normalizeServiceKey(rawKey);
   const url = `https://api.odcloud.kr/api${path}?page=1&perPage=100&serviceKey=${key}`;
   const res = await timedFetch(url, {}, 10_000);
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  if (!res.ok) {
+    const body = await res.text().catch(() => "");
+    // 401 / code -4 = 등록되지 않은 인증키. data.go.kr 인증키 자체는 유효해도
+    // 이 데이터(15136382)에 활용신청이 안 돼 있으면 같은 응답이 온다.
+    if (res.status === 401) {
+      throw new Error(
+        "인증키 미등록 — data.go.kr 에서 '경기도 의왕시_관내 도서관'(15136382) 활용신청이 필요합니다 (GG_DATA_KEY 등록 시 이 경로를 쓰지 않습니다)",
+      );
+    }
+    throw new Error(`HTTP ${res.status}${body ? ` — ${body.slice(0, 140)}` : ""}`);
+  }
   const json = (await res.json()) as { data?: Record<string, unknown>[] };
   const rows = json.data ?? [];
 
