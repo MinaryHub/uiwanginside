@@ -1,4 +1,4 @@
-import raw from "@/data/uiwang-overture-places.json";
+import raw from "./uiwang-overture-places.json";
 import { dongFor, haversine } from "./geo";
 import type { CategoryKey } from "./uiwang";
 import type { LibrariesPayload, LibraryItem, Place } from "./types";
