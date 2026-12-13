@@ -64,7 +64,7 @@ function Item({
   title?: string;
   children: React.ReactNode;
 }) {
-  const cls = `flex min-h-[36px] items-center gap-1.5 rounded-[var(--radius-full)] border-2 px-2.5 text-[length:var(--text-sm)] transition ${
+  const cls = `flex min-h-[28px] items-center gap-1 rounded-[var(--radius-full)] border-2 px-2 text-[12.5px] transition sm:min-h-[36px] sm:gap-1.5 sm:px-2.5 sm:text-[length:var(--text-sm)] ${
     grow ? "min-w-0 flex-1" : "shrink-0"
   }`;
   const body = (

@@ -70,7 +70,7 @@ export default function LayerControl3D({
   return (
     <section
       aria-label="3D 스튜디오 설정"
-      className="glass pop-in absolute right-3 top-[calc(112px+env(safe-area-inset-top,0px))] z-40 w-[min(324px,calc(100vw-24px))] overflow-hidden rounded-[var(--radius-xl)] sm:top-[68px]"
+      className="glass pop-in absolute right-2.5 top-[calc(94px+env(safe-area-inset-top,0px))] z-40 w-[min(324px,calc(100vw-20px))] overflow-hidden rounded-[var(--radius-xl)] sm:right-3 sm:top-[68px]"
     >
       <div className="flex items-center justify-between border-b-2 border-[var(--border)] px-3.5 py-2.5">
         <div className="flex items-center gap-2">
