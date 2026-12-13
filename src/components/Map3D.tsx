@@ -148,51 +148,51 @@ async function loadBaseStyle(): Promise<StyleSpecification> {
     type: "fill-extrusion",
     source: "openmaptiles",
     "source-layer": "building",
-    minzoom: 13.0,
+    minzoom: 12.8,
     filter: ["!", ["has", "hide_3d"]],
     paint: {
       // 높이별 건축 자재 톤 (저층 크림·중층 샌드스톤·아파트 아이보리슬레이트·고층 스카이글래스)
       "fill-extrusion-color": [
         "interpolate",
         ["linear"],
-        ["coalesce", ["get", "render_height"], 8],
+        ["coalesce", ["get", "render_height"], 10],
         0,
-        "#f2e8d8",
+        "#efe2cd",
         10,
-        "#e6dac6",
+        "#e0d0b8",
         22,
-        "#dce1e8",
+        "#d2dbe6",
         42,
-        "#cbd9e8",
+        "#bcd0e5",
         70,
-        "#b4cae2",
+        "#9fbce0",
       ],
       "fill-extrusion-base": [
         "interpolate",
         ["linear"],
         ["zoom"],
-        13.0,
+        12.8,
         0,
-        14.0,
+        13.5,
         ["coalesce", ["get", "render_min_height"], 0],
       ],
       "fill-extrusion-height": [
         "interpolate",
         ["linear"],
         ["zoom"],
-        13.0,
+        12.8,
         0,
-        14.0,
-        ["coalesce", ["get", "render_height"], 8],
+        13.5,
+        ["coalesce", ["get", "render_height"], 10],
       ],
       "fill-extrusion-opacity": [
         "interpolate",
         ["linear"],
         ["zoom"],
-        13.0,
-        0.0,
-        13.6,
-        0.92,
+        12.8,
+        0.55,
+        13.4,
+        0.95,
       ],
       "fill-extrusion-vertical-gradient": true,
     },
@@ -503,13 +503,17 @@ export default function Map3D(props: Map3DProps) {
         const initSpec = resolveQuality(latestRef.current.quality);
         const initialZoom = kakaoLevelToZoom(latestRef.current.level);
 
+        // Next.js Turbopack 번들링 환경에서 MapLibre v6 워커 경로가 깨지지 않도록
+        // public/maplibre-gl-worker.mjs 정적 워커 URL 을 명시적으로 지정한다.
+        maplibregl.setWorkerUrl("/maplibre-gl-worker.mjs");
+
         const mlMap = new maplibregl.Map({
           container: containerRef.current,
           style,
           center: [latestRef.current.center.lng, latestRef.current.center.lat],
           zoom: initialZoom,
-          pitch: 48,
-          bearing: -12,
+          pitch: 54,
+          bearing: -16,
           maxPitch: 64,
           minZoom: 10.5,
           maxZoom: 18.8,
@@ -1113,10 +1117,12 @@ export default function Map3D(props: Map3DProps) {
             type: "symbol",
             source: "cctv-src",
             layout: {
-              "text-field": "📹",
-              "text-size": 10.5,
+              "text-field": "CCTV",
+              "text-size": 7.5,
+              "text-font": ["Noto Sans Regular"],
               "text-allow-overlap": true,
             },
+            paint: { "text-color": "#ffffff" },
           });
 
           map.addLayer({
@@ -1135,10 +1141,12 @@ export default function Map3D(props: Map3DProps) {
             type: "symbol",
             source: "incidents-src",
             layout: {
-              "text-field": "🚨",
-              "text-size": 11.5,
+              "text-field": "!",
+              "text-size": 13,
+              "text-font": ["Noto Sans Regular"],
               "text-allow-overlap": true,
             },
+            paint: { "text-color": "#ffffff" },
           });
 
           // ── 통합 클릭 핸들러 (상위 공공데이터 마커 우선 → 클러스터 → 3D 건물 → 행정동) ──
@@ -1398,7 +1406,7 @@ export default function Map3D(props: Map3DProps) {
         spec.buildingMinZoom,
         0,
         spec.buildingFadeZoom,
-        ["coalesce", ["get", "render_height"], 8],
+        ["coalesce", ["get", "render_height"], 10],
       ];
       map.setPaintProperty("uiwang-buildings-3d", "fill-extrusion-height", hExpr);
     }
@@ -1421,19 +1429,23 @@ export default function Map3D(props: Map3DProps) {
     }
 
     // 4) 실시간 날씨·미세먼지를 반영한 대기 스카이 톤
-    if (spec.sky) {
-      const badAir = p.airGrade === "나쁨" || p.airGrade === "매우나쁨";
-      const rainy = !!p.weatherPrecip && p.weatherPrecip !== "없음";
-      map.setSky({
-        "sky-color": rainy ? "#8fa1b3" : badAir ? "#c9b89c" : "#7cb8eb",
-        "horizon-color": rainy ? "#cfd8e3" : badAir ? "#e8d6b9" : "#eef6ff",
-        "fog-color": rainy ? "#d8e0e8" : badAir ? "#ede0cb" : "#f5f8fc",
-        "sky-horizon-blend": 0.6,
-        "horizon-fog-blend": 0.7,
-        "fog-ground-blend": 0.85,
-      });
-    } else {
-      map.setSky({ "atmosphere-blend": 0 });
+    try {
+      if (spec.sky) {
+        const badAir = p.airGrade === "나쁨" || p.airGrade === "매우나쁨";
+        const rainy = !!p.weatherPrecip && p.weatherPrecip !== "없음";
+        map.setSky({
+          "sky-color": rainy ? "#8fa1b3" : badAir ? "#c9b89c" : "#7cb8eb",
+          "horizon-color": rainy ? "#cfd8e3" : badAir ? "#e8d6b9" : "#eef6ff",
+          "fog-color": rainy ? "#d8e0e8" : badAir ? "#ede0cb" : "#f5f8fc",
+          "sky-horizon-blend": 0.6,
+          "horizon-fog-blend": 0.7,
+          "fog-ground-blend": 0.85,
+        });
+      } else {
+        map.setSky({ "atmosphere-blend": 0 });
+      }
+    } catch {
+      /* 구형 WebGL 컨텍스트에서 스카이 미지원 시 무시 */
     }
 
     // 5) 시 경계 바깥 음영

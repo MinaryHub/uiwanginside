@@ -32,8 +32,8 @@ export const QUALITY_SPECS: Record<ResolvedQuality, QualitySpec> = {
     terrain: true,
     hillshade: true,
     sky: true,
-    buildingMinZoom: 13.0,
-    buildingFadeZoom: 14.0,
+    buildingMinZoom: 12.8,
+    buildingFadeZoom: 13.5,
   },
   medium: {
     id: "medium",
@@ -43,8 +43,8 @@ export const QUALITY_SPECS: Record<ResolvedQuality, QualitySpec> = {
     terrain: false,
     hillshade: true,
     sky: true,
-    buildingMinZoom: 13.3,
-    buildingFadeZoom: 14.3,
+    buildingMinZoom: 12.8,
+    buildingFadeZoom: 13.6,
   },
   low: {
     id: "low",
@@ -54,8 +54,8 @@ export const QUALITY_SPECS: Record<ResolvedQuality, QualitySpec> = {
     terrain: false,
     hillshade: false,
     sky: false,
-    buildingMinZoom: 14.4,
-    buildingFadeZoom: 15.2,
+    buildingMinZoom: 13.6,
+    buildingFadeZoom: 14.2,
   },
 };
 
@@ -181,10 +181,10 @@ export const PUBLIC_LAYERS: PublicLayerMeta[] = [
   },
   {
     id: "civic",
-    label: "쉼터·도서관·상품권",
+    label: "쉼터·도서관",
     emoji: "🛡️",
     color: "#0d9488",
-    source: "행안부·경기데이터",
+    source: "쉼터·도서관·상품권",
     desc: "재난 쉼터·공공도서관·의왕사랑상품권",
   },
 ];
@@ -341,11 +341,11 @@ export interface BuildingInfoPayload {
   updatedAt: string;
 }
 
-/** 카카오맵 level (1=가장 확대 ~ 14=가장 축소) ↔ MapLibre WebGL zoom 변환 */
+/** 카카오맵 level (1=가장 확대 ~ 12=가장 축소) ↔ MapLibre WebGL zoom 변환 */
 export function kakaoLevelToZoom(level: number): number {
-  return Math.max(10.5, Math.min(18.5, 19.3 - level));
+  return Math.max(10.8, Math.min(18.6, 21.0 - level));
 }
 
 export function zoomToKakaoLevel(zoom: number): number {
-  return Math.max(1, Math.min(12, Math.round(19.3 - zoom)));
+  return Math.max(1, Math.min(12, Math.round(21.0 - zoom)));
 }
