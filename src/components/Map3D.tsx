@@ -1109,8 +1109,8 @@ export default function Map3D(props: Map3DProps) {
               },
               paint: {
                 "line-color": "#1c7ed6",
-                "line-width": ["interpolate", ["linear"], ["zoom"], 12, 1.8, 16, 3.4],
-                "line-opacity": 0.36,
+                "line-width": ["interpolate", ["linear"], ["zoom"], 12, 2.0, 16, 3.8],
+                "line-opacity": 0.48,
               },
             },
             beforeBuildings,
@@ -1368,15 +1368,15 @@ export default function Map3D(props: Map3DProps) {
             },
           });
 
-          // ── 버스 정류소 ──
+          // ── 버스 정류소 (대중교통 기본 표시: 초기 줌에서도 정류소·이름이 바로 보이도록) ──
           map.addLayer({
             id: "stops-points",
             type: "circle",
             source: "stops-src",
             paint: {
               "circle-color": "#0284c7",
-              "circle-radius": ["interpolate", ["linear"], ["zoom"], 13, 5.5, 16, 8],
-              "circle-stroke-width": 2,
+              "circle-radius": ["interpolate", ["linear"], ["zoom"], 12.5, 6, 14, 7.5, 16, 9.5],
+              "circle-stroke-width": 2.4,
               "circle-stroke-color": "#ffffff",
             },
           });
@@ -1384,18 +1384,18 @@ export default function Map3D(props: Map3DProps) {
             id: "stops-labels",
             type: "symbol",
             source: "stops-src",
-            minzoom: 14.4,
+            minzoom: 13.2,
             layout: {
               "text-field": ["get", "name"],
               "text-size": 11,
-              "text-offset": [0, 1.3],
+              "text-offset": [0, 1.35],
               "text-anchor": "top",
               "text-font": ["Noto Sans Regular"],
             },
             paint: {
               "text-color": "#0c4a6e",
               "text-halo-color": "#ffffff",
-              "text-halo-width": 1.8,
+              "text-halo-width": 2.1,
             },
           });
 

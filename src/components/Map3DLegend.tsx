@@ -57,7 +57,7 @@ export default function Map3DLegend({
   if (layers.traffic) {
     sections.push({
       key: "traffic",
-      title: hasTraffic ? "도로 소통 · CCTV" : "고속도로 CCTV",
+      title: hasTraffic ? "도로 소통 · 경기 CCTV" : "경기 실시간 CCTV",
       items: [
         ...(hasTraffic
           ? (["congested", "slow", "smooth"] as const).map((lv) => ({
@@ -66,7 +66,8 @@ export default function Map3DLegend({
               shape: "bar" as const,
             }))
           : []),
-        { color: "#38bdf8", label: "CCTV 타워", shape: "pillar" as const },
+        { color: "#38bdf8", label: "시내 CCTV", shape: "pillar" as const },
+        { color: "#22d3ee", label: "고속 CCTV", shape: "pillar" as const },
       ],
     });
   }

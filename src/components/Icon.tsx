@@ -383,7 +383,7 @@ export const LAYER_ICON: Record<PublicLayerId, IconName> = {
   buildings: "building",
   terrain: "mountain",
   dong3d: "layers",
-  traffic: "car",
+  traffic: "cctv",
   transit: "bus",
   medical: "medical",
   ev: "zap",

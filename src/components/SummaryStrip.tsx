@@ -103,6 +103,8 @@ export default function SummaryStrip({
   traffic,
   medical,
   news,
+  busCount,
+  subway,
   openTab,
   onOpenInfo,
 }: {
@@ -111,6 +113,10 @@ export default function SummaryStrip({
   traffic?: ApiEnvelope<TrafficPayload>;
   medical?: ApiEnvelope<MedicalPayload>;
   news?: ApiEnvelope<NewsPayload>;
+  /** 실시간 운행 중인 의왕 버스 대수 */
+  busCount?: number;
+  /** 1호선 의왕역 실시간 도착 */
+  subway?: ApiEnvelope<import("@/lib/types").SubwayPayload>;
   /**
    * 지금 열려 있는 상세. 열린 칸을 채워 보여주기 위해 필요하다 —
    * 같은 칸을 다시 누르면 닫히는데, 상태가 안 보이면 무엇을 누르는지 모른다.
@@ -131,6 +137,8 @@ export default function SummaryStrip({
   const openClinics = medical?.ok
     ? medical.data.places.filter((p) => p.openNow === true).length
     : null;
+  const subwayCount = subway?.ok ? subway.data.up.length + subway.data.down.length : 0;
+  const hasLiveTransit = (busCount ?? 0) > 0 || subwayCount > 0;
 
   const wIcon = weatherIconName(now?.sky ?? "", now?.precipitation ?? "없음");
 
@@ -251,6 +259,32 @@ export default function SummaryStrip({
           <span style={openTab === "air" ? undefined : { color: GRADE_COLOR[grade] }}>
             {grade}
           </span>
+        </Item>
+      )}
+
+      {hasLiveTransit && (
+        <Item
+          active={openTab === "traffic"}
+          onClick={() => onOpenInfo("traffic")}
+          title="실시간 버스·1호선 대중교통 보기"
+        >
+          <Icon
+            name="bus"
+            size={14}
+            className={openTab === "traffic" ? undefined : "text-[#1c7ed6]"}
+          />
+          <span>{(busCount ?? 0) > 0 ? `버스 ${busCount}` : "1호선"}</span>
+          {(busCount ?? 0) > 0 && subwayCount > 0 && (
+            <span
+              className={
+                openTab === "traffic"
+                  ? "hidden text-[length:var(--text-xs)] opacity-85 sm:inline"
+                  : "hidden text-[length:var(--text-xs)] text-[#0052a4] sm:inline"
+              }
+            >
+              · 1호선
+            </span>
+          )}
         </Item>
       )}
 
