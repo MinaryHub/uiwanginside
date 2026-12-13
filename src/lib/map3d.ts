@@ -256,7 +256,7 @@ export const PUBLIC_LAYERS: PublicLayerMeta[] = [
     emoji: "🚌",
     color: "#1c7ed6",
     source: "GBIS·TAGO·서울",
-    desc: "실시간 버스·정류소·의왕역 1호선",
+    desc: "실시간 3D 버스·6량 1호선 전동차·정류소",
   },
   {
     id: "medical",
@@ -301,7 +301,7 @@ export const DEFAULT_LAYERS_3D: PublicLayerState = {
   terrain: true,
   dong3d: false,
   traffic: true,
-  transit: false,
+  transit: true,
   medical: false,
   ev: false,
   factories: false,

@@ -16,7 +16,21 @@ import { DONG_BOUNDARIES } from "@/lib/dong-boundaries";
 import { DONG_POPULATION, density as calcDensity } from "@/lib/population";
 import { dongFor } from "@/lib/geo";
 import { LEVEL_COLOR, type TrafficSegment } from "@/lib/traffic";
-import { planRun, walk, type LatLng, type PathRun } from "@/lib/busPath";
+import {
+  bearingDeg,
+  planRun,
+  snapWithHeading,
+  walkWithHeading,
+  type LatLng,
+  type PathRun,
+} from "@/lib/busPath";
+import {
+  appendBus3D,
+  appendSubwayTrains3D,
+  buildLine1StationsGeoJSON,
+  buildLine1TrackGeoJSON,
+  type Vehicle3DBatch,
+} from "@/lib/transit3d";
 import { industryGroup } from "@/lib/factories";
 import { UIWANG_STATION } from "@/lib/subway";
 import {
@@ -280,33 +294,6 @@ function interpolateHex(hexLow: string, hexHigh: string, t: number): string {
   return `#${[r, g, b].map((v) => v.toString(16).padStart(2, "0")).join("")}`;
 }
 
-function createBusMarkerEl(
-  routeName: string,
-  b: BusPositionsPayload["positions"][number],
-): HTMLDivElement {
-  const bg =
-    b.crowded === 4 || b.crowded === 3 ? "#e03131" : b.crowded === 2 ? "#e8590c" : "#1c7ed6";
-  const el = document.createElement("div");
-  el.style.cssText = `
-    display:flex;align-items:center;gap:4px;
-    padding:2px 7px 2px 5px;border-radius:999px;
-    background:${bg};color:#fff;border:2px solid #23201c;cursor:pointer;
-    box-shadow:2px 2px 0 #23201c;
-    font-size:11px;font-weight:800;white-space:nowrap;letter-spacing:-.02em;
-    font-family:Pretendard,-apple-system,"Apple SD Gothic Neo",sans-serif;`;
-  el.title = [routeName, b.nodeName, b.lowPlate ? "저상" : ""].filter(Boolean).join(" · ");
-
-  const icon = document.createElement("span");
-  icon.textContent = "🚍";
-  icon.style.fontSize = "10px";
-
-  const label = document.createElement("span");
-  label.textContent = routeName;
-
-  el.append(icon, label);
-  return el;
-}
-
 function createSubwayBadgeEl(subway: SubwayPayload | null): HTMLDivElement {
   const el = document.createElement("div");
   const upFirst = subway?.up?.[0];
@@ -464,7 +451,7 @@ export default function Map3D(props: Map3DProps) {
     sheetRef.current = sheetOpen;
   });
 
-  // DOM 마커 참조 (실시간 버스, 의왕역 1호선, 내 위치, 랜드마크, 응급실)
+  // DOM 마커 참조 (의왕역 1호선, 내 위치, 랜드마크, 응급실) — 버스·1호선 열차는 WebGL 3D 입체 모델로 렌더
   const meMarkerRef = useRef<MlMarker | null>(null);
   const subwayMarkerRef = useRef<MlMarker | null>(null);
   const landmarkMarkersRef = useRef<MlMarker[]>([]);
@@ -473,22 +460,26 @@ export default function Map3D(props: Map3DProps) {
     new Map<
       string,
       {
-        marker: MlMarker;
         routeId: string;
         routeName: string;
+        crowded: number | null;
+        lowPlate: boolean;
+        nodeName: string;
         from: LatLng;
         to: LatLng;
         shown: LatLng;
+        heading: number;
         at: number;
         dur: number;
         gap: number | null;
         done: boolean;
         run: PathRun | null;
-        sig: string;
       }
     >(),
   );
   const busRafRef = useRef<number | null>(null);
+  const lastVehicleDrawRef = useRef<number>(0);
+  const renderVehiclesRef = useRef<(() => void) | null>(null);
   const [mapReady, setMapReady] = useState(false);
 
   // ── 1. MapLibre GL 초기화 ──────────────────────────────────────────
@@ -560,6 +551,12 @@ export default function Map3D(props: Map3DProps) {
           map.addSource("hover-building-src", { type: "geojson", data: emptyFC() });
           map.addSource("traffic-src", { type: "geojson", data: emptyFC() });
           map.addSource("tracked-route-src", { type: "geojson", data: emptyFC() });
+          map.addSource("line1-track-src", { type: "geojson", data: buildLine1TrackGeoJSON() });
+          map.addSource("line1-stations-src", { type: "geojson", data: buildLine1StationsGeoJSON() });
+          map.addSource("bus-routes-src", { type: "geojson", data: emptyFC() });
+          map.addSource("vehicles-shadow-src", { type: "geojson", data: emptyFC() });
+          map.addSource("vehicles-3d-src", { type: "geojson", data: emptyFC() });
+          map.addSource("vehicles-labels-src", { type: "geojson", data: emptyFC() });
           map.addSource("stops-src", { type: "geojson", data: emptyFC() });
           map.addSource("incidents-src", { type: "geojson", data: emptyFC() });
           map.addSource("cctv-src", { type: "geojson", data: emptyFC() });
@@ -851,6 +848,75 @@ export default function Map3D(props: Map3DProps) {
             beforeBuildings,
           );
 
+          // ── 수도권 1호선(경부선) 실측 선로 및 실시간 운행 버스 노선 ──
+          const initTransitVis = latestRef.current.activeLayers.transit ? "visible" : "none";
+          map.addLayer(
+            {
+              id: "line1-track-casing",
+              type: "line",
+              source: "line1-track-src",
+              layout: {
+                visibility: initTransitVis,
+                "line-cap": "round",
+                "line-join": "round",
+              },
+              paint: {
+                "line-color": "#ffffff",
+                "line-width": ["interpolate", ["linear"], ["zoom"], 11, 5.5, 16, 11],
+                "line-opacity": 0.85,
+              },
+            },
+            beforeBuildings,
+          );
+          map.addLayer(
+            {
+              id: "line1-track-line",
+              type: "line",
+              source: "line1-track-src",
+              layout: {
+                visibility: initTransitVis,
+                "line-cap": "round",
+                "line-join": "round",
+              },
+              paint: {
+                "line-color": "#0052a4",
+                "line-width": ["interpolate", ["linear"], ["zoom"], 11, 3.2, 16, 6.8],
+                "line-opacity": 0.92,
+              },
+            },
+            beforeBuildings,
+          );
+          map.addLayer(
+            {
+              id: "bus-routes-line",
+              type: "line",
+              source: "bus-routes-src",
+              layout: {
+                visibility: initTransitVis,
+                "line-cap": "round",
+                "line-join": "round",
+              },
+              paint: {
+                "line-color": "#1c7ed6",
+                "line-width": ["interpolate", ["linear"], ["zoom"], 12, 1.8, 16, 3.4],
+                "line-opacity": 0.36,
+              },
+            },
+            beforeBuildings,
+          );
+          map.addLayer(
+            {
+              id: "vehicles-shadow",
+              type: "fill",
+              source: "vehicles-shadow-src",
+              paint: {
+                "fill-color": "#0f172a",
+                "fill-opacity": 0.34,
+              },
+            },
+            beforeBuildings,
+          );
+
           // ── 제조업·공장 GPU 클러스터 ──
           map.addLayer({
             id: "factories-clusters",
@@ -1109,7 +1175,7 @@ export default function Map3D(props: Map3DProps) {
             source: "stops-src",
             minzoom: 14.4,
             layout: {
-              "text-field": ["concat", "🚏 ", ["get", "name"]],
+              "text-field": ["get", "name"],
               "text-size": 11,
               "text-offset": [0, 1.3],
               "text-anchor": "top",
@@ -1207,8 +1273,76 @@ export default function Map3D(props: Map3DProps) {
             paint: { "text-color": "#ffffff" },
           });
 
-          // ── 통합 클릭 핸들러 (상위 공공데이터 마커 우선 → 클러스터 → 3D 건물 → 행정동) ──
+          // ── 수도권 1호선 역 노드 (군포·당정·의왕·성균관대) ──
+          map.addLayer({
+            id: "line1-stations-dots",
+            type: "circle",
+            source: "line1-stations-src",
+            layout: { visibility: initTransitVis },
+            paint: {
+              "circle-color": "#ffffff",
+              "circle-radius": ["case", ["get", "isUiwang"], 7.5, 5],
+              "circle-stroke-width": ["case", ["get", "isUiwang"], 3.5, 2.5],
+              "circle-stroke-color": "#0052a4",
+            },
+          });
+          map.addLayer({
+            id: "line1-stations-labels",
+            type: "symbol",
+            source: "line1-stations-src",
+            layout: {
+              visibility: initTransitVis,
+              "text-field": ["get", "name"],
+              "text-size": ["case", ["get", "isUiwang"], 12, 10.5],
+              "text-offset": [0, 1.35],
+              "text-anchor": "top",
+              "text-font": ["Noto Sans Regular"],
+            },
+            paint: {
+              "text-color": "#003974",
+              "text-halo-color": "rgba(255,255,255,0.96)",
+              "text-halo-width": 2.2,
+            },
+          });
+
+          // ── 실시간 3D 입체 버스 · 6량 편성 1호선 전동차 ──
+          map.addLayer({
+            id: "vehicles-3d",
+            type: "fill-extrusion",
+            source: "vehicles-3d-src",
+            paint: {
+              "fill-extrusion-color": ["get", "color"],
+              "fill-extrusion-base": ["get", "base"],
+              "fill-extrusion-height": ["get", "height"],
+              "fill-extrusion-vertical-gradient": true,
+              "fill-extrusion-opacity": 0.98,
+            },
+          });
+          map.addLayer({
+            id: "vehicles-labels",
+            type: "symbol",
+            source: "vehicles-labels-src",
+            layout: {
+              "text-field": ["get", "label"],
+              "text-font": ["Noto Sans Regular"],
+              "text-size": 11.5,
+              "text-offset": [0, -1.75],
+              "text-anchor": "bottom",
+              "text-padding": 2,
+              "text-allow-overlap": true,
+            },
+            paint: {
+              "text-color": "#ffffff",
+              "text-halo-color": ["coalesce", ["get", "bg"], "#1e293b"],
+              "text-halo-width": 2.6,
+            },
+          });
+
+          // ── 통합 클릭 핸들러 (실시간 3D 차량 → 공공데이터 마커 → 클러스터 → 3D 건물 → 행정동) ──
           const interactiveLayers = [
+            "vehicles-3d",
+            "vehicles-labels",
+            "line1-stations-dots",
             "incidents-points",
             "cctv-points",
             "places-points",
@@ -1288,6 +1422,19 @@ export default function Map3D(props: Map3DProps) {
             const top = hits[0];
             const lid = top.layer.id;
             const propsObj = (top.properties ?? {}) as Record<string, unknown>;
+
+            if (lid === "vehicles-3d" || lid === "vehicles-labels") {
+              if (propsObj.kind === "bus" && typeof propsObj.routeId === "string") {
+                p.onSelectBus?.(propsObj.routeId, String(propsObj.routeName ?? ""));
+              } else if (propsObj.kind === "subway") {
+                p.onSelectSubway?.();
+              }
+              return;
+            }
+            if (lid === "line1-stations-dots") {
+              p.onSelectSubway?.();
+              return;
+            }
 
             if (lid === "incidents-points") {
               const found = p.incidents.find((x) => x.id === propsObj.id);
@@ -1440,6 +1587,9 @@ export default function Map3D(props: Map3DProps) {
             reportBounds();
             reportPose();
           });
+          map.on("zoomend", () => {
+            renderVehiclesRef.current?.();
+          });
           map.on("rotate", reportPose);
           map.on("pitch", reportPose);
 
@@ -1470,11 +1620,12 @@ export default function Map3D(props: Map3DProps) {
       cancelled = true;
       readyRef.current = false;
       if (busRafRef.current != null) cancelAnimationFrame(busRafRef.current);
+      busRafRef.current = null;
+      renderVehiclesRef.current = null;
       meMarkerRef.current?.remove();
       subwayMarkerRef.current?.remove();
       for (const m of landmarkMarkersRef.current) m.remove();
       for (const m of emergencyMarkersRef.current) m.remove();
-      for (const b of busMarks.values()) b.marker.remove();
       busMarks.clear();
       map?.remove();
       mapRef.current = null;
@@ -1950,14 +2101,50 @@ export default function Map3D(props: Map3DProps) {
     }
   };
 
-  // ── 4. 실시간 버스 부드러운 60fps 주행 애니메이션 ────────────────
-  const syncBuses = () => {
+  // ── 4. 실시간 3D 버스 · 6량 1호선 전동차 실경로 주행 엔진 ────────
+  const syncTransit3D = () => {
     const map = mapRef.current;
     if (!map || !readyRef.current) return;
     const p = latestRef.current;
     const marks = busMarksRef.current;
     const keep = new Set<string>();
     const now = performance.now();
+
+    const transitVis = p.activeLayers.transit ? "visible" : "none";
+    for (const lid of [
+      "line1-track-casing",
+      "line1-track-line",
+      "bus-routes-line",
+      "line1-stations-dots",
+      "line1-stations-labels",
+    ]) {
+      if (map.getLayer(lid)) map.setLayoutProperty(lid, "visibility", transitVis);
+    }
+
+    const setSrc = (id: string, data: GeoJSON.FeatureCollection) => {
+      const src = map.getSource(id) as GeoJSONSource | undefined;
+      if (src) src.setData(data);
+    };
+
+    // 실시간 운행 노선의 실제 도로 폴리라인 표시
+    setSrc(
+      "bus-routes-src",
+      p.activeLayers.transit
+        ? {
+            type: "FeatureCollection",
+            features: Object.entries(p.busPaths)
+              .filter(([, coords]) => coords.length >= 2)
+              .map(([routeId, coords]) => ({
+                type: "Feature",
+                properties: { routeId },
+                geometry: {
+                  type: "LineString",
+                  coordinates: coords.map(([lat, lng]) => [lng, lat]),
+                },
+              })),
+          }
+        : emptyFC(),
+    );
 
     if (p.activeLayers.transit) {
       for (const route of p.busPositions) {
@@ -1966,45 +2153,33 @@ export default function Map3D(props: Map3DProps) {
           const key = `${route.routeId}:${b.vehicleNo || `${b.lat.toFixed(4)},${b.lng.toFixed(4)}`}`;
           keep.add(key);
           const to: LatLng = [b.lat, b.lng];
-          const sig = `${route.routeName}|${b.crowded ?? ""}|${b.lowPlate ? 1 : 0}`;
           const prev = marks.get(key);
 
           if (!prev) {
-            const el = createBusMarkerEl(route.routeName, b);
-            el.addEventListener("click", (ev) => {
-              ev.stopPropagation();
-              latestRef.current.onSelectBus?.(route.routeId, route.routeName);
-            });
-            const marker = new maplibregl.Marker({ element: el, anchor: "center" })
-              .setLngLat([b.lng, b.lat])
-              .addTo(map);
+            const snapped = path && path.length >= 2 ? snapWithHeading(path, to) : null;
+            const startPos = snapped ? snapped.pos : to;
             marks.set(key, {
-              marker,
               routeId: route.routeId,
               routeName: route.routeName,
-              from: to,
-              to,
-              shown: to,
+              crowded: b.crowded ?? null,
+              lowPlate: Boolean(b.lowPlate),
+              nodeName: b.nodeName ?? "",
+              from: startPos,
+              to: startPos,
+              shown: startPos,
+              heading: snapped ? snapped.heading : 0,
               at: now,
               dur: BUS_TWEEN_DEFAULT_MS,
               gap: null,
               done: true,
               run: null,
-              sig,
             });
           } else {
-            if (prev.sig !== sig) {
-              const nextEl = createBusMarkerEl(route.routeName, b);
-              nextEl.addEventListener("click", (ev) => {
-                ev.stopPropagation();
-                latestRef.current.onSelectBus?.(route.routeId, route.routeName);
-              });
-              prev.marker.remove();
-              prev.marker = new maplibregl.Marker({ element: nextEl, anchor: "center" })
-                .setLngLat([prev.shown[1], prev.shown[0]])
-                .addTo(map);
-              prev.sig = sig;
-            }
+            prev.routeName = route.routeName;
+            prev.crowded = b.crowded ?? null;
+            prev.lowPlate = Boolean(b.lowPlate);
+            prev.nodeName = b.nodeName ?? "";
+
             const moved = Math.hypot(to[0] - prev.to[0], to[1] - prev.to[1]) > 0.00008;
             if (moved) {
               const dt = now - prev.at;
@@ -2023,40 +2198,128 @@ export default function Map3D(props: Map3DProps) {
                 Math.min(BUS_TWEEN_MAX_MS, gap ?? BUS_TWEEN_DEFAULT_MS),
               );
               prev.run = path && path.length >= 2 ? planRun(path, prev.from, to) : null;
+              if (!prev.run) {
+                prev.heading = bearingDeg(prev.from, to);
+              }
               prev.done = false;
+            } else if (prev.done && path && path.length >= 2) {
+              // 노선 경로가 뒤늦게 도착한 경우에도 정차 중인 버스를 실제 도로 접선 방향에 정렬
+              const snapped = snapWithHeading(path, prev.shown);
+              if (snapped) {
+                prev.shown = snapped.pos;
+                prev.heading = snapped.heading;
+              }
             }
           }
         }
       }
     }
 
-    for (const [k, item] of marks.entries()) {
+    for (const k of marks.keys()) {
       if (!keep.has(k)) {
-        item.marker.remove();
         marks.delete(k);
       }
     }
 
-    // 이동 중인 버스가 있으면 RAF 루프 시작
-    if (busRafRef.current == null && marks.size > 0) {
-      const tick = (t: number) => {
-        let moving = false;
-        for (const item of marks.values()) {
-          if (item.done) continue;
-          const u = Math.min(1, (t - item.at) / item.dur);
-          const eased = busEase(u);
-          const pos: LatLng = item.run
-            ? walk(item.run, eased)
-            : [
+    const renderVehiclesFrame = (perfNow: number): boolean => {
+      const m = mapRef.current;
+      if (!m || !readyRef.current) return false;
+      const cur = latestRef.current;
+      const batch: Vehicle3DBatch = { shadows: [], extrusions: [], labels: [] };
+      let anyBusMoving = false;
+
+      if (cur.activeLayers.transit) {
+        const z = m.getZoom();
+        const zoomScale = Math.max(0.95, Math.min(3.8, Math.pow(2, 15.6 - z) * 0.95));
+
+        for (const [key, item] of marks.entries()) {
+          if (!item.done) {
+            const u = Math.min(1, (perfNow - item.at) / item.dur);
+            const eased = busEase(u);
+            if (item.run) {
+              const step = walkWithHeading(item.run, eased);
+              item.shown = step.pos;
+              item.heading = step.heading;
+            } else {
+              const pos: LatLng = [
                 item.from[0] + (item.to[0] - item.from[0]) * eased,
                 item.from[1] + (item.to[1] - item.from[1]) * eased,
               ];
-          item.shown = pos;
-          item.marker.setLngLat([pos[1], pos[0]]);
-          if (u >= 1) item.done = true;
-          else moving = true;
+              item.heading = bearingDeg(item.from, item.to);
+              item.shown = pos;
+            }
+            if (u >= 1) item.done = true;
+            else anyBusMoving = true;
+          }
+
+          appendBus3D(
+            batch,
+            {
+              key,
+              routeId: item.routeId,
+              routeName: item.routeName,
+              lat: item.shown[0],
+              lng: item.shown[1],
+              heading: item.heading,
+              crowded: item.crowded,
+              lowPlate: item.lowPlate,
+              nodeName: item.nodeName,
+            },
+            zoomScale,
+          );
         }
-        busRafRef.current = moving ? requestAnimationFrame(tick) : null;
+
+        appendSubwayTrains3D(batch, cur.subway, Date.now(), zoomScale);
+      }
+
+      const shadowSrc = m.getSource("vehicles-shadow-src") as GeoJSONSource | undefined;
+      const extrudeSrc = m.getSource("vehicles-3d-src") as GeoJSONSource | undefined;
+      const labelSrc = m.getSource("vehicles-labels-src") as GeoJSONSource | undefined;
+      if (shadowSrc) shadowSrc.setData({ type: "FeatureCollection", features: batch.shadows });
+      if (extrudeSrc) extrudeSrc.setData({ type: "FeatureCollection", features: batch.extrusions });
+      if (labelSrc) labelSrc.setData({ type: "FeatureCollection", features: batch.labels });
+
+      return anyBusMoving;
+    };
+
+    renderVehiclesRef.current = () => {
+      renderVehiclesFrame(performance.now());
+    };
+
+    // 즉시 1프레임 갱신
+    const initiallyMoving = renderVehiclesFrame(now);
+    lastVehicleDrawRef.current = now;
+
+    const hasLiveSubway = Boolean(
+      p.activeLayers.transit && p.subway && (p.subway.up.length > 0 || p.subway.down.length > 0),
+    );
+
+    if (!p.activeLayers.transit || (!initiallyMoving && !hasLiveSubway)) {
+      if (busRafRef.current != null) {
+        cancelAnimationFrame(busRafRef.current);
+        busRafRef.current = null;
+      }
+      return;
+    }
+
+    // 이동 중인 3D 버스 또는 실시간 1호선 전동차가 있으면 30fps GPU 애니메이션 루프 가동
+    if (busRafRef.current == null) {
+      const tick = (t: number) => {
+        const cur = latestRef.current;
+        if (!cur.activeLayers.transit || !readyRef.current) {
+          busRafRef.current = null;
+          return;
+        }
+        const subwayActive = Boolean(
+          cur.subway && (cur.subway.up.length > 0 || cur.subway.down.length > 0),
+        );
+        if (t - lastVehicleDrawRef.current < 33) {
+          busRafRef.current = requestAnimationFrame(tick);
+          return;
+        }
+        lastVehicleDrawRef.current = t;
+        const stillMoving = renderVehiclesFrame(t);
+        busRafRef.current = stillMoving || subwayActive ? requestAnimationFrame(tick) : null;
       };
       busRafRef.current = requestAnimationFrame(tick);
     }
@@ -2108,11 +2371,11 @@ export default function Map3D(props: Map3DProps) {
     pickedBuilding,
   ]);
 
-  // 실시간 버스 위치·경로 갱신 반영
+  // 실시간 3D 버스 · 1호선 전동차 위치·경로 갱신 반영
   useEffect(() => {
     if (!mapReady) return;
-    syncBuses();
-  }, [mapReady, busPositions, busPaths, activeLayers.transit]);
+    syncTransit3D();
+  }, [mapReady, busPositions, busPaths, subway, activeLayers.transit]);
 
   // ── 5. 외부 카메라 이동 명령 동기화 (center / level / fitBounds / focusTarget / preset / angle) ──
   const viewPadding = () => ({

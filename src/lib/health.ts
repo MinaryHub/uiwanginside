@@ -15,6 +15,7 @@ import { fetchUiwangShelters } from "./shelters";
 import { fetchUiwangLibraries } from "./libraries";
 import { fetchUiwangSubway } from "./subway";
 import { fetchLocalCurrency } from "./localCurrency";
+import { fetchWithSharedCache } from "./sharedCache";
 
 /**
  * 각 외부 API 를 실제로 1회씩 호출해 키 상태를 진단한다.
@@ -748,12 +749,21 @@ export function resolvePublicOrigin(headersLike: Headers, fallbackUrl?: string):
 }
 
 export async function runHealthChecks(origin: string, bypassCache = false): Promise<HealthReport> {
-  const key = origin;
   if (!bypassCache) {
-    const hit = healthCache.get(key);
-    if (hit) return hit;
+    const cached = await fetchWithSharedCache<HealthReport>({
+      key: `health:v1:${origin}`,
+      ttlMs: 90_000,
+      staleMaxMs: 10 * 60_000,
+      failCooldownMs: 30_000,
+      fetcher: async () => ({ value: await executeHealthChecks(origin) }),
+    });
+    return cached.value;
   }
+  return executeHealthChecks(origin);
+}
 
+async function executeHealthChecks(origin: string): Promise<HealthReport> {
+  const key = origin;
   return healthInFlight(key, async () => {
     const [
       kakaoJs,

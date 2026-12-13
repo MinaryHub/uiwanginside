@@ -132,3 +132,65 @@ export function walk(run: PathRun, ratio: number): LatLng {
   }
   return step(end) ?? end;
 }
+
+/** 두 좌표 사이의 진행 방위각 (도, 북=0° 시계방향 0~360) */
+export function bearingDeg(a: LatLng, b: LatLng): number {
+  const dx = (b[1] - a[1]) * 88_650;
+  const dy = (b[0] - a[0]) * 111_132;
+  if (Math.hypot(dx, dy) < 0.01) return 0;
+  return ((Math.atan2(dx, dy) * 180) / Math.PI + 360) % 360;
+}
+
+/** 구간의 진행률(0~1)에 해당하는 좌표와 현재 도로 선분의 정확한 접선 방위각 */
+export function walkWithHeading(run: PathRun, ratio: number): { pos: LatLng; heading: number } {
+  const r = Math.max(0, Math.min(1, ratio));
+  const start = at(run.path, run.from);
+  const end = at(run.path, run.to);
+
+  if (run.from.seg === run.to.seg || run.length <= 0) {
+    const pos: LatLng = [start[0] + (end[0] - start[0]) * r, start[1] + (end[1] - start[1]) * r];
+    const segA = run.path[run.from.seg];
+    const segB = run.path[run.from.seg + 1] ?? end;
+    const h = mx(start, end) > 0.5 ? bearingDeg(start, end) : bearingDeg(segA, segB);
+    return { pos, heading: h };
+  }
+
+  const want = run.length * r;
+  let acc = 0;
+  let cur = start;
+
+  for (let i = run.from.seg + 1; i <= run.to.seg; i++) {
+    const next = run.path[i];
+    const d = mx(cur, next);
+    if (acc + d >= want) {
+      const t = d === 0 ? 0 : (want - acc) / d;
+      const pos: LatLng = [cur[0] + (next[0] - cur[0]) * t, cur[1] + (next[1] - cur[1]) * t];
+      return { pos, heading: bearingDeg(cur, next) };
+    }
+    acc += d;
+    cur = next;
+  }
+
+  const d = mx(cur, end);
+  const t = d === 0 ? 1 : Math.min(1, (want - acc) / d);
+  const pos: LatLng = [cur[0] + (end[0] - cur[0]) * t, cur[1] + (end[1] - cur[1]) * t];
+  const fallbackA = run.path[run.to.seg];
+  const fallbackB = run.path[run.to.seg + 1] ?? end;
+  return {
+    pos,
+    heading: d > 0.5 ? bearingDeg(cur, end) : bearingDeg(fallbackA, fallbackB),
+  };
+}
+
+/** 버스가 처음 나타났을 때도 실제 도로 노선 위에 붙이고 도로 방향을 바로 정렬한다 */
+export function snapWithHeading(
+  path: LatLng[],
+  p: LatLng,
+): { pos: LatLng; heading: number } | null {
+  const anchor = snap(path, p);
+  if (!anchor || anchor.off > MAX_OFF) return null;
+  const pos = at(path, anchor);
+  const segA = path[anchor.seg];
+  const segB = path[anchor.seg + 1];
+  return { pos, heading: bearingDeg(segA, segB) };
+}

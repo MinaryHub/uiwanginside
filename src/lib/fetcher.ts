@@ -219,3 +219,59 @@ export async function swrFetcher<T>(url: string): Promise<ApiEnvelope<T>> {
 export function nowISO() {
   return new Date().toISOString();
 }
+
+/**
+ * 상류 API 팬아웃 동시성을 제한한다.
+ * 정류소 6곳·노선 8개를 Promise.all 로 한꺼번에 두드리면 data.go.kr 초당 세션 제한(99)에
+ * 걸리기 쉽다. concurrency=3 정도로 나눠 호출하면 응답 시간은 비슷하면서 429/99를 크게 줄인다.
+ */
+export async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  concurrency: number,
+  fn: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  const limit = Math.max(1, Math.min(concurrency, items.length || 1));
+  const results = new Array<R>(items.length);
+  let cursor = 0;
+
+  async function worker() {
+    while (cursor < items.length) {
+      const idx = cursor++;
+      results[idx] = await fn(items[idx], idx);
+    }
+  }
+
+  await Promise.all(Array.from({ length: limit }, () => worker()));
+  return results;
+}
+
+/** 상류 API 호출량 초과(429 / data.go.kr 22·99 / 열린데이터 ERROR-337 등) 여부 판별 */
+export function isRateLimitError(e: unknown): boolean {
+  const m = e instanceof Error ? e.message : String(e ?? "");
+  return /429|Too Many Requests|LIMITED_NUMBER|일일.*초과|호출.*초과|가용한 세션|^22:|^99:|ERROR-337|QUOTA/i.test(
+    m,
+  );
+}
+
+/**
+ * 공급자(gbis, gg, seoul, data.go.kr, kakao, naver 등)별 전역 rate-limit 쿨다운.
+ * 한 키에서 호출량 초과가 감지되면 잠시 동안 같은 공급자로 가는 모든 요청이
+ * 즉시 stale 캐시를 돌려주도록 해 연쇄 호출 폭발을 차단한다.
+ */
+const providerCooldownUntil = new Map<string, number>();
+
+export function isProviderCoolingDown(provider: string): boolean {
+  const until = providerCooldownUntil.get(provider);
+  if (!until) return false;
+  if (Date.now() >= until) {
+    providerCooldownUntil.delete(provider);
+    return false;
+  }
+  return true;
+}
+
+export function markProviderRateLimited(provider: string, cooldownMs = 45_000): void {
+  const next = Date.now() + cooldownMs;
+  const cur = providerCooldownUntil.get(provider) ?? 0;
+  if (next > cur) providerCooldownUntil.set(provider, next);
+}

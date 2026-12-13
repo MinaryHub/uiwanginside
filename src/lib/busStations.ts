@@ -1,4 +1,5 @@
-import { timedFetch, createTtlCache, createInFlight } from "./fetcher";
+import { timedFetch } from "./fetcher";
+import { fetchWithSharedCache } from "./sharedCache";
 import { haversine } from "./geo";
 
 export { haversine };
@@ -35,10 +36,6 @@ interface RawRow {
   WGS84_LAT?: string | number;
   WGS84_LOGT?: string | number;
 }
-
-/** 정류소는 자주 바뀌지 않으므로 길게 캐시한다 */
-const cache = createTtlCache<BusStation[]>(24 * 3600_000, 2);
-const uiwangInFlight = createInFlight<BusStation[]>();
 
 const PAGE_SIZE = 1000;
 
@@ -89,16 +86,21 @@ async function fetchStations(
   return stations;
 }
 
-/** 의왕시 정류소 (약 389곳) */
+/** 의왕시 정류소 (약 389곳) — L1/L2 공용 캐시로 하루 1회만 경기데이터드림을 호출한다 */
 export async function fetchUiwangStations(key: string): Promise<BusStation[]> {
-  const hit = cache.get("uiwang");
-  if (hit) return hit;
-  return uiwangInFlight("uiwang", async () => {
-    const stations = await fetchStations(key, "의왕시");
-    if (stations.length === 0) throw new Error("의왕시 정류소 목록이 비어 있습니다");
-    cache.set("uiwang", stations);
-    return stations;
+  const cached = await fetchWithSharedCache<BusStation[]>({
+    key: "gg:stations:uiwang",
+    ttlMs: 24 * 3600_000,
+    staleMaxMs: 7 * 24 * 3600_000,
+    failCooldownMs: 60_000,
+    provider: "gg",
+    fetcher: async () => {
+      const stations = await fetchStations(key, "의왕시");
+      if (stations.length === 0) throw new Error("의왕시 정류소 목록이 비어 있습니다");
+      return { value: stations };
+    },
   });
+  return cached.value;
 }
 
 /**
@@ -106,41 +108,50 @@ export async function fetchUiwangStations(key: string): Promise<BusStation[]> {
  *
  * GBIS 버스위치 API 는 GPS 좌표 없이 stationId 만 준다. 지도에 찍으려면
  * 좌표가 필요한데, 경기데이터드림의 STATION_ID 필터는 동작하지 않아
- * (지정해도 무시되고 엉뚱한 첫 행을 돌려준다) 도시별로 받아 색인을 만든다.
- *
- * 의왕을 지나는 노선의 서울 구간 정류소는 여기에 없다. 그 구간 버스는
- * 위치를 표시하지 않는다 — 시민이 궁금한 건 우리 동네 근처 버스다.
+ * 도시별로 받아 색인을 만든다. L2 Neon 캐시에 저장해 콜드 스타트마다
+ * 6~12회씩 재호출되는 문제를 원천 차단한다.
  */
 const NEARBY_SIGUN = ["의왕시", "안양시", "군포시", "수원시", "과천시", "성남시"];
 
-const indexCache = createTtlCache<Map<string, BusStation>>(24 * 3600_000, 2);
-const indexInFlight = createInFlight<Map<string, BusStation>>();
+let memoIndexMap: { ref: Record<string, BusStation>; map: Map<string, BusStation> } | null = null;
 
 export async function fetchStationIndex(key: string): Promise<Map<string, BusStation>> {
-  const hit = indexCache.get("idx");
-  if (hit) return hit;
-
-  return indexInFlight("idx", async () => {
-    const index = new Map<string, BusStation>();
-    let failed = 0;
-    for (const sigun of NEARBY_SIGUN) {
-      try {
-        // 수원·성남 등은 1000건을 넘어 여러 쪽을 받는다
-        for (let page = 1; page <= 4; page++) {
-          const list = await fetchStations(key, sigun, page);
-          for (const st of list) index.set(st.stationId, st);
-          if (list.length < PAGE_SIZE) break;
+  const cached = await fetchWithSharedCache<Record<string, BusStation>>({
+    key: "gg:stations:index:v1",
+    ttlMs: 24 * 3600_000,
+    staleMaxMs: 7 * 24 * 3600_000,
+    failCooldownMs: 90_000,
+    provider: "gg",
+    fetcher: async () => {
+      const obj: Record<string, BusStation> = {};
+      let count = 0;
+      let failed = 0;
+      for (const sigun of NEARBY_SIGUN) {
+        try {
+          for (let page = 1; page <= 4; page++) {
+            const list = await fetchStations(key, sigun, page);
+            for (const st of list) {
+              obj[st.stationId] = st;
+              count++;
+            }
+            if (list.length < PAGE_SIZE) break;
+          }
+        } catch (e) {
+          failed++;
+          console.error("[busStations:index]", sigun, e);
         }
-      } catch (e) {
-        failed++;
-        console.error("[busStations:index]", sigun, e);
       }
-    }
-    if (index.size === 0) throw new Error("정류소 색인을 만들지 못했습니다");
-    // 일부 도시가 실패했으면 10분만 캐시해 복구 시 다시 채운다
-    indexCache.set("idx", index, failed > 0 ? 10 * 60_000 : undefined);
-    return index;
+      if (count === 0) throw new Error("정류소 색인을 만들지 못했습니다");
+      return { value: obj, customTtlMs: failed > 0 ? 15 * 60_000 : undefined };
+    },
   });
+
+  if (memoIndexMap && memoIndexMap.ref === cached.value) {
+    return memoIndexMap.map;
+  }
+  const map = new Map<string, BusStation>(Object.entries(cached.value));
+  memoIndexMap = { ref: cached.value, map };
+  return map;
 }
 
 /** 좌표에서 가까운 정류소 */
