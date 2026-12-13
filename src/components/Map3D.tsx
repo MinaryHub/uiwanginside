@@ -31,6 +31,7 @@ import {
   buildLine1TrackGeoJSON,
   type Vehicle3DBatch,
 } from "@/lib/transit3d";
+import { buildDataPillarsGeoJSON } from "@/lib/data3d";
 import { industryGroup } from "@/lib/factories";
 import { UIWANG_STATION } from "@/lib/subway";
 import {
@@ -481,6 +482,13 @@ export default function Map3D(props: Map3DProps) {
   const lastVehicleDrawRef = useRef<number>(0);
   const renderVehiclesRef = useRef<(() => void) | null>(null);
   const [mapReady, setMapReady] = useState(false);
+  const [hoverTip, setHoverTip] = useState<{
+    x: number;
+    y: number;
+    title: string;
+    subtitle?: string;
+    accent?: string;
+  } | null>(null);
 
   // ── 1. MapLibre GL 초기화 ──────────────────────────────────────────
   useEffect(() => {
@@ -530,6 +538,11 @@ export default function Map3D(props: Map3DProps) {
           }),
           "bottom-left",
         );
+        if (window.innerWidth < 640) {
+          const attribEl = containerRef.current?.querySelector(".maplibregl-ctrl-attrib");
+          attribEl?.classList.remove("maplibregl-compact-show");
+          attribEl?.removeAttribute("open");
+        }
 
         mlMap.on("load", () => {
           if (cancelled || !map) return;
@@ -557,6 +570,7 @@ export default function Map3D(props: Map3DProps) {
           map.addSource("vehicles-shadow-src", { type: "geojson", data: emptyFC() });
           map.addSource("vehicles-3d-src", { type: "geojson", data: emptyFC() });
           map.addSource("vehicles-labels-src", { type: "geojson", data: emptyFC() });
+          map.addSource("data-pillars-3d-src", { type: "geojson", data: emptyFC() });
           map.addSource("stops-src", { type: "geojson", data: emptyFC() });
           map.addSource("incidents-src", { type: "geojson", data: emptyFC() });
           map.addSource("cctv-src", { type: "geojson", data: emptyFC() });
@@ -729,6 +743,28 @@ export default function Map3D(props: Map3DProps) {
               "text-color": "#23201c",
               "text-halo-color": "rgba(255,255,255,0.96)",
               "text-halo-width": 2.4,
+            },
+          });
+
+          // ── 6개 행정동 상시 위치 라벨 (광역 줌에서 의왕 지명 직관 파악) ──
+          map.addLayer({
+            id: "dong-overview-labels",
+            type: "symbol",
+            source: "dong-labels-src",
+            minzoom: 10.5,
+            maxzoom: 14.3,
+            layout: {
+              visibility: latestRef.current.activeLayers.dong3d ? "none" : "visible",
+              "text-field": ["get", "name"],
+              "text-size": 12,
+              "text-font": ["Noto Sans Regular"],
+              "text-anchor": "center",
+            },
+            paint: {
+              "text-color": "#43382c",
+              "text-halo-color": "rgba(255,252,245,0.92)",
+              "text-halo-width": 2.2,
+              "text-opacity": 0.88,
             },
           });
 
@@ -945,8 +981,8 @@ export default function Map3D(props: Map3DProps) {
             source: "factories-src",
             filter: ["has", "point_count"],
             layout: {
-              "text-field": ["concat", "🏭 ", ["get", "point_count_abbreviated"]],
-              "text-size": 11,
+              "text-field": ["concat", "공장 ", ["get", "point_count_abbreviated"]],
+              "text-size": 10.5,
               "text-font": ["Noto Sans Regular"],
             },
             paint: { "text-color": "#ffffff" },
@@ -984,7 +1020,7 @@ export default function Map3D(props: Map3DProps) {
             source: "currency-src",
             filter: ["has", "point_count"],
             layout: {
-              "text-field": ["concat", "💳 ", ["get", "point_count_abbreviated"]],
+              "text-field": ["get", "point_count_abbreviated"],
               "text-size": 10.5,
               "text-font": ["Noto Sans Regular"],
             },
@@ -1021,7 +1057,7 @@ export default function Map3D(props: Map3DProps) {
             source: "shelters-src",
             minzoom: 14.3,
             layout: {
-              "text-field": ["concat", "🛡️ ", ["get", "name"]],
+              "text-field": ["get", "name"],
               "text-size": 11,
               "text-offset": [0, 1.35],
               "text-anchor": "top",
@@ -1051,7 +1087,7 @@ export default function Map3D(props: Map3DProps) {
             source: "libraries-src",
             minzoom: 13.0,
             layout: {
-              "text-field": ["concat", "📚 ", ["get", "name"]],
+              "text-field": ["get", "name"],
               "text-size": 11.5,
               "text-offset": [0, 1.35],
               "text-anchor": "top",
@@ -1071,7 +1107,7 @@ export default function Map3D(props: Map3DProps) {
             source: "ev-src",
             filter: ["has", "point_count"],
             paint: {
-              "circle-color": "#16a34a",
+              "circle-color": "#0891b2",
               "circle-radius": ["step", ["get", "point_count"], 15, 12, 19, 30, 23],
               "circle-stroke-width": 2,
               "circle-stroke-color": "#23201c",
@@ -1083,8 +1119,8 @@ export default function Map3D(props: Map3DProps) {
             source: "ev-src",
             filter: ["has", "point_count"],
             layout: {
-              "text-field": ["concat", "⚡", ["get", "point_count_abbreviated"]],
-              "text-size": 11,
+              "text-field": ["concat", "EV ", ["get", "point_count_abbreviated"]],
+              "text-size": 10.5,
               "text-font": ["Noto Sans Regular"],
             },
             paint: { "text-color": "#ffffff" },
@@ -1305,6 +1341,21 @@ export default function Map3D(props: Map3DProps) {
             },
           });
 
+          // ── 공공데이터 3D 입체 기둥·비콘 (충전 타워 · 의료 비콘 · 도서관/쉼터 타워) ──
+          map.addLayer({
+            id: "data-pillars-3d",
+            type: "fill-extrusion",
+            source: "data-pillars-3d-src",
+            minzoom: 12.2,
+            paint: {
+              "fill-extrusion-color": ["get", "color"],
+              "fill-extrusion-base": ["get", "base"],
+              "fill-extrusion-height": ["get", "height"],
+              "fill-extrusion-vertical-gradient": true,
+              "fill-extrusion-opacity": 0.94,
+            },
+          });
+
           // ── 실시간 3D 입체 버스 · 6량 편성 1호선 전동차 ──
           map.addLayer({
             id: "vehicles-3d",
@@ -1338,11 +1389,12 @@ export default function Map3D(props: Map3DProps) {
             },
           });
 
-          // ── 통합 클릭 핸들러 (실시간 3D 차량 → 공공데이터 마커 → 클러스터 → 3D 건물 → 행정동) ──
+          // ── 통합 클릭 핸들러 (실시간 3D 차량 → 3D 공공데이터 기둥 → 마커/클러스터 → 3D 건물 → 행정동) ──
           const interactiveLayers = [
             "vehicles-3d",
             "vehicles-labels",
             "line1-stations-dots",
+            "data-pillars-3d",
             "incidents-points",
             "cctv-points",
             "places-points",
@@ -1365,6 +1417,9 @@ export default function Map3D(props: Map3DProps) {
           let lastHoverId: string | number | null = null;
           let lastHoverCheck = 0;
 
+          map.on("mouseout", () => setHoverTip(null));
+          map.on("movestart", () => setHoverTip(null));
+
           map.on("mousemove", (e) => {
             if (!map) return;
             const nowMs = performance.now();
@@ -1377,9 +1432,9 @@ export default function Map3D(props: Map3DProps) {
 
             if (!finePointer) return;
             const hoverSrc = map.getSource("hover-building-src") as GeoJSONSource | undefined;
-            if (!hoverSrc) return;
             const top = hits[0];
             if (
+              hoverSrc &&
               top &&
               top.layer.id === "uiwang-buildings-3d" &&
               (top.geometry.type === "Polygon" || top.geometry.type === "MultiPolygon")
@@ -1406,14 +1461,123 @@ export default function Map3D(props: Map3DProps) {
                   ],
                 });
               }
-            } else if (lastHoverId !== null) {
+            } else if (hoverSrc && lastHoverId !== null) {
               lastHoverId = null;
               hoverSrc.setData(emptyFC());
+            }
+
+            // 데스크톱 즉각 호버 프리뷰 툴팁 (클릭 전에 핵심 수치를 바로 파악)
+            if (!top) {
+              setHoverTip(null);
+              return;
+            }
+            const lid = top.layer.id;
+            const propsObj = (top.properties ?? {}) as Record<string, unknown>;
+            const x = e.point.x;
+            const y = e.point.y;
+            if (lid === "data-pillars-3d") {
+              setHoverTip({
+                x,
+                y,
+                title: String(propsObj.name ?? ""),
+                subtitle: propsObj.subtitle ? String(propsObj.subtitle) : undefined,
+                accent: typeof propsObj.accent === "string" ? propsObj.accent : undefined,
+              });
+            } else if (lid === "vehicles-3d" || lid === "vehicles-labels") {
+              if (propsObj.kind === "bus") {
+                setHoverTip({
+                  x,
+                  y,
+                  title: `${String(propsObj.routeName ?? "")}번 버스`,
+                  subtitle: "클릭해 실시간 노선 경로 추적",
+                  accent: "#1c7ed6",
+                });
+              } else if (propsObj.kind === "subway") {
+                setHoverTip({
+                  x,
+                  y,
+                  title: `1호선 ${propsObj.direction === "up" ? "상행" : "하행"} 전동차`,
+                  subtitle: "클릭해 의왕역 실시간 도착 확인",
+                  accent: "#0052a4",
+                });
+              }
+            } else if (lid === "stops-points") {
+              setHoverTip({
+                x,
+                y,
+                title: String(propsObj.name ?? "버스 정류소"),
+                subtitle: "클릭해 실시간 도착 버스 보기",
+                accent: "#0284c7",
+              });
+            } else if (lid === "places-points" || lid === "libraries-points" || lid === "shelters-points" || lid === "medical-open-points" || lid === "currency-points" || lid === "factories-points") {
+              setHoverTip({
+                x,
+                y,
+                title: String(propsObj.name ?? ""),
+                subtitle: "클릭해 상세 정보 보기",
+                accent: typeof propsObj.color === "string" ? propsObj.color : "#c84600",
+              });
+            } else if (lid === "ev-points") {
+              const av = Number(propsObj.available ?? 0);
+              setHoverTip({
+                x,
+                y,
+                title: String(propsObj.name ?? "전기차 충전소"),
+                subtitle: av > 0 ? `지금 충전 가능 ${av}기` : "현재 전부 사용 중",
+                accent: av > 0 ? "#0891b2" : "#64748b",
+              });
+            } else if (lid === "cctv-points") {
+              setHoverTip({
+                x,
+                y,
+                title: String(propsObj.name ?? "고속도로 CCTV"),
+                subtitle: "클릭해 실시간 교통 영상 보기",
+                accent: "#1e293b",
+              });
+            } else if (lid === "incidents-points") {
+              setHoverTip({
+                x,
+                y,
+                title: String(propsObj.type ?? "도로 돌발상황"),
+                subtitle: "클릭해 상세 안내 확인",
+                accent: "#dc2626",
+              });
+            } else if (lid === "uiwang-buildings-3d") {
+              const rawH = Number(propsObj.render_height ?? propsObj.height);
+              const hM = Number.isFinite(rawH) && rawH > 0 ? Math.round(rawH) : 10;
+              const floors = Math.max(1, Math.round(hM / 3.1));
+              const bName =
+                typeof propsObj["name:ko"] === "string"
+                  ? propsObj["name:ko"]
+                  : typeof propsObj.name === "string"
+                    ? propsObj.name
+                    : `${dongFor(e.lngLat.lat, e.lngLat.lng) ?? "의왕시"} 건물`;
+              setHoverTip({
+                x,
+                y,
+                title: bName,
+                subtitle: `약 ${floors}층 (${hM}m) · 클릭해 상세 조회`,
+                accent: "#ea580c",
+              });
+            } else if (lid === "dong-3d-prism") {
+              const dName = String(propsObj.name ?? "");
+              const dVal = Number(propsObj.value ?? 0);
+              const meta = DONG_METRIC_META[latestRef.current.dong3dMetric];
+              setHoverTip({
+                x,
+                y,
+                title: dName,
+                subtitle: `${meta.label} ${dVal.toLocaleString("ko-KR")}${meta.unit}`,
+                accent: "#7c3aed",
+              });
+            } else {
+              setHoverTip(null);
             }
           });
 
           map.on("click", (e) => {
             if (!map) return;
+            setHoverTip(null);
             const p = latestRef.current;
             const existing = interactiveLayers.filter((id) => map!.getLayer(id));
             const hits = map.queryRenderedFeatures(e.point, { layers: existing });
@@ -1433,6 +1597,27 @@ export default function Map3D(props: Map3DProps) {
             }
             if (lid === "line1-stations-dots") {
               p.onSelectSubway?.();
+              return;
+            }
+            if (lid === "data-pillars-3d") {
+              const kind = String(propsObj.kind ?? "");
+              const id = String(propsObj.id ?? "");
+              if (kind === "ev") {
+                const found = p.evStations.find((x) => x.id === id);
+                if (found) p.onSelectEv?.(found);
+              } else if (kind === "medical") {
+                const found = p.medicalOpen.find((x) => x.id === id);
+                if (found) p.onSelectMedical?.(found);
+              } else if (kind === "emergency") {
+                const found = p.emergencyRooms.find((x) => x.id === id);
+                if (found) p.onSelectEmergency?.(found);
+              } else if (kind === "library") {
+                const found = p.libraries.find((x) => x.id === id);
+                if (found) p.onSelectLibrary?.(found);
+              } else if (kind === "shelter") {
+                const found = p.shelters.find((x) => x.id === id);
+                if (found) p.onSelectShelter?.(found);
+              }
               return;
             }
 
@@ -1741,12 +1926,12 @@ export default function Map3D(props: Map3DProps) {
       map.setPaintProperty(
         "uiwang-mood-veil",
         "fill-color",
-        moodSpec.id === "sunset" ? "#8c421d" : "#0b1324",
+        moodSpec.id === "sunset" ? "#d97742" : "#0b1324",
       );
       map.setPaintProperty(
         "uiwang-mood-veil",
         "fill-opacity",
-        moodSpec.id === "night" ? 0.62 : moodSpec.id === "sunset" ? 0.14 : 0,
+        moodSpec.id === "night" ? 0.58 : moodSpec.id === "sunset" ? 0.06 : 0,
       );
     }
     if (map.getLayer("uiwang-mask-fill")) {
@@ -1822,6 +2007,28 @@ export default function Map3D(props: Map3DProps) {
     const dongVis = p.activeLayers.dong3d ? "visible" : "none";
     if (map.getLayer("dong-3d-prism")) map.setLayoutProperty("dong-3d-prism", "visibility", dongVis);
     if (map.getLayer("dong-3d-label")) map.setLayoutProperty("dong-3d-label", "visibility", dongVis);
+    if (map.getLayer("dong-overview-labels")) {
+      map.setLayoutProperty(
+        "dong-overview-labels",
+        "visibility",
+        p.activeLayers.dong3d ? "none" : "visible",
+      );
+    }
+
+    // 3-1b) 전기차 충전 타워 · 진료중 병원/약국/응급실 비콘 · 도서관/쉼터 3D 입체 기둥
+    setSrc(
+      "data-pillars-3d-src",
+      buildDataPillarsGeoJSON({
+        evEnabled: p.activeLayers.ev,
+        evStations: p.evStations,
+        medicalEnabled: p.activeLayers.medical,
+        medicalOpen: p.medicalOpen,
+        emergencyRooms: p.emergencyRooms,
+        civicEnabled: p.activeLayers.civic,
+        libraries: p.libraries,
+        shelters: p.shelters,
+      }),
+    );
 
     // 3-2) 선택 해제 시 건물 하이라이트 비우기
     if (!p.pickedBuilding) {
@@ -2479,10 +2686,39 @@ export default function Map3D(props: Map3DProps) {
   }, [sheetOpen]);
 
   return (
-    <div
-      ref={containerRef}
-      className="h-full w-full"
-      aria-label="의왕시 3D 인터랙티브 지도"
-    />
+    <div className="relative h-full w-full">
+      <div
+        ref={containerRef}
+        className="h-full w-full"
+        aria-label="의왕시 3D 인터랙티브 지도"
+      />
+      {hoverTip && (
+        <div
+          aria-hidden
+          className="pointer-events-none absolute z-30 hidden max-w-[260px] -translate-x-1/2 -translate-y-full rounded-[var(--radius)] border-2 border-[var(--ink)] bg-[var(--glass)] px-2.5 py-1.5 shadow-[var(--shadow-sm)] sm:block"
+          style={{
+            left: Math.max(120, hoverTip.x),
+            top: Math.max(76, hoverTip.y - 14),
+          }}
+        >
+          <div className="flex items-center gap-1.5">
+            {hoverTip.accent && (
+              <span
+                className="h-2.5 w-2.5 shrink-0 rounded-full border border-black/20"
+                style={{ background: hoverTip.accent }}
+              />
+            )}
+            <p className="truncate text-[12px] font-extrabold leading-tight text-[var(--text)]">
+              {hoverTip.title}
+            </p>
+          </div>
+          {hoverTip.subtitle && (
+            <p className="mt-0.5 truncate text-[10.5px] font-semibold leading-tight text-[var(--text-muted)]">
+              {hoverTip.subtitle}
+            </p>
+          )}
+        </div>
+      )}
+    </div>
   );
 }

@@ -43,14 +43,14 @@ export default function QuickLayerBar({
 
   return (
     <div
-      className={`pointer-events-none absolute right-16 top-[calc(112px+env(safe-area-inset-top,0px))] z-20 flex flex-col gap-1.5 transition-[left] duration-200 sm:right-20 sm:top-[72px] ${
+      className={`pointer-events-none absolute right-2.5 top-[calc(94px+env(safe-area-inset-top,0px))] z-20 flex flex-col gap-1.5 transition-[left] duration-200 sm:right-20 sm:top-[72px] ${
         sheetOpen ? "left-2.5 sm:left-[424px]" : "left-2.5 sm:left-3"
       }`}
     >
       <div
         role="toolbar"
         aria-label="3D 공공데이터 레이어 빠른 전환"
-        className="no-scrollbar pointer-events-auto flex items-center gap-1.5 overflow-x-auto py-0.5 pr-2"
+        className="no-scrollbar scroll-fade-r pointer-events-auto flex items-center gap-1.5 overflow-x-auto py-0.5 pr-6 sm:pr-2"
       >
         {PUBLIC_LAYERS.map((layer) => {
           const on = layers[layer.id];
@@ -62,19 +62,19 @@ export default function QuickLayerBar({
               onClick={() => onToggleLayer(layer.id)}
               aria-pressed={on}
               title={`${layer.label} · ${layer.desc} (${layer.source})`}
-              className="press flex h-9 shrink-0 items-center gap-1.5 rounded-[var(--radius-full)] border-2 px-2.5 text-[12px] font-extrabold shadow-[var(--shadow-sm)] transition-colors"
+              className="press flex h-8 shrink-0 items-center gap-1 rounded-[var(--radius-full)] border-2 px-2.5 text-[11.5px] font-extrabold shadow-[var(--shadow-sm)] transition-colors sm:h-9 sm:gap-1.5 sm:text-[12px]"
               style={{
                 borderColor: on ? "var(--ink)" : "var(--frame)",
                 background: on ? layer.color : "var(--glass)",
                 color: on ? "#ffffff" : "var(--text)",
               }}
             >
-              <span aria-hidden className="text-[13px] leading-none">
+              <span aria-hidden className="text-[12.5px] leading-none sm:text-[13px]">
                 {layer.emoji}
               </span>
               <span>{layer.shortLabel}</span>
               {on && cnt != null && cnt > 0 && (
-                <span className="tnum rounded-full bg-black/22 px-1.5 py-0.5 text-[10.5px] font-extrabold leading-none">
+                <span className="tnum rounded-full bg-black/22 px-1.5 py-0.5 text-[10px] font-extrabold leading-none sm:text-[10.5px]">
                   {cnt.toLocaleString("ko-KR")}
                 </span>
               )}
