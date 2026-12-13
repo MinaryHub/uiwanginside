@@ -1078,9 +1078,9 @@ function DashboardInner({ appKey }: { appKey?: string }) {
       ? [...narrowed, pinned]
       : narrowed;
   }, [basePlaces, pinned, only, mode, industryFilter]);
-  const showTrafficLayer = !!def?.layers.traffic || (is3d && effectiveLayers.traffic);
+  const showTrafficLayer = !!def?.layers.traffic || effectiveLayers.traffic;
   const showCctvLayer = !!def?.layers.cctv || effectiveLayers.traffic;
-  const showIncidentsLayer = !!def?.layers.incidents || (is3d && effectiveLayers.traffic);
+  const showIncidentsLayer = !!def?.layers.incidents || effectiveLayers.traffic;
 
   const mapIncidents = showIncidentsLayer
     ? (traffic.data?.data.incidents ?? NO_INCIDENTS)
@@ -1350,6 +1350,11 @@ function DashboardInner({ appKey }: { appKey?: string }) {
             isLoading={traffic.isLoading}
             error={traffic.error}
             onSelectIncident={selectIncident}
+            onFocusCorridor={(lat, lng, spanM) => {
+              setLayers3d((prev) => (prev.traffic ? prev : { ...prev, traffic: true }));
+              focus(lat, lng, spanM ?? 1400);
+              revealMap();
+            }}
           />
         );
       case "ev":
@@ -1628,6 +1633,7 @@ function DashboardInner({ appKey }: { appKey?: string }) {
             showBoundary
             activeDong={activeDong}
             trafficSegments={trafficSegments}
+            showTrafficOverlay={showTrafficLayer}
             me={me && me.inUiwang ? { lat: me.lat, lng: me.lng } : null}
             cctvs={mapCctvs}
             onSelectCctv={selectCctv}
@@ -1980,14 +1986,14 @@ function DashboardInner({ appKey }: { appKey?: string }) {
         <Map3DLegend
           layers={effectiveLayers}
           dongMetric={dong3dMetric}
-          hasTraffic={trafficSegments.length > 0}
+          hasTraffic={showTrafficLayer}
         />
       )}
 
       {/* 보조 2D 모드 전용 도로 소통 범례 */}
-      {!is3d && trafficSegments.length > 0 && !bottomCard && !sheetOpen && (
+      {!is3d && showTrafficLayer && !bottomCard && !sheetOpen && (
         <div className="glass absolute bottom-[calc(var(--dock-h)+8px)] left-3 z-10 rounded-[var(--radius-lg)] px-3 py-2">
-          <p className="mb-1 text-[length:var(--text-2xs)] font-extrabold">도로 소통</p>
+          <p className="mb-1 text-[length:var(--text-2xs)] font-extrabold">실시간 도로 소통</p>
           <div className="flex gap-2.5">
             {(["congested", "slow", "smooth"] as const).map((lv) => (
               <span key={lv} className="flex items-center gap-1">

@@ -115,7 +115,7 @@ export const MODES: ModeDef[] = [
     // 주차장은 카카오(PK6) 대신 표준데이터(PKG)를 쓴다 — 요금과 운영시간이 있다
     categories: ["SW8", "PKG"],
     layers: { places: true, bus: true, incidents: true, traffic: true, cctv: true },
-    cards: ["subway", "transit", "traffic", "ev", "cctv"],
+    cards: ["traffic", "transit", "subway", "ev", "cctv"],
   },
   {
     id: "food",

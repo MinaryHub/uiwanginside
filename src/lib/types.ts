@@ -123,7 +123,7 @@ export interface TrafficPayload {
   links: TrafficLink[];
   /** 지도에 그릴 구간별 속도 */
   speeds: RoadSpeed[];
-  source: "its";
+  source: "its" | "gits";
   updatedAt: string;
 }
 

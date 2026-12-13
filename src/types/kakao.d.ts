@@ -30,7 +30,12 @@ declare namespace kakao.maps {
       paddingLeft?: number,
     ): void;
     relayout(): void;
+    addOverlayMapTypeId?(mapTypeId: number): void;
+    removeOverlayMapTypeId?(mapTypeId: number): void;
   }
+  const MapTypeId: {
+    TRAFFIC: number;
+  };
   class CustomOverlay {
     constructor(options: {
       position: LatLng;

@@ -372,6 +372,8 @@ export interface KakaoMapProps {
   libraries?: LibraryItem[];
   /** 도로 소통상태 — 도로 형상에 ITS 속도를 입힌 조각들 */
   trafficSegments: TrafficSegment[];
+  /** 실시간 도로 교통 정체 타일 오버레이 표시 여부 */
+  showTrafficOverlay?: boolean;
   /** 내 위치 — 알아냈을 때만 */
   me: { lat: number; lng: number } | null;
   /** 도로 CCTV */
@@ -431,6 +433,7 @@ export default function KakaoMap({
   shelters = EMPTY_SHELTERS,
   libraries = EMPTY_LIBRARIES,
   trafficSegments,
+  showTrafficOverlay = false,
   me,
   cctvs,
   onSelectCctv,
@@ -810,6 +813,22 @@ export default function KakaoMap({
       live.set(key, { line, level: seg.level });
     }
   }, [ready, trafficSegments]);
+
+  /** 실시간 도로 정체 타일 오버레이 (카카오맵 기본 TRAFFIC / Leaflet GITS 타일) */
+  useEffect(() => {
+    if (!ready || !mapRef.current) return;
+    const map = mapRef.current;
+    const trafficId = window.kakao?.maps?.MapTypeId?.TRAFFIC;
+    if (trafficId == null) return;
+    if (showTrafficOverlay) {
+      map.addOverlayMapTypeId?.(trafficId);
+    } else {
+      map.removeOverlayMapTypeId?.(trafficId);
+    }
+    return () => {
+      map.removeOverlayMapTypeId?.(trafficId);
+    };
+  }, [ready, showTrafficOverlay]);
 
   /** 좇고 있는 버스 노선의 주행 경로선 — 흰 외곽선 위에 파란 본선을 겹쳐 도로 위에서 또렷하게 */
   useEffect(() => {
