@@ -1,10 +1,20 @@
 import { after } from "next/server";
 import { timedFetch } from "@/lib/fetcher";
-import { cctvUrl } from "@/lib/cctv";
+import { resolveCctvUrl } from "@/lib/cctv";
 
 export const dynamic = "force-dynamic";
 
 const ALLOWED_IMAGE_TYPES = /^image\/(jpeg|jpg|png|webp|gif)(;|$)/i;
+
+function errResp(body: string, status: number, reason: string) {
+  return new Response(body, {
+    status,
+    headers: {
+      "Cache-Control": "no-store",
+      "X-Cctv-Reason": reason,
+    },
+  });
+}
 
 /**
  * CCTV 정지영상 중계.
@@ -18,18 +28,21 @@ const ALLOWED_IMAGE_TYPES = /^image\/(jpeg|jpg|png|webp|gif)(;|$)/i;
  */
 export async function GET(req: Request) {
   const id = new URL(req.url).searchParams.get("id");
-  if (!id) return new Response("id required", { status: 400 });
+  if (!id) return errResp("id required", 400, "bad-request");
 
   try {
-    const url = await cctvUrl(id, (work) => after(work));
-    if (!url) return new Response("not found", { status: 404 });
+    const { url, reason } = await resolveCctvUrl(id, (work) => after(work));
+    if (!url) {
+      if (reason === "not-found") return errResp("not found", 404, "not-found");
+      return errResp(reason, 503, reason);
+    }
 
-    const res = await timedFetch(url, { redirect: "error" }, 10_000);
-    if (!res.ok || !res.body) return new Response("upstream error", { status: 502 });
+    const res = await timedFetch(url, { redirect: "error" }, 8_000);
+    if (!res.ok || !res.body) return errResp("upstream error", 502, "upstream-error");
 
     const type = res.headers.get("content-type") ?? "";
     // SVG 등 실행 가능한 형식을 차단하고 래스터 이미지만 허용한다
-    if (!ALLOWED_IMAGE_TYPES.test(type)) return new Response("not an image", { status: 502 });
+    if (!ALLOWED_IMAGE_TYPES.test(type)) return errResp("not an image", 502, "upstream-error");
 
     return new Response(res.body, {
       headers: {
@@ -41,6 +54,6 @@ export async function GET(req: Request) {
     });
   } catch (e) {
     console.error("[cctv:image]", e);
-    return new Response("fetch failed", { status: 502 });
+    return errResp("fetch failed", 502, "upstream-error");
   }
 }

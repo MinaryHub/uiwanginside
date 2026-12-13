@@ -910,11 +910,12 @@ function DashboardInner({ appKey }: { appKey?: string }) {
       setSelectedPlaceId(null);
       setMarker((cur) => {
         if (cur?.kind === "cctv" && cur.cctv.id === cctv.id) return null;
+        focus(cctv.lat, cctv.lng, 500);
         revealMap();
         return { kind: "cctv", cctv };
       });
     },
-    [revealMap],
+    [focus, revealMap],
   );
 
   const selectEmergency = useCallback(

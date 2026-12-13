@@ -14,6 +14,7 @@ import type {
   MedicalPlace,
   ShelterItem,
 } from "./types";
+import type { Cctv } from "./cctvTypes";
 
 const METERS_PER_LAT = 111_132;
 const METERS_PER_LNG = 88_650;
@@ -46,6 +47,8 @@ export interface DataPillarsInput {
   civicEnabled: boolean;
   libraries: LibraryItem[];
   shelters: ShelterItem[];
+  trafficEnabled?: boolean;
+  cctvs?: Cctv[];
 }
 
 /**
@@ -53,6 +56,7 @@ export interface DataPillarsInput {
  * - 전기차 충전소: 기둥 높이 = 실시간 충전 가능 대수 (급속 가능: 시안 / 완속 가능: 에메랄드 / 만석: 슬레이트)
  * - 진료중 병원·약국 & 응급실: 병원 빨강·약국 초록·응급실 2단 루비 타워
  * - 공공도서관·재난 쉼터: 도서관 보라 타워(열람석 비례)·쉼터 사파이어 6각 비콘
+ * - 도로 CCTV: 슬레이트 관제 타워 + 스카이블루 카메라 렌즈 캡
  */
 export function buildDataPillarsGeoJSON(input: DataPillarsInput): GeoJSON.FeatureCollection {
   const features: GeoJSON.Feature[] = [];
@@ -229,6 +233,36 @@ export function buildDataPillarsGeoJSON(input: DataPillarsInput): GeoJSON.Featur
         geometry: {
           type: "Polygon",
           coordinates: [regularPolygonRing(sh.lat, sh.lng, 8, 6, 0)],
+        },
+      });
+    }
+  }
+
+  // 4) 고속도로 도로 CCTV 3D 관제 타워 (도로 위 어디에 카메라가 있는지 원거리에서도 식별)
+  if (input.trafficEnabled && input.cctvs && input.cctvs.length > 0) {
+    for (const cam of input.cctvs) {
+      if (!Number.isFinite(cam.lat) || !Number.isFinite(cam.lng)) continue;
+      const meta = {
+        kind: "cctv",
+        id: cam.id,
+        name: `${cam.name} CCTV`,
+        subtitle: cam.road ? `${cam.road} · 클릭해 도로 영상 보기` : "클릭해 실시간 도로 영상 보기",
+        accent: "#0284c7",
+      };
+      features.push({
+        type: "Feature",
+        properties: { ...meta, color: "#1e293b", base: 0, height: 28 },
+        geometry: {
+          type: "Polygon",
+          coordinates: [regularPolygonRing(cam.lat, cam.lng, 9.5, 8, Math.PI / 8)],
+        },
+      });
+      features.push({
+        type: "Feature",
+        properties: { ...meta, color: "#38bdf8", base: 28, height: 33 },
+        geometry: {
+          type: "Polygon",
+          coordinates: [regularPolygonRing(cam.lat, cam.lng, 12.5, 8, Math.PI / 8)],
         },
       });
     }
