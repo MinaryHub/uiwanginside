@@ -34,7 +34,8 @@ export interface SearchPayload {
 }
 
 export interface BusRoutePayload {
-  paths: Record<string, [number, number][]>;
+  /** 노선별 연속 도로 구간 목록 (경계 밖 우회로 인한 직선 점프 없이 구간별로 분리) */
+  paths: Record<string, [number, number][][]>;
 }
 
 export interface WeatherNow {

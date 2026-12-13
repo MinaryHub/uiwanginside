@@ -1,22 +1,84 @@
 /**
- * 버스를 노선 경로 위로 움직인다.
+ * 버스를 실제 도로 노선 폴리라인 위로 정확히 주행시킨다.
  *
- * 위치는 16초에 한 번만 온다. 두 지점을 직선으로 이으면 코너와 곡선에서
- * 도로를 가로질러 간다. 노선의 실제 주행 경로에 두 지점을 붙이고 그
- * 사이를 경로를 따라 걷는다.
- *
- * 없는 위치를 만들지 않기 위한 안전장치가 셋 있다. 경로 붙이기가
- * 어긋나면 버스가 엉뚱한 길을 달리는데, 그건 직선보다 나쁘다.
+ * 핵심 보강 사항:
+ * 1) 연속 도로 구간(LatLng[][]) 분리: 의왕시 경계 밖 우회 구간을 잘라낼 때
+ *    앞뒤 구간이 직선으로 이어지지 않도록 연속 구간 배열로 다룬다.
+ * 2) 방향 인지 다중 후보 스냅: 상·하행이 같은 도로를 양방향으로 지나가는
+ *    구간(10~20m 간격)에서 반대 차선에 붙어 역주행하거나 직선 이탈하지 않도록
+ *    정류소 순번 기반 방위각(preferredHeading)과 직전 앵커 연속성을 함께 평가한다.
+ * 3) 안전한 전진 보간(coasting): 직전 도착 앵커(chunk/seg/t)에 고정된 상태로만
+ *    실제 도로를 따라 전진하고, 연속 구간 끝에서 멈춘다.
  */
 
 export type LatLng = [number, number];
+export type RouteSegments = LatLng[][];
+export type RoutePathInput = LatLng[] | LatLng[][];
 
-/** 위도 37도 기준. 미터로 재야 위·경도 왜곡에 흔들리지 않는다. */
-function mx(a: LatLng, b: LatLng): number {
+/** 단일 선분이 이 거리를 넘으면 도로가 끊긴 비연속 점프로 간주한다 (m) */
+export const MAX_SEGMENT_GAP_M = 450;
+
+/** 노선 도로에서 허용하는 최대 수직 이탈 거리 (m) */
+const MAX_OFF_M = 75;
+/** 직선 거리 대비 허용하는 최대 도로 우회 배수 */
+const MAX_DETOUR = 3.2;
+/** 한 번의 갱신에서 도로 경로를 따라 보간할 최대 주행 거리 (m) */
+const MAX_RUN_LENGTH_M = 3_500;
+
+/** 위도 37도 기준 평면 거리(m). 위·경도 왜곡에 흔들리지 않는다. */
+export function distM(a: LatLng, b: LatLng): number {
   return Math.hypot((a[0] - b[0]) * 111_000, (a[1] - b[1]) * 88_000);
 }
 
-/** 점을 선분 위로 내린 발과 그 거리 */
+/** 두 좌표 사이의 진행 방위각 (도, 북=0° 시계방향 0~360) */
+export function bearingDeg(a: LatLng, b: LatLng): number {
+  const dx = (b[1] - a[1]) * 88_650;
+  const dy = (b[0] - a[0]) * 111_132;
+  if (Math.hypot(dx, dy) < 0.01) return 0;
+  return ((Math.atan2(dx, dy) * 180) / Math.PI + 360) % 360;
+}
+
+/** 두 방위각 사이의 최소 각도 차 (0~180°) */
+export function angleDiffDeg(a: number, b: number): number {
+  const diff = Math.abs((((a - b) % 360) + 540) % 360 - 180);
+  return Math.min(180, diff);
+}
+
+function splitDiscontinuous(line: LatLng[]): LatLng[][] {
+  if (line.length < 2) return [];
+  const chunks: LatLng[][] = [];
+  let cur: LatLng[] = [line[0]];
+  for (let i = 1; i < line.length; i++) {
+    const prev = cur[cur.length - 1];
+    const next = line[i];
+    if (distM(prev, next) > MAX_SEGMENT_GAP_M) {
+      if (cur.length >= 2) chunks.push(cur);
+      cur = [next];
+    } else {
+      cur.push(next);
+    }
+  }
+  if (cur.length >= 2) chunks.push(cur);
+  return chunks;
+}
+
+/** 단일 폴리라인 또는 다중 구간 배열을 안전한 연속 도로 구간 배열로 정규화한다 */
+export function toSegments(input: RoutePathInput | null | undefined): RouteSegments {
+  if (!input || input.length === 0) return [];
+  const first = input[0];
+  if (Array.isArray(first) && typeof first[0] === "number") {
+    return splitDiscontinuous(input as LatLng[]);
+  }
+  const out: RouteSegments = [];
+  for (const part of input as LatLng[][]) {
+    if (Array.isArray(part) && part.length >= 2) {
+      out.push(...splitDiscontinuous(part));
+    }
+  }
+  return out;
+}
+
+/** 점을 선분 위로 내린 발(t: 0~1)과 수직 거리(m) */
 function project(p: LatLng, a: LatLng, b: LatLng): { t: number; d: number } {
   const ax = (b[1] - a[1]) * 88_000;
   const ay = (b[0] - a[0]) * 111_000;
@@ -37,7 +99,64 @@ export interface Anchor {
   off: number;
 }
 
-/** 경로에서 가장 가까운 자리를 찾는다 */
+export interface PathAnchor extends Anchor {
+  /** 연속 도로 구간(chunk) 인덱스 */
+  chunk: number;
+  /** 해당 선분의 진행 방위각 */
+  heading: number;
+}
+
+function at(path: LatLng[], a: Anchor): LatLng {
+  const p = path[a.seg];
+  const q = path[a.seg + 1];
+  return [p[0] + (q[0] - p[0]) * a.t, p[1] + (q[1] - p[1]) * a.t];
+}
+
+/**
+ * 하나의 연속 구간에서 점 p 에 가까운 모든 국소 최소(local minimum) 투영 후보를 찾는다.
+ * 왕복 노선의 상·하행이 같은 도로를 지나갈 때 양쪽 후보를 모두 확보하기 위함이다.
+ */
+function snapCandidatesInChunk(
+  path: LatLng[],
+  chunkIdx: number,
+  p: LatLng,
+  maxOff = MAX_OFF_M,
+): PathAnchor[] {
+  if (path.length < 2) return [];
+  const raw: PathAnchor[] = [];
+  for (let i = 0; i < path.length - 1; i++) {
+    const { t, d } = project(p, path[i], path[i + 1]);
+    if (d <= maxOff) {
+      raw.push({
+        chunk: chunkIdx,
+        seg: i,
+        t,
+        off: d,
+        heading: bearingDeg(path[i], path[i + 1]),
+      });
+    }
+  }
+  if (raw.length <= 1) return raw;
+
+  // 연속된 선분 묶음(run)마다 가장 가까운 대표 앵커 1개씩 추출한다
+  const winners: PathAnchor[] = [];
+  let best = raw[0];
+  let prevSeg = raw[0].seg;
+  for (let k = 1; k < raw.length; k++) {
+    const cur = raw[k];
+    if (cur.seg <= prevSeg + 2) {
+      if (cur.off < best.off) best = cur;
+    } else {
+      winners.push(best);
+      best = cur;
+    }
+    prevSeg = cur.seg;
+  }
+  winners.push(best);
+  return winners;
+}
+
+/** 경로에서 가장 가까운 단일 자리를 찾는다 (레거시 호환) */
 export function snap(path: LatLng[], p: LatLng): Anchor | null {
   if (path.length < 2) return null;
   let best: Anchor | null = null;
@@ -48,53 +167,100 @@ export function snap(path: LatLng[], p: LatLng): Anchor | null {
   return best;
 }
 
-function at(path: LatLng[], a: Anchor): LatLng {
-  const p = path[a.seg];
-  const q = path[a.seg + 1];
-  return [p[0] + (q[0] - p[0]) * a.t, p[1] + (q[1] - p[1]) * a.t];
-}
-
-/** 두 자리 사이의 경로 길이 (m) */
+/** 두 자리 사이의 도로 경로 길이 (m). 역방향이면 -1 */
 function along(path: LatLng[], from: Anchor, to: Anchor): number {
   if (to.seg < from.seg || (to.seg === from.seg && to.t < from.t)) return -1;
-  if (to.seg === from.seg) return mx(path[from.seg], path[from.seg + 1]) * (to.t - from.t);
-  let sum = mx(at(path, from), path[from.seg + 1]);
-  for (let i = from.seg + 1; i < to.seg; i++) sum += mx(path[i], path[i + 1]);
-  return sum + mx(path[to.seg], at(path, to));
+  if (to.seg === from.seg) return distM(path[from.seg], path[from.seg + 1]) * (to.t - from.t);
+  let sum = distM(at(path, from), path[from.seg + 1]);
+  for (let i = from.seg + 1; i < to.seg; i++) sum += distM(path[i], path[i + 1]);
+  return sum + distM(path[to.seg], at(path, to));
 }
-
-/**
- * 경로를 따라 걷는 구간. 만들 수 없으면 null 이고, 그때는 직선으로 잇는다.
- *
- * 막는 경우가 셋이다.
- *  - 관측 지점이 경로에서 멀다 (MAX_OFF). 다른 노선이나 잘못된 자료다.
- *  - 뒤로 간다. 회차하거나 자료가 뒤엉킨 것이라 이으면 거꾸로 달린다.
- *  - 경로로 잰 거리가 직선의 세 배를 넘는다. 엉뚱한 구간에 붙은 것이다.
- */
-const MAX_OFF = 120;
-const MAX_DETOUR = 3;
 
 export interface PathRun {
   path: LatLng[];
+  chunk: number;
   from: Anchor;
   to: Anchor;
+  toAnchor: PathAnchor;
   /** 경로 길이 (m) */
   length: number;
 }
 
-export function planRun(path: LatLng[], a: LatLng, b: LatLng): PathRun | null {
-  const from = snap(path, a);
-  const to = snap(path, b);
-  if (!from || !to) return null;
-  if (from.off > MAX_OFF || to.off > MAX_OFF) return null;
+export interface PlanRunOptions {
+  preferredHeading?: number | null;
+  prevAnchor?: PathAnchor | null;
+}
 
-  const length = along(path, from, to);
-  if (length < 0) return null;
+/**
+ * 출발점 a 에서 도착점 b 까지 실제 도로 노선 위를 걷는 최적 구간을 계획한다.
+ *
+ * 양방향 중첩 구간에서도 (from, to) 다중 후보를 모두 검토해:
+ *  - 같은 연속 구간 안에서 정방향(from → to)으로 이어지고
+ *  - 우회 배수·최대 길이 제한을 만족하며
+ *  - 주행 방위각(preferredHeading)과 직전 앵커 연속성에 가장 잘 맞는 구간을 선택한다.
+ */
+export function planRun(
+  input: RoutePathInput,
+  a: LatLng,
+  b: LatLng,
+  opts?: PlanRunOptions,
+): PathRun | null {
+  const segments = toSegments(input);
+  if (segments.length === 0) return null;
 
-  const direct = mx(a, b);
-  if (direct > 1 && length > direct * MAX_DETOUR) return null;
+  const direct = distM(a, b);
+  const maxAllowedLen = Math.min(MAX_RUN_LENGTH_M, Math.max(direct * MAX_DETOUR, direct + 220));
+  const preferredHeading = opts?.preferredHeading ?? null;
+  const prevAnchor = opts?.prevAnchor ?? null;
 
-  return { path, from, to, length };
+  let bestRun: PathRun | null = null;
+  let bestScore = Infinity;
+
+  for (let chunkIdx = 0; chunkIdx < segments.length; chunkIdx++) {
+    const chunk = segments[chunkIdx];
+    const fromCands = snapCandidatesInChunk(chunk, chunkIdx, a, MAX_OFF_M);
+    if (fromCands.length === 0) continue;
+    const toCands = snapCandidatesInChunk(chunk, chunkIdx, b, MAX_OFF_M);
+    if (toCands.length === 0) continue;
+
+    for (const from of fromCands) {
+      for (const to of toCands) {
+        const length = along(chunk, from, to);
+        if (length < 0 || length > maxAllowedLen) continue;
+
+        let score = from.off + to.off + (direct > 20 ? Math.max(0, length - direct) * 0.08 : 0);
+
+        if (preferredHeading != null) {
+          const endDiff = angleDiffDeg(to.heading, preferredHeading);
+          const startDiff = angleDiffDeg(from.heading, preferredHeading);
+          // 도착 지점의 도로 방향이 알려진 주행 방향과 정반대(>105°)면 강하게 배제
+          score += endDiff > 105 ? 240 : endDiff * 0.5;
+          score += startDiff > 115 ? 110 : startDiff * 0.2;
+        }
+
+        if (prevAnchor && prevAnchor.chunk === chunkIdx) {
+          const segDelta = from.seg - prevAnchor.seg;
+          if (segDelta >= -2 && segDelta <= 30) {
+            score -= 45;
+          }
+        }
+
+        if (score < bestScore) {
+          bestScore = score;
+          bestRun = {
+            path: chunk,
+            chunk: chunkIdx,
+            from,
+            to,
+            toAnchor: to,
+            length,
+          };
+        }
+      }
+    }
+  }
+
+  return bestRun;
 }
 
 /** 구간의 진행률(0~1) 에 해당하는 좌표 */
@@ -105,7 +271,6 @@ export function walk(run: PathRun, ratio: number): LatLng {
   if (r <= 0 || run.length <= 0) return start;
   if (r >= 1) return end;
 
-  // 같은 선분 안에 출발·도착이 모두 있으면 직선 보간한다
   if (run.from.seg === run.to.seg) {
     return [start[0] + (end[0] - start[0]) * r, start[1] + (end[1] - start[1]) * r];
   }
@@ -114,9 +279,8 @@ export function walk(run: PathRun, ratio: number): LatLng {
   let acc = 0;
   let cur = start;
 
-  // from → path[from.seg+1] → … → path[to.seg] → to 순으로 빠짐없이 걷는다
   const step = (next: LatLng): LatLng | null => {
-    const d = mx(cur, next);
+    const d = distM(cur, next);
     if (acc + d >= want) {
       const t = d === 0 ? 0 : (want - acc) / d;
       return [cur[0] + (next[0] - cur[0]) * t, cur[1] + (next[1] - cur[1]) * t];
@@ -133,14 +297,6 @@ export function walk(run: PathRun, ratio: number): LatLng {
   return step(end) ?? end;
 }
 
-/** 두 좌표 사이의 진행 방위각 (도, 북=0° 시계방향 0~360) */
-export function bearingDeg(a: LatLng, b: LatLng): number {
-  const dx = (b[1] - a[1]) * 88_650;
-  const dy = (b[0] - a[0]) * 111_132;
-  if (Math.hypot(dx, dy) < 0.01) return 0;
-  return ((Math.atan2(dx, dy) * 180) / Math.PI + 360) % 360;
-}
-
 /** 구간의 진행률(0~1)에 해당하는 좌표와 현재 도로 선분의 정확한 접선 방위각 */
 export function walkWithHeading(run: PathRun, ratio: number): { pos: LatLng; heading: number } {
   const r = Math.max(0, Math.min(1, ratio));
@@ -151,7 +307,7 @@ export function walkWithHeading(run: PathRun, ratio: number): { pos: LatLng; hea
     const pos: LatLng = [start[0] + (end[0] - start[0]) * r, start[1] + (end[1] - start[1]) * r];
     const segA = run.path[run.from.seg];
     const segB = run.path[run.from.seg + 1] ?? end;
-    const h = mx(start, end) > 0.5 ? bearingDeg(start, end) : bearingDeg(segA, segB);
+    const h = distM(start, end) > 0.5 ? bearingDeg(start, end) : bearingDeg(segA, segB);
     return { pos, heading: h };
   }
 
@@ -161,7 +317,7 @@ export function walkWithHeading(run: PathRun, ratio: number): { pos: LatLng; hea
 
   for (let i = run.from.seg + 1; i <= run.to.seg; i++) {
     const next = run.path[i];
-    const d = mx(cur, next);
+    const d = distM(cur, next);
     if (acc + d >= want) {
       const t = d === 0 ? 0 : (want - acc) / d;
       const pos: LatLng = [cur[0] + (next[0] - cur[0]) * t, cur[1] + (next[1] - cur[1]) * t];
@@ -171,7 +327,7 @@ export function walkWithHeading(run: PathRun, ratio: number): { pos: LatLng; hea
     cur = next;
   }
 
-  const d = mx(cur, end);
+  const d = distM(cur, end);
   const t = d === 0 ? 1 : Math.min(1, (want - acc) / d);
   const pos: LatLng = [cur[0] + (end[0] - cur[0]) * t, cur[1] + (end[1] - cur[1]) * t];
   const fallbackA = run.path[run.to.seg];
@@ -182,39 +338,99 @@ export function walkWithHeading(run: PathRun, ratio: number): { pos: LatLng; hea
   };
 }
 
-/** 버스가 처음 나타났을 때도 실제 도로 노선 위에 붙이고 도로 방향을 바로 정렬한다 */
+/**
+ * 버스를 실제 도로 노선 위에 붙이고, 주행 방향(preferredHeading)과 일치하는
+ * 차선·연속 구간 앵커를 함께 반환한다.
+ */
 export function snapWithHeading(
-  path: LatLng[],
+  input: RoutePathInput,
   p: LatLng,
-): { pos: LatLng; heading: number } | null {
-  const anchor = snap(path, p);
-  if (!anchor || anchor.off > MAX_OFF) return null;
-  const pos = at(path, anchor);
-  const segA = path[anchor.seg];
-  const segB = path[anchor.seg + 1];
-  return { pos, heading: bearingDeg(segA, segB) };
+  preferredHeading?: number | null,
+  prevAnchor?: PathAnchor | null,
+): { pos: LatLng; heading: number; anchor: PathAnchor } | null {
+  const segments = toSegments(input);
+  if (segments.length === 0) return null;
+
+  let best: PathAnchor | null = null;
+  let bestScore = Infinity;
+
+  for (let chunkIdx = 0; chunkIdx < segments.length; chunkIdx++) {
+    const cands = snapCandidatesInChunk(segments[chunkIdx], chunkIdx, p, MAX_OFF_M);
+    for (const cand of cands) {
+      let score = cand.off;
+      if (preferredHeading != null) {
+        const diff = angleDiffDeg(cand.heading, preferredHeading);
+        score += diff > 95 ? 160 : diff * 0.45;
+      }
+      if (prevAnchor && prevAnchor.chunk === chunkIdx) {
+        const segDelta = cand.seg - prevAnchor.seg;
+        if (segDelta >= -2 && segDelta <= 35) {
+          score -= 35;
+        }
+      }
+      if (score < bestScore) {
+        bestScore = score;
+        best = cand;
+      }
+    }
+  }
+
+  if (!best) return null;
+  const chunk = segments[best.chunk];
+  return {
+    pos: at(chunk, best),
+    heading: best.heading,
+    anchor: best,
+  };
+}
+
+export interface AdvanceOptions {
+  preferredHeading?: number | null;
+  anchor?: PathAnchor | null;
 }
 
 /**
- * 마지막 확인 정류소(pos)에서 실제 노선 폴리라인을 따라 전방 distanceM(m) 만큼
+ * 마지막 확인 지점에서 실제 도로 노선 폴리라인을 따라 전방 distanceM(m) 만큼
  * 부드럽게 전진한 좌표와 도로 접선 방위각을 구한다.
- * 정류소 통과 사이의 공백(30~60초) 동안 버스가 도로 위에서 멈춰 보이지 않도록
- * 제한된 거리(최대 ~180m) 안에서만 자연스럽게 주행한다.
+ *
+ * - 직전 도착 앵커(anchor)가 있으면 그 연속 구간·선분에 고정해 반대 차선으로 튀지 않는다.
+ * - 연속 구간의 끝에 도달하면 더 이상 점프하지 않고 그 자리에서 멈춘다.
  */
 export function advanceAlongPath(
-  path: LatLng[],
+  input: RoutePathInput,
   p: LatLng,
   distanceM: number,
+  opts?: AdvanceOptions,
 ): { pos: LatLng; heading: number } | null {
-  if (path.length < 2) return null;
-  const anchor = snap(path, p);
-  if (!anchor || anchor.off > MAX_OFF) return null;
+  const segments = toSegments(input);
+  if (segments.length === 0) return null;
+
+  let anchor = opts?.anchor ?? null;
+  if (
+    !anchor ||
+    anchor.chunk < 0 ||
+    anchor.chunk >= segments.length ||
+    anchor.seg < 0 ||
+    anchor.seg >= segments[anchor.chunk].length - 1
+  ) {
+    const snapped = snapWithHeading(segments, p, opts?.preferredHeading);
+    if (!snapped) return null;
+    if (
+      opts?.preferredHeading != null &&
+      angleDiffDeg(snapped.heading, opts.preferredHeading) > 85
+    ) {
+      return null;
+    }
+    anchor = snapped.anchor;
+  }
+
+  const path = segments[anchor.chunk];
   let cur = at(path, anchor);
   let remaining = Math.max(0, distanceM);
 
   for (let i = anchor.seg + 1; i < path.length; i++) {
     const next = path[i];
-    const segLen = mx(cur, next);
+    const segLen = distM(cur, next);
     if (segLen >= remaining) {
       const ratio = segLen === 0 ? 0 : remaining / segLen;
       const pos: LatLng = [

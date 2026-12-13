@@ -12,7 +12,7 @@ import { UIWANG_BBOX } from "@/lib/uiwang-boundary";
 import { DONG_BBOX, type LatLngBox } from "@/lib/dong-boundaries";
 import { MODE_MAP, type ModeId, type CardId } from "@/lib/modes";
 import type { CategoryKey } from "@/lib/uiwang";
-import type { LatLng } from "@/lib/busPath";
+import type { RouteSegments } from "@/lib/busPath";
 import { playArrivalChime, type BusAlertTarget, type FiredBusAlert } from "@/lib/busAlert";
 import { useMyLocation } from "@/lib/useMyLocation";
 import {
@@ -134,7 +134,7 @@ const NO_LANDMARKS: typeof LANDMARKS = [];
 const NO_SEGMENTS: TrafficSegment[] = [];
 const NO_CCTVS: Cctv[] = [];
 const NO_BUSES: BusPositionsPayload[] = [];
-const NO_PATHS: Record<string, LatLng[]> = {};
+const NO_PATHS: Record<string, RouteSegments> = {};
 const NO_EV: EvStation[] = [];
 const NO_SHELTERS: ShelterItem[] = [];
 const NO_LIBRARIES: LibraryItem[] = [];
@@ -1126,9 +1126,8 @@ function DashboardInner({ appKey }: { appKey?: string }) {
   }, [showTrafficLayer, roads.data, traffic.data]);
   const mapLandmarks = mode === null ? LANDMARKS : NO_LANDMARKS;
   /*
-   * 노선을 좇는 중이면 그 노선만, 아니면 의왕 전 노선 버스를 모두 띄우되
-   * 배경 노선선은 시인성을 위해 핵심 8개 간선 위주로만 그린다.
-   * (추적 노선 클릭 시에는 해당 노선의 정확한 도로 선형을 즉시 로드해 강조 표시한다)
+   * 노선을 좇는 중이면 그 노선만, 아니면 현재 의왕에서 운행 중인 모든 노선(최대 48개)의
+   * 실제 도로 선형을 로드해 모든 버스가 경로 이탈 없이 실제 도로 위를 주행하게 한다.
    */
   const shownRouteIds = useMemo(() => {
     if (tracked) return tracked.id;
@@ -1136,14 +1135,14 @@ function DashboardInner({ appKey }: { appKey?: string }) {
       (r) => r.positions.length > 0,
     );
     return active
-      .slice(0, 8)
+      .slice(0, 48)
       .map((r) => r.routeId)
       .filter(Boolean)
       .sort()
       .join(",");
   }, [tracked, busFleet.data]);
 
-  const busRoutePaths = useSWR<ApiEnvelope<{ paths: Record<string, LatLng[]> }>>(
+  const busRoutePaths = useSWR<ApiEnvelope<{ paths: Record<string, RouteSegments> }>>(
     shownRouteIds ? `/api/bus-route?routeIds=${shownRouteIds}` : null,
     swrFetcher,
     { revalidateOnFocus: false, revalidateIfStale: false, dedupingInterval: 12 * 60 * 60_000 },

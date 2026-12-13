@@ -6,7 +6,14 @@ import { UIWANG_BOUNDARY } from "@/lib/uiwang-boundary";
 import { DONG_BOUNDARIES } from "@/lib/dong-boundaries";
 import { LEVEL_COLOR, type TrafficLevel, type TrafficSegment } from "@/lib/traffic";
 import "leaflet/dist/leaflet.css";
-import { planRun, walk, type LatLng, type PathRun } from "@/lib/busPath";
+import {
+  planRun,
+  snapWithHeading,
+  walk,
+  type PathAnchor,
+  type PathRun,
+  type RouteSegments,
+} from "@/lib/busPath";
 import type { Cctv } from "@/lib/cctvTypes";
 import type {
   Place,
@@ -359,9 +366,9 @@ export interface KakaoMapProps {
    */
   busPositions: BusPositionsPayload[];
   /** 노선별 실제 주행 경로 — 버스를 그 위로 움직인다 */
-  busPaths: Record<string, LatLng[]>;
+  busPaths: Record<string, RouteSegments>;
   /** 좇고 있는 단일 버스 노선의 주행 경로 — 지도 위에 굵은 선으로 표시 */
-  trackedRoutePath?: LatLng[] | null;
+  trackedRoutePath?: RouteSegments | null;
   /** 랜드마크 (둘러보기 모드) */
   landmarks: LandmarkItem[];
   /** 전기차 충전소 (교통 모드) */
@@ -513,6 +520,7 @@ export default function KakaoMap({
          * null 이고, 그때는 두 점을 직선으로 잇는다.
          */
         run: PathRun | null;
+        anchor: PathAnchor | null;
         sig: string;
       }
     >(),
@@ -836,28 +844,33 @@ export default function KakaoMap({
     const map = mapRef.current;
     trackedRouteRef.current.forEach((p) => p.setMap(null));
     trackedRouteRef.current = [];
-    if (!trackedRoutePath || trackedRoutePath.length < 2) return;
+    if (!trackedRoutePath || trackedRoutePath.length === 0) return;
 
-    const path = trackedRoutePath.map(([lat, lng]) => new window.kakao.maps.LatLng(lat, lng));
-    const halo = new window.kakao.maps.Polyline({
-      path,
-      strokeWeight: 9,
-      strokeColor: "#ffffff",
-      strokeOpacity: 0.9,
-      strokeStyle: "solid",
-      zIndex: 6,
-    });
-    const main = new window.kakao.maps.Polyline({
-      path,
-      strokeWeight: 5,
-      strokeColor: "#1c7ed6",
-      strokeOpacity: 0.94,
-      strokeStyle: "solid",
-      zIndex: 7,
-    });
-    halo.setMap(map);
-    main.setMap(map);
-    trackedRouteRef.current = [halo, main];
+    const lines: kakao.maps.Polyline[] = [];
+    for (const chunk of trackedRoutePath) {
+      if (chunk.length < 2) continue;
+      const path = chunk.map(([lat, lng]) => new window.kakao.maps.LatLng(lat, lng));
+      const halo = new window.kakao.maps.Polyline({
+        path,
+        strokeWeight: 9,
+        strokeColor: "#ffffff",
+        strokeOpacity: 0.9,
+        strokeStyle: "solid",
+        zIndex: 6,
+      });
+      const main = new window.kakao.maps.Polyline({
+        path,
+        strokeWeight: 5,
+        strokeColor: "#1c7ed6",
+        strokeOpacity: 0.94,
+        strokeStyle: "solid",
+        zIndex: 7,
+      });
+      halo.setMap(map);
+      main.setMap(map);
+      lines.push(halo, main);
+    }
+    trackedRouteRef.current = lines;
   }, [ready, trackedRoutePath]);
 
   // 검색 반경 원은 그리지 않는다.
@@ -1317,9 +1330,17 @@ export default function KakaoMap({
         const sig = `${detailed}|${label}|${b.crowded ?? ""}|${b.nodeName}`;
         const cur = live.get(key);
 
+        const segs = busPaths[r.routeId];
+        const hasSegs = Boolean(segs && segs.length > 0);
+
         if (!cur) {
+          const snappedInit = hasSegs
+            ? snapWithHeading(segs!, [b.lat, b.lng], b.heading)
+            : null;
+          const initLat = snappedInit ? snappedInit.pos[0] : b.lat;
+          const initLng = snappedInit ? snappedInit.pos[1] : b.lng;
           const ov = new window.kakao.maps.CustomOverlay({
-            position: new window.kakao.maps.LatLng(b.lat, b.lng),
+            position: new window.kakao.maps.LatLng(initLat, initLng),
             content: makeBusNode(key, label, b),
             yAnchor: 1,
             zIndex: 95,
@@ -1330,16 +1351,17 @@ export default function KakaoMap({
             ov,
             routeId: r.routeId,
             routeName: label,
-            from: { lat: b.lat, lng: b.lng },
-            to: { lat: b.lat, lng: b.lng },
+            from: { lat: initLat, lng: initLng },
+            to: { lat: initLat, lng: initLng },
             at: now,
             dur: BUS_TWEEN_DEFAULT_MS,
-            shown: { lat: b.lat, lng: b.lng },
+            shown: { lat: initLat, lng: initLng },
             gap: null,
-            heading: null,
-            headFrom: { lat: b.lat, lng: b.lng },
+            heading: snappedInit ? snappedInit.heading : (b.heading ?? null),
+            headFrom: { lat: initLat, lng: initLng },
             done: true,
             run: null,
+            anchor: snappedInit ? snappedInit.anchor : null,
             sig,
           });
           continue;
@@ -1348,19 +1370,16 @@ export default function KakaoMap({
         cur.routeId = r.routeId;
         cur.routeName = label;
 
+        const snapped = hasSegs
+          ? snapWithHeading(segs!, [b.lat, b.lng], b.heading, cur.anchor)
+          : null;
+        const nextLat = snapped ? snapped.pos[0] : b.lat;
+        const nextLng = snapped ? snapped.pos[1] : b.lng;
+
         // 같은 자리면 새 구간을 열지 않는다 — 정차 중인 버스가 떨지 않게
-        const moved = cur.to.lat !== b.lat || cur.to.lng !== b.lng;
+        const moved = Math.hypot((nextLat - cur.to.lat) * 111_000, (nextLng - cur.to.lng) * 88_000) > 3;
         if (moved) {
-          const jump = Math.hypot((b.lat - cur.to.lat) * 111_000, (b.lng - cur.to.lng) * 88_000);
-          /*
-           * 화면에 지금 있는 자리에서 출발한다. 예전에는 직전 관측 지점에서
-           * 출발해, 아직 가는 중에 새 관측이 오면 버스가 앞으로 툭 튀었다.
-           */
-          cur.from = jump > 2000 ? { lat: b.lat, lng: b.lng } : { ...cur.shown };
-          if (jump > 2000) {
-            cur.shown = { lat: b.lat, lng: b.lng };
-            cur.headFrom = cur.shown;
-          }
+          const jump = Math.hypot((nextLat - cur.shown.lat) * 111_000, (nextLng - cur.shown.lng) * 88_000);
           // 정류소를 옮긴 간격을 잰다. 너무 짧거나 긴 것(누락·정차 대기)은 버린다
           const sample = now - cur.at;
           if (sample >= 5_000 && sample <= 180_000) {
@@ -1370,17 +1389,39 @@ export default function KakaoMap({
             BUS_TWEEN_MIN_MS,
             Math.min(BUS_TWEEN_MAX_MS, cur.gap ?? BUS_TWEEN_DEFAULT_MS),
           );
-          cur.to = { lat: b.lat, lng: b.lng };
+          cur.from = { ...cur.shown };
+          cur.to = { lat: nextLat, lng: nextLng };
           cur.at = now;
-          cur.done = false;
-          needsAnim = true;
-          // 노선 경로가 있으면 그 위를 걷는다. 붙이기가 어긋나면 null 이고
-          // 그때는 아래 애니메이션이 직선으로 잇는다.
-          const line = busPaths[r.routeId];
-          cur.run =
-            line && line.length > 1
-              ? planRun(line, [cur.from.lat, cur.from.lng], [cur.to.lat, cur.to.lng])
-              : null;
+
+          const run = hasSegs
+            ? planRun(segs!, [cur.from.lat, cur.from.lng], [nextLat, nextLng], {
+                preferredHeading: b.heading,
+                prevAnchor: cur.anchor,
+              })
+            : null;
+
+          if (run) {
+            cur.run = run;
+            cur.anchor = run.toAnchor;
+            cur.done = false;
+            needsAnim = true;
+          } else if (jump <= 35) {
+            cur.run = null;
+            cur.anchor = snapped ? snapped.anchor : cur.anchor;
+            cur.dur = 2_500;
+            cur.done = false;
+            needsAnim = true;
+          } else {
+            // 도로 연속 경로가 확인되지 않는 큰 이동(회차·경계 재진입 등)은 건물 위로 직선 비행시키지 않고 즉시 스냅
+            cur.run = null;
+            cur.anchor = snapped ? snapped.anchor : null;
+            cur.from = { lat: nextLat, lng: nextLng };
+            cur.shown = { lat: nextLat, lng: nextLng };
+            cur.headFrom = { lat: nextLat, lng: nextLng };
+            cur.heading = snapped ? snapped.heading : (b.heading ?? cur.heading);
+            cur.done = true;
+            cur.ov.setPosition(new window.kakao.maps.LatLng(nextLat, nextLng));
+          }
         }
         if (cur.sig !== sig) {
           const el = makeBusNode(key, label, b);
