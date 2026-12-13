@@ -1,10 +1,11 @@
 import { after } from "next/server";
-import { timedFetch, ok, fail, nowISO, asArray, createInFlight } from "@/lib/fetcher";
+import { timedFetch, ok, nowISO, asArray, createInFlight } from "@/lib/fetcher";
 import { UIWANG } from "@/lib/uiwang";
 import { cityTiles, spaceMeanSpeed, roadLevel } from "@/lib/traffic";
 import { UIWANG_ROADS, UIWANG_ROAD_NAMES } from "@/lib/uiwang-roads";
 import { isInsideUiwang } from "@/lib/geo";
 import { getSql, ensureSchema, hasDb } from "@/lib/db";
+import { fetchUiwangGitsIncidents } from "@/lib/gitsTraffic";
 import type {
   TrafficPayload,
   Incident,
@@ -16,7 +17,7 @@ import type {
 export const dynamic = "force-dynamic";
 export const maxDuration = 25;
 
-const CACHE_SEC = 300;
+const CACHE_SEC = 90;
 const FRESH_MS = CACHE_SEC * 1000;
 const STALE_MAX_MS = 25 * 60_000;
 const RETRY_MS = 2 * 60_000;
@@ -120,7 +121,7 @@ const BBOX = `minX=${minX}&maxX=${maxX}&minY=${minY}&maxY=${maxY}`;
 
 function classify(eventType: string, detail: string): IncidentKind {
   const t = `${eventType} ${detail}`;
-  if (/사고|추돌|충돌/.test(t)) return "accident";
+  if (/사고|추돌|충돌|고장/.test(t)) return "accident";
   if (/공사|작업/.test(t)) return "construction";
   if (/통제|폐쇄|차단/.test(t)) return "closure";
   if (/기상|결빙|안개|폭설|호우/.test(t)) return "weather";
@@ -165,14 +166,6 @@ interface ItsTraffic {
   travelTime?: string | number;
 }
 
-const EMPTY: TrafficPayload = {
-  incidents: [],
-  links: [],
-  speeds: [],
-  source: "its",
-  updatedAt: "",
-};
-
 async function fetchTiles(key: string): Promise<{ tile: number; rows: ItsTraffic[] }[]> {
   const tiles = cityTiles();
   const encKey = encodeURIComponent(key);
@@ -182,7 +175,7 @@ async function fetchTiles(key: string): Promise<{ tile: number; rows: ItsTraffic
         `${ITS}/trafficInfo?apiKey=${encKey}&type=all` +
         `&minX=${t.minX}&maxX=${t.maxX}&minY=${t.minY}&maxY=${t.maxY}&getType=json`;
       try {
-        const res = await timedFetch(url, {}, 12_000);
+        const res = await timedFetch(url, {}, 8_000);
         if (!res.ok) return { tile: t.idx, rows: [] };
         const j = await res.json();
         return { tile: t.idx, rows: asArray<ItsTraffic>(j?.body?.items) };
@@ -193,17 +186,44 @@ async function fetchTiles(key: string): Promise<{ tile: number; rows: ItsTraffic
   );
 }
 
+function mergeIncidents(primary: Incident[], secondary: Incident[]): Incident[] {
+  const out: Incident[] = [];
+  const seen = new Set<string>();
+  for (const inc of [...primary, ...secondary]) {
+    const k =
+      inc.lat != null && inc.lng != null
+        ? `${inc.kind}|${inc.lat.toFixed(3)}|${inc.lng.toFixed(3)}`
+        : `${inc.kind}|${inc.road}|${inc.message.slice(0, 24)}`;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    out.push(inc);
+  }
+  return out;
+}
+
 export async function GET() {
   const key = process.env.ITS_API_KEY;
-  if (!key) return fail(EMPTY, "ITS 인증키가 설정되지 않았습니다.");
-
   const snap = await readSnapshot();
+
+  // ITS 키가 없는 환경에서는 경기도교통정보센터(GITS) 실시간 돌발상황 + 소통 타일로 즉시 응답한다
+  if (!key) {
+    const gitsIncidents = await fetchUiwangGitsIncidents();
+    const payload: TrafficPayload = {
+      incidents: gitsIncidents,
+      links: [],
+      speeds: [],
+      source: "gits",
+      updatedAt: nowISO(),
+    };
+    return ok(payload, undefined, CACHE_SEC);
+  }
 
   if (snap?.payload && snap.age < FRESH_MS) {
     return ok(snap.payload, undefined, CACHE_SEC);
   }
   if (snap && snap.failedAgo < RETRY_MS) {
-    return staleOr("ITS 에 연결되지 않습니다.", snap);
+    const gitsIncidents = await fetchUiwangGitsIncidents();
+    return gitsOrStale(gitsIncidents, snap);
   }
 
   const res = await trafficInFlight("latest", async (): Promise<TrafficResult> => {
@@ -211,30 +231,35 @@ export async function GET() {
     if (again?.payload && again.age < FRESH_MS) {
       return { ok: true, payload: again.payload, cacheSec: CACHE_SEC };
     }
+
+    const gitsPromise = fetchUiwangGitsIncidents();
+
     if (again && again.failedAgo < RETRY_MS) {
-      return staleResult("ITS 에 연결되지 않습니다.", again);
+      const gitsIncidents = await gitsPromise;
+      return gitsOrStaleResult(gitsIncidents, again);
     }
 
     try {
-      const [evResult, tiled] = await Promise.all([
+      const [gitsIncidents, evResult, tiled] = await Promise.all([
+        gitsPromise,
         timedFetch(
           `${ITS}/eventInfo?apiKey=${encodeURIComponent(key)}&type=all&eventType=all&${BBOX}&getType=json`,
           {},
-          12_000,
+          8_000,
         )
           .then(async (r) => (r.ok ? ((await r.json()) as { body?: { items?: ItsEvent | ItsEvent[] } }) : null))
           .catch(() => null),
         fetchTiles(key),
       ]);
 
-      const incidents: Incident[] = [];
+      const itsIncidents: Incident[] = [];
       if (evResult) {
         const rows = asArray<ItsEvent>(evResult?.body?.items);
         for (const [i, r] of rows.entries()) {
           const eventType = r.eventType ?? "";
           const detail = r.eventDetailType ?? "";
           const lanes = Number(r.lanesBlocked);
-          incidents.push({
+          itsIncidents.push({
             id: `${r.linkId ?? "ev"}-${i}`,
             kind: classify(eventType, detail),
             type: detail || eventType || "돌발상황",
@@ -249,20 +274,10 @@ export async function GET() {
         }
       }
 
-      const inCity = incidents.filter(
+      const inCityIts = itsIncidents.filter(
         (i) => i.lat == null || i.lng == null || isInsideUiwang(i.lat, i.lng),
       );
-
-      const seenIncident = new Set<string>();
-      const deduped = inCity.filter((i) => {
-        const k =
-          i.lat != null && i.lng != null
-            ? `${i.type}|${i.lat.toFixed(5)}|${i.lng.toFixed(5)}`
-            : `${i.type}|${i.road}|${i.message}`;
-        if (seenIncident.has(k)) return false;
-        seenIncident.add(k);
-        return true;
-      });
+      const mergedIncidents = mergeIncidents(gitsIncidents, inCityIts);
 
       const bucket = new Map<string, { road: string; tile: number; s: Samples }>();
       for (const { tile, rows } of tiled) {
@@ -303,53 +318,59 @@ export async function GET() {
       }
       const roadLinks = [...worstByRoad.values()].sort((a, b) => a.speed - b.speed);
 
+      if (speeds.length === 0) {
+        memSnap.failedAt = Date.now();
+        after(() => writeSnapshot(null, true));
+        return gitsOrStaleResult(mergedIncidents, snap);
+      }
+
       const payload: TrafficPayload = {
-        incidents: deduped,
+        incidents: mergedIncidents,
         links: roadLinks.slice(0, 12),
         speeds,
         source: "its",
         updatedAt: nowISO(),
       };
-      if (speeds.length === 0 && deduped.length === 0) {
-        memSnap.failedAt = Date.now();
-        after(() => writeSnapshot(null, true));
-        return staleResult("ITS 에서 소통정보를 받지 못했습니다.", snap);
-      }
       memSnap = { payload, at: Date.now(), failedAt: 0 };
       after(() => writeSnapshot(payload, false));
-      const notice = !evResult
-        ? "돌발상황 조회에 일시 실패해 소통정보만 표시합니다."
-        : deduped.length === 0
-          ? "현재 의왕시 범위에 보고된 돌발상황이 없습니다."
-          : undefined;
-      return { ok: true, payload, notice, cacheSec: CACHE_SEC };
+      return { ok: true, payload, cacheSec: CACHE_SEC };
     } catch (e) {
       console.error("[traffic]", e);
       memSnap.failedAt = Date.now();
       after(() => writeSnapshot(null, true));
-      return staleResult(`ITS API 호출 실패: ${e instanceof Error ? e.message : e}`, snap);
+      const gitsIncidents = await gitsPromise;
+      return gitsOrStaleResult(gitsIncidents, snap);
     }
   });
 
-  return res.ok
-    ? ok(res.payload, res.notice, res.cacheSec ?? CACHE_SEC)
-    : fail(res.payload, res.notice ?? "ITS 조회 실패");
+  return ok(res.payload, res.notice, res.cacheSec ?? CACHE_SEC);
 }
 
-function staleResult(reason: string, snap: Snapshot | null): TrafficResult {
-  if (snap?.payload && snap.age < STALE_MAX_MS) {
-    const min = Math.max(1, Math.round(snap.age / 60_000));
+function gitsOrStaleResult(gitsIncidents: Incident[], snap: Snapshot | null): TrafficResult {
+  if (snap?.payload && snap.age < STALE_MAX_MS && snap.payload.speeds.length > 0) {
     return {
       ok: true,
-      payload: snap.payload,
-      notice: `${reason} — ${min}분 전 값을 보여주고 있습니다.`,
-      cacheSec: 30,
+      payload: {
+        ...snap.payload,
+        incidents: mergeIncidents(gitsIncidents, snap.payload.incidents),
+      },
+      cacheSec: 60,
     };
   }
-  return { ok: false, payload: EMPTY, notice: reason };
+  return {
+    ok: true,
+    payload: {
+      incidents: gitsIncidents,
+      links: [],
+      speeds: [],
+      source: "gits",
+      updatedAt: nowISO(),
+    },
+    cacheSec: CACHE_SEC,
+  };
 }
 
-function staleOr(reason: string, snap: Snapshot | null) {
-  const r = staleResult(reason, snap);
-  return r.ok ? ok(r.payload, r.notice, r.cacheSec ?? 30) : fail(r.payload, r.notice ?? reason);
+function gitsOrStale(gitsIncidents: Incident[], snap: Snapshot | null) {
+  const r = gitsOrStaleResult(gitsIncidents, snap);
+  return ok(r.payload, r.notice, r.cacheSec ?? CACHE_SEC);
 }

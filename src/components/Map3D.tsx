@@ -968,7 +968,34 @@ export default function Map3D(props: Map3DProps) {
             },
           });
 
-          // ── 실시간 도로 소통 리본 (ITS) ──
+          // ── 실시간 도로 정체·소통 래스터 타일 (경기도교통정보센터 GITS) ──
+          // 3D 건물(uiwang-buildings-3d) 아래에 삽입해 정체선이 도로 위에 선명하게 깔리면서도 건물을 가리지 않는다
+          map.addSource("gits-traffic-raster", {
+            type: "raster",
+            tiles: ["/api/traffic/tile/{z}/{x}/{y}"],
+            tileSize: 256,
+            minzoom: 11,
+            maxzoom: 16,
+            bounds: [126.9, 37.28, 127.08, 37.44],
+          });
+          const initTrafficVis = latestRef.current.activeLayers.traffic ? "visible" : "none";
+          map.addLayer(
+            {
+              id: "gits-traffic-layer",
+              type: "raster",
+              source: "gits-traffic-raster",
+              minzoom: 11,
+              maxzoom: 19,
+              layout: { visibility: initTrafficVis },
+              paint: {
+                "raster-opacity": 0.9,
+                "raster-fade-duration": 150,
+              },
+            },
+            beforeBuildings,
+          );
+
+          // ── 실시간 도로 소통 리본 (ITS 보강) ──
           map.addLayer(
             {
               id: "traffic-casing",
@@ -1110,8 +1137,8 @@ export default function Map3D(props: Map3DProps) {
               },
               paint: {
                 "line-color": "#1c7ed6",
-                "line-width": ["interpolate", ["linear"], ["zoom"], 12, 2.0, 16, 3.8],
-                "line-opacity": 0.48,
+                "line-width": ["interpolate", ["linear"], ["zoom"], 12, 1.8, 16, 3.4],
+                "line-opacity": 0.34,
               },
             },
             beforeBuildings,
@@ -2325,6 +2352,13 @@ export default function Map3D(props: Map3DProps) {
     }
 
     // 3-3) 실시간 도로 소통 & 돌발 & CCTV
+    if (map.getLayer("gits-traffic-layer")) {
+      map.setLayoutProperty(
+        "gits-traffic-layer",
+        "visibility",
+        p.activeLayers.traffic ? "visible" : "none",
+      );
+    }
     setSrc(
       "traffic-src",
       p.activeLayers.traffic

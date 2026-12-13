@@ -159,8 +159,26 @@ export function installKakaoShim(L: L): void {
         animate: false,
       });
     }
+    private trafficOverlay: Leaflet.TileLayer | null = null;
     relayout() {
       this.l.invalidateSize();
+    }
+    addOverlayMapTypeId(id: number) {
+      if (id !== 1 || this.trafficOverlay) return;
+      const pane = paneFor(this.l, 5);
+      this.trafficOverlay = L.tileLayer("/api/traffic/tile/{z}/{x}/{y}", {
+        pane,
+        minZoom: 11,
+        maxNativeZoom: 16,
+        maxZoom: MAX_ZOOM,
+        opacity: 0.88,
+        detectRetina: false,
+      }).addTo(this.l);
+    }
+    removeOverlayMapTypeId(id: number) {
+      if (id !== 1 || !this.trafficOverlay) return;
+      this.l.removeLayer(this.trafficOverlay);
+      this.trafficOverlay = null;
     }
   }
 
@@ -291,6 +309,7 @@ export function installKakaoShim(L: L): void {
       LatLng,
       LatLngBounds,
       Map: KMap,
+      MapTypeId: { TRAFFIC: 1 },
       CustomOverlay,
       Polygon,
       Polyline,

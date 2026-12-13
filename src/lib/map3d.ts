@@ -263,12 +263,12 @@ export const PUBLIC_LAYERS: PublicLayerMeta[] = [
   },
   {
     id: "traffic",
-    label: "경기 CCTV·교통",
-    shortLabel: "CCTV·교통",
+    label: "실시간 교통정체 · CCTV",
+    shortLabel: "교통정체·CCTV",
     emoji: "🚗",
     color: "#0284c7",
     source: "경기도교통정보센터·ITS",
-    desc: "의왕 시내·고속도로 실시간 CCTV 57대 · 도로 소통",
+    desc: "실시간 도로 정체(원활·서행·정체) · 돌발사고 · 경기 CCTV 57대",
   },
   {
     id: "medical",
