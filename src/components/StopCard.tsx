@@ -183,12 +183,11 @@ export default function StopCard({
                     aria-label={`${a.routeName}번 도착 알림 ${alertOn ? "해제" : "설정"}`}
                     title={alertOn ? "도착 알림 해제" : "3분 전 도착 알림 설정"}
                     onClick={() => onToggleAlert(stop, a.routeId, a.routeName, a.predictSec!)}
-                    className={`grid h-10 w-10 shrink-0 place-items-center rounded-[var(--radius)] border-2 text-[length:var(--text-sm)] transition ${
+                    className={`grid h-10 w-10 shrink-0 place-items-center rounded-[var(--radius)] border text-[length:var(--text-sm)] transition ${
                       alertOn
-                        ? "border-[var(--ink)] shadow-[var(--shadow-sm)]"
+                        ? "brand-fill"
                         : "border-transparent text-[var(--text-muted)] hover:bg-[var(--surface-2)]"
                     }`}
-                    style={alertOn ? { background: "var(--brand-2)", color: "var(--ink)" } : undefined}
                   >
                     <span aria-hidden>{alertOn ? "🔔" : "🔕"}</span>
                   </button>

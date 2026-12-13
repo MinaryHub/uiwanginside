@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { LightingMood, PublicLayerId } from "@/lib/map3d";
+import type { LightingMood, MapFilterId, PublicLayerId } from "@/lib/map3d";
 import type { ModeId } from "@/lib/modes";
 
 /**
@@ -223,28 +223,68 @@ const PATHS: Record<string, ReactNode> = {
   ),
   menu: <path d="M4.5 7h15M4.5 12h15M4.5 17h15" />,
   check: <path d="m5.5 12.5 4.2 4.2 8.8-9" />,
+  coffee: (
+    <>
+      <path d="M5 9.5h11v5a4.5 4.5 0 0 1-4.5 4.5h-2A4.5 4.5 0 0 1 5 14.5v-5Z" />
+      <path d="M16 10.5h1.8a2.2 2.2 0 0 1 0 4.4H16M8.5 5.5v1.6M12.5 5.5v1.6" />
+    </>
+  ),
+  graduationCap: (
+    <>
+      <path d="M3.5 9.5 12 5.5l8.5 4L12 13.5 3.5 9.5Z" />
+      <path d="M7 11.4v4.4c0 1.4 2.2 2.7 5 2.7s5-1.3 5-2.7v-4.4M20.5 9.5v5" />
+    </>
+  ),
+  cart: (
+    <>
+      <path d="M4 6h2.2l1.6 8.5h9.6l1.8-6.2H7" />
+      <circle cx="9.5" cy="18.2" r="1.3" />
+      <circle cx="16.5" cy="18.2" r="1.3" />
+    </>
+  ),
+  book: (
+    <>
+      <path d="M5.5 5.5h5A2.5 2.5 0 0 1 13 8v11a2 2 0 0 0-2-2H5.5v-11.5Z" />
+      <path d="M18.5 5.5h-5A2.5 2.5 0 0 0 11 8v11a2 2 0 0 1 2-2h5.5v-11.5Z" />
+    </>
+  ),
 };
 
 export type IconName = keyof typeof PATHS;
 
 export const MODE_ICON: Record<ModeId, { name: IconName; color: string }> = {
-  weather: { name: "cloudSun", color: "#d97706" },
-  medical: { name: "medical", color: "#dc2626" },
-  transit: { name: "bus", color: "#1d4ed8" },
+  weather: { name: "cloudSun", color: "#0284c7" },
+  medical: { name: "medical", color: "#e11d48" },
+  transit: { name: "bus", color: "#0284c7" },
   food: { name: "utensils", color: "#ea580c" },
-  life: { name: "shoppingBag", color: "#15803d" },
-  waste: { name: "recycle", color: "#0f766e" },
-  dong: { name: "mapHome", color: "#6d28d9" },
-  news: { name: "newspaper", color: "#be185d" },
+  life: { name: "shoppingBag", color: "#0d9488" },
+  waste: { name: "recycle", color: "#0d9488" },
+  dong: { name: "mapHome", color: "#2563eb" },
+  news: { name: "newspaper", color: "#0891b2" },
+};
+
+export const FILTER_ICON: Record<MapFilterId, IconName> = {
+  food: "utensils",
+  cafe: "coffee",
+  hospital: "medical",
+  gov: "landmark",
+  school: "graduationCap",
+  mart: "cart",
+  library: "book",
+  transit: "bus",
+  traffic: "car",
+  cctv: "cctv",
 };
 
 export const LAYER_ICON: Record<PublicLayerId, IconName> = {
   buildings: "building",
   terrain: "mountain",
   dong3d: "layers",
-  traffic: "cctv",
+  traffic: "car",
+  cctv: "cctv",
   transit: "bus",
   medical: "medical",
+  library: "book",
   ev: "zap",
   factories: "factory",
   civic: "shield",

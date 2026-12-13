@@ -39,7 +39,7 @@ function VitalButton({
       aria-pressed={active}
       className={`press flex h-8 shrink-0 items-center gap-1.5 rounded-[var(--radius-full)] px-2.5 text-[13px] font-bold tabular-nums transition ${
         active
-          ? "bg-[var(--ink)] text-white dark:bg-[var(--brand)] dark:text-[#1a1626]"
+          ? "brand-fill"
           : "text-[var(--text)] hover:bg-[var(--surface-2)]"
       }`}
     >

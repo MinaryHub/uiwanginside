@@ -26,7 +26,7 @@ export function Section({
   children: ReactNode;
 }) {
   return (
-    <section className="border-t-2 border-dashed border-[var(--border)] px-4 py-5 first:border-t-0">
+    <section className="border-t border-[var(--border)] px-4 py-5 first:border-t-0">
       <header className="mb-3 flex items-center gap-2">
         <h2 className="text-[length:var(--text-base)] font-extrabold text-[var(--text)]">
           {title}

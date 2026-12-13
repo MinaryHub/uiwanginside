@@ -134,7 +134,7 @@ export default function BuildingCard({
           href={`https://map.kakao.com/link/to/${encodeURIComponent(title)},${building.lat},${building.lng}`}
           target="_blank"
           rel="noreferrer noopener"
-          className="brand-fill press inline-flex min-h-[44px] flex-1 items-center justify-center rounded-[var(--radius-full)] border-2 text-[length:var(--text-sm)] font-bold shadow-[var(--shadow-sm)]"
+          className="brand-fill press inline-flex min-h-[44px] flex-1 items-center justify-center rounded-[var(--radius-full)] border text-[length:var(--text-sm)] font-bold"
         >
           카카오맵 길찾기 ↗
         </a>
@@ -142,7 +142,7 @@ export default function BuildingCard({
           href={`https://map.naver.com/p/search/${encodeURIComponent(address || title)}`}
           target="_blank"
           rel="noreferrer noopener"
-          className="press inline-flex min-h-[44px] flex-1 items-center justify-center rounded-[var(--radius-full)] border-2 border-[var(--ink)] bg-[var(--surface-2)] text-[length:var(--text-sm)] font-bold shadow-[var(--shadow-sm)]"
+          className="press inline-flex min-h-[44px] flex-1 items-center justify-center rounded-[var(--radius-full)] border border-[var(--border)] bg-[var(--surface-2)] text-[length:var(--text-sm)] font-bold hover:border-[var(--brand)]/50"
         >
           네이버지도 ↗
         </a>

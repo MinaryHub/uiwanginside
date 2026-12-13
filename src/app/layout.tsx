@@ -78,8 +78,8 @@ export const viewport: Viewport = {
   // 확대를 막지 않는다. 글자를 키운 취지와 어긋나고, 저시력 이용자에게
   // 핀치 줌은 마지막 수단이다.
   themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#fff6e6" },
-    { media: "(prefers-color-scheme: dark)", color: "#1f1b2e" },
+    { media: "(prefers-color-scheme: light)", color: "#edf3f9" },
+    { media: "(prefers-color-scheme: dark)", color: "#070e1c" },
   ],
 };
 

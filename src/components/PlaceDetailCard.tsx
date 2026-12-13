@@ -49,7 +49,7 @@ export default function PlaceDetailCard({
           ? { transform: `translateY(${swipe.dragY}px)`, transition: "none" }
           : undefined
       }
-      className="pointer-events-auto pop-in absolute inset-x-3 bottom-[calc(var(--dock-h)+8px)] z-30 mx-auto max-w-[440px] overflow-hidden rounded-[var(--radius-xl)] border-2 border-[var(--ink)] bg-[var(--surface)] shadow-[var(--shadow-lg)] transition-transform duration-150"
+      className="glass pointer-events-auto pop-in absolute inset-x-3 bottom-[calc(var(--dock-h)+8px)] z-30 mx-auto max-w-[440px] overflow-hidden rounded-[var(--radius-xl)] transition-transform duration-150"
     >
       <div
         {...swipe.handlers}
@@ -100,7 +100,7 @@ export default function PlaceDetailCard({
           {place.phone && (
             <a
               href={`tel:${place.phone}`}
-              className="brand-fill press inline-flex min-h-[46px] flex-1 items-center justify-center rounded-[var(--radius-full)] border-2 text-[length:var(--text-sm)] font-semibold shadow-[var(--shadow-sm)]"
+              className="brand-fill press inline-flex min-h-[46px] flex-1 items-center justify-center rounded-[var(--radius-full)] border text-[length:var(--text-sm)] font-semibold"
             >
               전화
             </a>
@@ -109,7 +109,7 @@ export default function PlaceDetailCard({
             href={directionsUrl}
             target="_blank"
             rel="noreferrer noopener"
-            className="press inline-flex min-h-[46px] flex-1 items-center justify-center rounded-[var(--radius-full)] border-2 border-[var(--ink)] text-[length:var(--text-sm)] font-semibold shadow-[var(--shadow-sm)]"
+            className="press inline-flex min-h-[46px] flex-1 items-center justify-center rounded-[var(--radius-full)] border border-[var(--border)] bg-[var(--surface-2)] text-[length:var(--text-sm)] font-semibold hover:border-[var(--brand)]/50"
           >
             길찾기
           </a>
@@ -119,7 +119,7 @@ export default function PlaceDetailCard({
               target="_blank"
               rel="noreferrer noopener"
               aria-label="카카오맵에서 보기"
-              className="press inline-flex min-h-[46px] min-w-[46px] items-center justify-center rounded-[var(--radius-full)] border-2 border-[var(--ink)] px-3 text-[length:var(--text-sm)] font-semibold shadow-[var(--shadow-sm)]"
+              className="press inline-flex min-h-[46px] min-w-[46px] items-center justify-center rounded-[var(--radius-full)] border border-[var(--border)] bg-[var(--surface-2)] px-3 text-[length:var(--text-sm)] font-semibold hover:border-[var(--brand)]/50"
               title="카카오맵에서 보기"
             >
               ↗

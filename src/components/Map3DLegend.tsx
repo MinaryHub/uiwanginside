@@ -3,7 +3,13 @@
 import { useState } from "react";
 import Icon from "@/components/Icon";
 import { LEVEL_COLOR, LEVEL_LABEL } from "@/lib/traffic";
-import { DONG_METRIC_META, type Dong3DMetric, type PublicLayerState } from "@/lib/map3d";
+import {
+  DONG_METRIC_META,
+  MAP_FILTER_MAP,
+  type Dong3DMetric,
+  type MapFilterId,
+  type PublicLayerState,
+} from "@/lib/map3d";
 
 interface LegendEntry {
   key: string;
@@ -16,10 +22,12 @@ interface LegendEntry {
  */
 export default function Map3DLegend({
   layers,
+  activeFilter,
   dongMetric,
   hasTraffic,
 }: {
   layers: PublicLayerState;
+  activeFilter?: MapFilterId | null;
   dongMetric: Dong3DMetric;
   hasTraffic: boolean;
 }) {
@@ -45,28 +53,65 @@ export default function Map3DLegend({
       title: "대중교통",
       items: [
         { color: "#0052a4", label: "1호선", shape: "bar" },
-        { color: "#1c7ed6", label: "시내", shape: "dot" },
-        { color: "#16a34a", label: "마을", shape: "dot" },
-        { color: "#dc2626", label: "광역", shape: "dot" },
+        { color: "#0284c7", label: "시내", shape: "dot" },
+        { color: "#0d9488", label: "마을", shape: "dot" },
+        { color: "#e11d48", label: "광역", shape: "dot" },
         { color: "#d97706", label: "공항", shape: "dot" },
       ],
     });
   }
 
-  if (layers.traffic) {
+  if (layers.traffic && hasTraffic) {
     sections.push({
       key: "traffic",
-      title: hasTraffic ? "도로 정체 · CCTV" : "CCTV",
+      title: "교통상황",
       items: [
-        ...(hasTraffic
-          ? (["congested", "slow", "smooth"] as const).map((lv) => ({
-              color: LEVEL_COLOR[lv],
-              label: LEVEL_LABEL[lv],
-              shape: "bar" as const,
-            }))
-          : []),
-        { color: "#38bdf8", label: "CCTV", shape: "dot" as const },
+        ...(["congested", "slow", "smooth"] as const).map((lv) => ({
+          color: LEVEL_COLOR[lv],
+          label: LEVEL_LABEL[lv],
+          shape: "bar" as const,
+        })),
+        { color: "#e11d48", label: "돌발사고", shape: "dot" as const },
       ],
+    });
+  }
+
+  if (layers.cctv) {
+    sections.push({
+      key: "cctv",
+      title: "실시간 CCTV",
+      items: [
+        { color: "#0c4a6e", label: "시내 교차로", shape: "dot" },
+        { color: "#38bdf8", label: "고속도로·간선", shape: "dot" },
+      ],
+    });
+  }
+
+  if (layers.medical) {
+    sections.push({
+      key: "medical",
+      title: "병원·응급",
+      items: [
+        { color: "#e11d48", label: "진료중 병원·응급", shape: "dot" },
+        { color: "#0d9488", label: "진료중 약국", shape: "dot" },
+      ],
+    });
+  }
+
+  if (layers.library) {
+    sections.push({
+      key: "library",
+      title: "공공도서관",
+      items: [{ color: "#2563eb", label: "의왕시 도서관", shape: "dot" }],
+    });
+  }
+
+  if (activeFilter && MAP_FILTER_MAP[activeFilter]?.placeCategory && activeFilter !== "hospital") {
+    const meta = MAP_FILTER_MAP[activeFilter];
+    sections.push({
+      key: `filter-${activeFilter}`,
+      title: meta.label,
+      items: [{ color: meta.color, label: `${meta.label} 위치`, shape: "dot" }],
     });
   }
 
@@ -75,19 +120,8 @@ export default function Map3DLegend({
       key: "ev",
       title: "전기차 충전",
       items: [
-        { color: "#16a34a", label: "가능", shape: "dot" },
+        { color: "#0d9488", label: "가능", shape: "dot" },
         { color: "#64748b", label: "사용중", shape: "dot" },
-      ],
-    });
-  }
-
-  if (layers.medical) {
-    sections.push({
-      key: "medical",
-      title: "의료",
-      items: [
-        { color: "#dc2626", label: "병원·응급", shape: "dot" },
-        { color: "#15803d", label: "약국", shape: "dot" },
       ],
     });
   }
@@ -95,10 +129,9 @@ export default function Map3DLegend({
   if (layers.civic) {
     sections.push({
       key: "civic",
-      title: "공공시설",
+      title: "쉼터·상품권",
       items: [
-        { color: "#7c3aed", label: "도서관", shape: "dot" },
-        { color: "#2563eb", label: "쉼터", shape: "dot" },
+        { color: "#0284c7", label: "쉼터", shape: "dot" },
         { color: "#0d9488", label: "상품권", shape: "dot" },
       ],
     });
@@ -108,7 +141,7 @@ export default function Map3DLegend({
     sections.push({
       key: "factories",
       title: "공장",
-      items: [{ color: "#ea580c", label: "밀집 구역", shape: "dot" }],
+      items: [{ color: "#0284c7", label: "밀집 구역", shape: "dot" }],
     });
   }
 

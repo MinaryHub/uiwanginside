@@ -101,7 +101,7 @@ async function fetchFromGg(ggKey: string): Promise<LibrariesPayload> {
 }
 
 async function fetchFromOdcloud(rawKey: string): Promise<LibrariesPayload> {
-  const oasRes = await timedFetch(ODCLOUD_OAS, {}, 8_000);
+  const oasRes = await timedFetch(ODCLOUD_OAS, {}, 3_500);
   if (!oasRes.ok) throw new Error(`OAS HTTP ${oasRes.status}`);
   const oas = (await oasRes.json()) as { paths?: Record<string, unknown> };
   const path = Object.keys(oas.paths ?? {})[0];
@@ -109,7 +109,7 @@ async function fetchFromOdcloud(rawKey: string): Promise<LibrariesPayload> {
 
   const key = normalizeServiceKey(rawKey);
   const url = `https://api.odcloud.kr/api${path}?page=1&perPage=100&serviceKey=${key}`;
-  const res = await timedFetch(url, {}, 10_000);
+  const res = await timedFetch(url, {}, 4_500);
   if (!res.ok) {
     const body = await res.text().catch(() => "");
     // 401 / code -4 = 등록되지 않은 인증키. data.go.kr 인증키 자체는 유효해도
