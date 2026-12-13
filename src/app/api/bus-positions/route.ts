@@ -6,8 +6,9 @@ import type { BusPositionsPayload } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
-/** 상류 갱신 주기(16초) + 다중 접속 여유 */
-const CACHE_SEC = 18;
+/** 실시간 버스 위치 CDN 캐시 (10초 신선 + 2초 SWR — 동시 접속 병합은 유지하면서 체감 지연 최소화) */
+const CACHE_SEC = 10;
+const SWR_SEC = 2;
 
 const EMPTY: BusPositionsPayload = {
   routeId: "",
@@ -55,6 +56,7 @@ export async function GET(req: Request) {
             ? `${r.unresolved}대는 수도권 밖 구간이라 위치를 표시하지 않았습니다.`
             : undefined,
           CACHE_SEC,
+          SWR_SEC,
         );
       }
     } catch (e) {
@@ -79,6 +81,7 @@ export async function GET(req: Request) {
       } satisfies BusPositionsPayload,
       undefined,
       CACHE_SEC,
+      SWR_SEC,
     );
   } catch (e) {
     console.error("[bus-positions:tago]", e);
@@ -116,7 +119,12 @@ async function manyRoutes(raw: string) {
     .slice(0, MAX_ROUTES);
 
   if (wanted.length === 0) {
-    return ok({ routes: [] as BusPositionsPayload[], updatedAt: nowISO() }, undefined, CACHE_SEC);
+    return ok(
+      { routes: [] as BusPositionsPayload[], updatedAt: nowISO() },
+      undefined,
+      CACHE_SEC,
+      SWR_SEC,
+    );
   }
 
   const dataKey = process.env.GBIS_SERVICE_KEY;
@@ -128,10 +136,10 @@ async function manyRoutes(raw: string) {
     );
   }
 
-  // 동시 3노선씩 제한해 GBIS/TAGO 세션 폭주를 막는다 (각 노선은 L1+L2 공용 캐시로 보호됨)
+  // 동시 2노선씩 제한해 GBIS/TAGO 초당 세션 한도(99) 충돌을 막는다 (각 노선은 L1+L2 공용 캐시로 보호됨)
   const resolved = await mapWithConcurrency(
     wanted,
-    3,
+    2,
     async (r): Promise<BusPositionsPayload | null> => {
       if (ggKey) {
         try {
@@ -176,5 +184,5 @@ async function manyRoutes(raw: string) {
       positions: r.positions.filter((p) => isInsideUiwang(p.lat, p.lng)),
     }));
 
-  return ok({ routes, updatedAt: nowISO() }, undefined, CACHE_SEC);
+  return ok({ routes, updatedAt: nowISO() }, undefined, CACHE_SEC, SWR_SEC);
 }

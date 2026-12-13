@@ -33,6 +33,20 @@ export interface Fleet {
   emptyAt: Record<string, number>;
 }
 
+/**
+ * 의왕시 핵심 간선·광역 노선(실제 GBIS routeId 검증 완료).
+ * 지도 중심이 공원·산지 등 주변 정류소 도착예정이 비어 있는 구역에 있거나
+ * /api/transit 이 일시 지연되어도 의왕 시내 실시간 3D 버스가 끊기지 않게 유지한다.
+ */
+export const UIWANG_CORE_CANDIDATES = [
+  "208000024:1-1",
+  "208000021:1-2",
+  "208000015:5-2",
+  "208000025:10",
+  "226000022:G3900",
+  "208000027:3030",
+].join(",");
+
 const NO_ROUTES: FleetRoute[] = [];
 export const EMPTY_FLEET: Fleet = { routes: NO_ROUTES, emptyAt: {} };
 

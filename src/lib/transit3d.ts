@@ -180,6 +180,7 @@ export function appendBus3D(batch: Vehicle3DBatch, b: Bus3DInput, zoomScale = 1)
     kind: "bus",
     routeId: b.routeId,
     routeName: b.routeName,
+    nodeName: b.nodeName ?? "",
     key: b.key,
   };
 

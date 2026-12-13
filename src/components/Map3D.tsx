@@ -17,6 +17,7 @@ import { DONG_POPULATION, density as calcDensity } from "@/lib/population";
 import { dongFor } from "@/lib/geo";
 import { LEVEL_COLOR, type TrafficSegment } from "@/lib/traffic";
 import {
+  advanceAlongPath,
   bearingDeg,
   planRun,
   snapWithHeading,
@@ -71,8 +72,8 @@ import type {
 const OPENFREEMAP_STYLE_URL = "https://tiles.openfreemap.org/styles/liberty";
 const TERRARIUM_TILES = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png";
 
-const BUS_TWEEN_DEFAULT_MS = 20_000;
-const BUS_TWEEN_MIN_MS = 8_000;
+const BUS_TWEEN_DEFAULT_MS = 14_000;
+const BUS_TWEEN_MIN_MS = 6_000;
 const BUS_TWEEN_MAX_MS = 60_000;
 
 function busEase(t: number): number {
@@ -588,11 +589,15 @@ export default function Map3D(props: Map3DProps) {
         crowded: number | null;
         lowPlate: boolean;
         nodeName: string;
+        nodeOrder: number | null;
         from: LatLng;
         to: LatLng;
+        rawTo: LatLng;
         shown: LatLng;
+        coastBase: LatLng;
         heading: number;
         at: number;
+        confirmedAt: number;
         dur: number;
         gap: number | null;
         done: boolean;
@@ -1650,11 +1655,12 @@ export default function Map3D(props: Map3DProps) {
               });
             } else if (lid === "vehicles-3d" || lid === "vehicles-labels") {
               if (propsObj.kind === "bus") {
+                const nodeName = typeof propsObj.nodeName === "string" ? propsObj.nodeName : "";
                 setHoverTip({
                   x,
                   y,
                   title: `${String(propsObj.routeName ?? "")}번 버스`,
-                  subtitle: "클릭해 실시간 노선 경로 추적",
+                  subtitle: `${nodeName ? `${nodeName} 부근 · ` : ""}클릭해 실시간 노선 경로 추적`,
                   accent: "#1c7ed6",
                 });
               } else if (propsObj.kind === "subway") {
@@ -2565,23 +2571,34 @@ export default function Map3D(props: Map3DProps) {
               crowded: b.crowded ?? null,
               lowPlate: Boolean(b.lowPlate),
               nodeName: b.nodeName ?? "",
+              nodeOrder: b.nodeOrder ?? null,
               from: startPos,
               to: startPos,
+              rawTo: to,
               shown: startPos,
+              coastBase: startPos,
               heading: snapped ? snapped.heading : 0,
               at: now,
+              confirmedAt: now,
               dur: BUS_TWEEN_DEFAULT_MS,
               gap: null,
               done: true,
               run: null,
             });
           } else {
+            const nextNodeName = b.nodeName ?? "";
+            const nextNodeOrder = b.nodeOrder ?? null;
+            const moved =
+              Math.hypot(to[0] - prev.rawTo[0], to[1] - prev.rawTo[1]) > 0.00003 ||
+              (nextNodeOrder != null && prev.nodeOrder != null && nextNodeOrder !== prev.nodeOrder) ||
+              (Boolean(nextNodeName) && nextNodeName !== prev.nodeName);
+
             prev.routeName = route.routeName;
             prev.crowded = b.crowded ?? null;
             prev.lowPlate = Boolean(b.lowPlate);
-            prev.nodeName = b.nodeName ?? "";
+            prev.nodeName = nextNodeName;
+            prev.nodeOrder = nextNodeOrder ?? prev.nodeOrder;
 
-            const moved = Math.hypot(to[0] - prev.to[0], to[1] - prev.to[1]) > 0.00008;
             if (moved) {
               const dt = now - prev.at;
               const gap =
@@ -2590,25 +2607,33 @@ export default function Map3D(props: Map3DProps) {
                     ? dt
                     : prev.gap * 0.65 + dt * 0.35
                   : prev.gap;
+              const snapped = path && path.length >= 2 ? snapWithHeading(path, to) : null;
+              const targetPos = snapped ? snapped.pos : to;
               prev.gap = gap;
               prev.from = prev.shown;
-              prev.to = to;
+              prev.to = targetPos;
+              prev.rawTo = to;
+              prev.coastBase = targetPos;
               prev.at = now;
+              prev.confirmedAt = now;
               prev.dur = Math.max(
                 BUS_TWEEN_MIN_MS,
                 Math.min(BUS_TWEEN_MAX_MS, gap ?? BUS_TWEEN_DEFAULT_MS),
               );
-              prev.run = path && path.length >= 2 ? planRun(path, prev.from, to) : null;
+              prev.run = path && path.length >= 2 ? planRun(path, prev.from, targetPos) : null;
               if (!prev.run) {
-                prev.heading = bearingDeg(prev.from, to);
+                prev.heading = snapped ? snapped.heading : bearingDeg(prev.from, targetPos);
               }
               prev.done = false;
-            } else if (prev.done && path && path.length >= 2) {
-              // 노선 경로가 뒤늦게 도착한 경우에도 정차 중인 버스를 실제 도로 접선 방향에 정렬
-              const snapped = snapWithHeading(path, prev.shown);
+            } else if (prev.done && path && path.length >= 2 && prev.heading === 0) {
+              // 노선 경로가 뒤늦게 도착한 경우에도 실제 확인 좌표를 도로 접선 방향에 정렬
+              const snapped = snapWithHeading(path, prev.rawTo);
               if (snapped) {
+                prev.to = snapped.pos;
+                prev.coastBase = snapped.pos;
                 prev.shown = snapped.pos;
                 prev.heading = snapped.heading;
+                prev.confirmedAt = now;
               }
             }
           }
@@ -2634,6 +2659,7 @@ export default function Map3D(props: Map3DProps) {
         const zoomScale = Math.max(0.95, Math.min(3.8, Math.pow(2, 15.6 - z) * 0.95));
 
         for (const [key, item] of marks.entries()) {
+          const path = cur.busPaths[item.routeId];
           if (!item.done) {
             const u = Math.min(1, (perfNow - item.at) / item.dur);
             const eased = busEase(u);
@@ -2649,8 +2675,40 @@ export default function Map3D(props: Map3DProps) {
               item.heading = bearingDeg(item.from, item.to);
               item.shown = pos;
             }
-            if (u >= 1) item.done = true;
-            else anyBusMoving = true;
+            if (u >= 1) {
+              item.done = true;
+              item.coastBase = item.shown;
+              item.confirmedAt = perfNow;
+              if (path && path.length >= 2) anyBusMoving = true;
+            } else {
+              anyBusMoving = true;
+            }
+          } else if (path && path.length >= 2) {
+            // 경기버스 정류소 단위 갱신(30~60초) 공백 동안 실제 도로 경로를 따라 최대 180m 이내로 부드럽게 주행
+            const coastSec = Math.max(0, (perfNow - item.confirmedAt) / 1000);
+            const driftM = 180 * (1 - Math.exp(-coastSec / 38));
+            if (driftM > 0.5) {
+              const stepped = advanceAlongPath(path, item.coastBase, driftM);
+              if (stepped) {
+                item.shown = stepped.pos;
+                item.heading = stepped.heading;
+                const movedFromBase =
+                  Math.hypot(
+                    stepped.pos[0] - item.coastBase[0],
+                    stepped.pos[1] - item.coastBase[1],
+                  ) > 0.000002;
+                if (driftM < 176 && movedFromBase) anyBusMoving = true;
+              }
+            } else {
+              const probe = advanceAlongPath(path, item.coastBase, 1);
+              if (
+                probe &&
+                Math.hypot(probe.pos[0] - item.coastBase[0], probe.pos[1] - item.coastBase[1]) >
+                  0.000002
+              ) {
+                anyBusMoving = true;
+              }
+            }
           }
 
           appendBus3D(
