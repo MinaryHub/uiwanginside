@@ -453,7 +453,7 @@ function DashboardInner({ appKey }: { appKey?: string }) {
     },
   );
   const transit = useSWR<ApiEnvelope<TransitPayload>>(
-    def?.layers.bus || needs("transit") || !!busAlert || (is3d && effectiveLayers.transit)
+    def?.layers.bus || needs("transit") || !!busAlert || effectiveLayers.transit
       ? `/api/transit?${geo}`
       : null,
     swrFetcher,
@@ -535,7 +535,7 @@ function DashboardInner({ appKey }: { appKey?: string }) {
     },
   );
   const subway = useSWR<ApiEnvelope<SubwayPayload>>(
-    needs("subway") || (is3d && effectiveLayers.transit) ? "/api/subway" : null,
+    needs("subway") || effectiveLayers.transit ? "/api/subway" : null,
     swrFetcher,
     {
       refreshInterval: 30_000,
@@ -577,7 +577,7 @@ function DashboardInner({ appKey }: { appKey?: string }) {
    *
    * 여기서는 자르지 않는다. 무엇을 띄울지는 아래에서 정한다.
    */
-  const busLayerActive = !!def?.layers.bus || (is3d && effectiveLayers.transit);
+  const busLayerActive = !!def?.layers.bus || effectiveLayers.transit;
   const busCandidates = useMemo(() => {
     if (!busLayerActive || tracked) return "";
     const seen = new Map<string, { name: string; sec: number }>();
@@ -1104,7 +1104,7 @@ function DashboardInner({ appKey }: { appKey?: string }) {
       : narrowed;
   }, [basePlaces, pinned, only, mode, industryFilter]);
   const showTrafficLayer = !!def?.layers.traffic || (is3d && effectiveLayers.traffic);
-  const showCctvLayer = !!def?.layers.cctv || (is3d && effectiveLayers.traffic);
+  const showCctvLayer = !!def?.layers.cctv || effectiveLayers.traffic;
   const showIncidentsLayer = !!def?.layers.incidents || (is3d && effectiveLayers.traffic);
 
   const mapIncidents = showIncidentsLayer
@@ -1536,6 +1536,8 @@ function DashboardInner({ appKey }: { appKey?: string }) {
     toggleMode(TAB_MODE[t]);
   };
 
+  const liveBusCount = mapBusPositions.reduce((sum, r) => sum + r.positions.length, 0);
+
   const summary = (
     <SummaryStrip
       weather={weather.data}
@@ -1543,6 +1545,8 @@ function DashboardInner({ appKey }: { appKey?: string }) {
       traffic={traffic.data}
       medical={medical.data}
       news={news.data}
+      busCount={liveBusCount}
+      subway={subway.data}
       openTab={openTab}
       onOpenInfo={openFromSummary}
     />

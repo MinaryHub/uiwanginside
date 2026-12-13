@@ -238,31 +238,35 @@ export function buildDataPillarsGeoJSON(input: DataPillarsInput): GeoJSON.Featur
     }
   }
 
-  // 4) 고속도로 도로 CCTV 3D 관제 타워 (도로 위 어디에 카메라가 있는지 원거리에서도 식별)
+  // 4) 경기도교통정보센터(GITS) 시내·고속도로 CCTV 3D 관제 타워
   if (input.trafficEnabled && input.cctvs && input.cctvs.length > 0) {
     for (const cam of input.cctvs) {
       if (!Number.isFinite(cam.lat) || !Number.isFinite(cam.lng)) continue;
+      const isCity = cam.category === "city";
+      const mastColor = isCity ? "#0c4a6e" : "#1e293b";
+      const capColor = isCity ? "#38bdf8" : "#22d3ee";
+      const height = isCity ? 24 : 26;
       const meta = {
         kind: "cctv",
         id: cam.id,
         name: `${cam.name} CCTV`,
-        subtitle: cam.road ? `${cam.road} · 클릭해 도로 영상 보기` : "클릭해 실시간 도로 영상 보기",
+        subtitle: cam.road ? `${cam.road} · 클릭해 실시간 영상 재생` : "클릭해 실시간 도로 영상 재생",
         accent: "#0284c7",
       };
       features.push({
         type: "Feature",
-        properties: { ...meta, color: "#1e293b", base: 0, height: 28 },
+        properties: { ...meta, color: mastColor, base: 0, height },
         geometry: {
           type: "Polygon",
-          coordinates: [regularPolygonRing(cam.lat, cam.lng, 9.5, 8, Math.PI / 8)],
+          coordinates: [regularPolygonRing(cam.lat, cam.lng, 7.5, 8, Math.PI / 8)],
         },
       });
       features.push({
         type: "Feature",
-        properties: { ...meta, color: "#38bdf8", base: 28, height: 33 },
+        properties: { ...meta, color: capColor, base: height, height: height + 4 },
         geometry: {
           type: "Polygon",
-          coordinates: [regularPolygonRing(cam.lat, cam.lng, 12.5, 8, Math.PI / 8)],
+          coordinates: [regularPolygonRing(cam.lat, cam.lng, 9.8, 8, Math.PI / 8)],
         },
       });
     }
