@@ -15,6 +15,21 @@ const nextConfig: NextConfig = {
    * Vercel 은 빌드 때 VERCEL=1 을 넣는다. GitHub 의 도커 빌드에는 없다.
    */
   output: process.env.VERCEL ? undefined : "standalone",
+  /**
+   * 옛 주소(uiwanginside.vercel.app)로 들어온 요청과 이미 쌓인 색인을
+   * 정본 도메인으로 넘긴다. 호스트를 정확히 비교하므로 프리뷰 배포
+   * (*-git-*.vercel.app)에는 영향이 없다.
+   */
+  async redirects() {
+    return [
+      {
+        source: "/:path*",
+        has: [{ type: "host" as const, value: "uiwanginside.vercel.app" }],
+        destination: "https://uiwanginside.minary.studio/:path*",
+        permanent: true,
+      },
+    ];
+  },
   async headers() {
     return [
       {
