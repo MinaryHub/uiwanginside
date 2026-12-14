@@ -2,25 +2,23 @@
 
 import { useEffect, useState } from "react";
 import { Section, Skeleton, Empty, LiveDot, Notice, Unavailable } from "@/components/ui";
-import { formatKstClock } from "@/lib/subway";
+import { computeLiveArrivalEtaSec, formatKstClock, SUBWAY_APPROACH_SEC, SUBWAY_PLATFORM_DWELL_SEC } from "@/lib/subway";
 import type { ApiEnvelope, SubwayArrival, SubwayPayload } from "@/lib/types";
 
 function formatEta(item: SubwayArrival, nowMs: number): { text: string; urgent: boolean } {
-  const ageSec =
-    typeof item.observedAt === "number" && Number.isFinite(item.observedAt)
-      ? Math.max(0, Math.min(120, (nowMs - item.observedAt) / 1000))
-      : 0;
-
-  if (item.etaSec != null) {
-    const rem = Math.round(item.etaSec - ageSec);
-    if (rem <= 15 && rem >= -24) {
-      return { text: item.statusCode === 0 ? "의왕 진입" : "의왕 도착", urgent: true };
+  const rem = computeLiveArrivalEtaSec(item, nowMs);
+  if (rem != null) {
+    if (rem <= 6 && rem >= -SUBWAY_PLATFORM_DWELL_SEC) {
+      return { text: "의왕 정차", urgent: true };
     }
-    if (rem < -24) {
+    if (rem < -SUBWAY_PLATFORM_DWELL_SEC) {
       return { text: "의왕 출발", urgent: false };
     }
     const clock = formatKstClock(nowMs + rem * 1000);
-    if (rem < 60) {
+    if (rem <= SUBWAY_APPROACH_SEC + 5) {
+      return { text: `의왕 진입 · ${clock} 도착`, urgent: true };
+    }
+    if (rem < 55) {
       return { text: `곧 도착 · ${clock} 예정`, urgent: true };
     }
     const min = Math.max(1, Math.round(rem / 60));
@@ -45,6 +43,11 @@ function DirectionCol({
   items: SubwayArrival[];
   nowMs: number;
 }) {
+  const visibleItems = items.filter((t) => {
+    const rem = computeLiveArrivalEtaSec(t, nowMs);
+    return rem == null || rem >= -30;
+  });
+
   return (
     <div className="rounded-[var(--radius)] bg-[var(--surface-2)] p-2.5">
       <div className="mb-1.5 flex items-baseline justify-between gap-1">
@@ -55,13 +58,13 @@ function DirectionCol({
           {sub}
         </span>
       </div>
-      {items.length === 0 ? (
+      {visibleItems.length === 0 ? (
         <p className="py-1 text-[length:var(--text-2xs)] text-[var(--text-faint)]">
           도착 예정 없음
         </p>
       ) : (
         <ul className="space-y-1.5">
-          {items.slice(0, 3).map((t) => {
+          {visibleItems.slice(0, 3).map((t) => {
             const eta = formatEta(t, nowMs);
             const dest = t.trainLineNm.split("-")[0]?.trim() || t.trainLineNm;
             const isExpress = t.trainType.includes("급행") || t.trainType.includes("특급") || t.trainType.includes("ITX");

@@ -412,6 +412,7 @@ export function appendSubwayTrains3D(
     synced = raw
       .map((t) => {
         const st = computeTruthTrackState(t, LINE1_CORRIDOR_ANCHORS, nowMs);
+        if (st.expired) return null;
         return {
           id: t.id,
           trainNo: t.trainNo,
@@ -419,11 +420,12 @@ export function appendSubwayTrains3D(
           trainType: t.trainType,
           destination: t.destination,
           headDistM: st.distM,
+          remEtaSec: st.remEtaSec,
           statusLabel: st.statusLabel,
           dwelling: st.dwelling,
         };
       })
-      .filter((t) => t.headDistM >= -350 && t.headDistM <= LINE1_TOTAL_M + 350);
+      .filter((t): t is SyncedSubwayTrain => t !== null && t.headDistM >= -350 && t.headDistM <= LINE1_TOTAL_M + 350);
   }
 
   if (synced.length === 0) return;

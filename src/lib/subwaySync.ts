@@ -1,21 +1,27 @@
 import type { SubwayArrival, SubwayLiveTrain, SubwayPayload } from "./types";
-import { formatKstClock } from "./subway";
+import {
+  formatKstClock,
+  SUBWAY_APPROACH_SEC,
+  SUBWAY_MAX_STALE_SEC,
+  SUBWAY_PLATFORM_DWELL_SEC,
+} from "./subway";
 
 /**
  * 수도권 1호선(경부선) 의왕 구간 실측 역간 물리·시간표 기반 실시간 열차 동기화 엔진.
  *
- * 핵심 보정 원리:
- * 1) 실제 관측 시각(`recptnDt` → `observedAt`) 기반 경과 시간 보정:
- *    서울 열린데이터광장 TOPIS 피드의 수집 지연(15~45초)을 그대로 보상한다.
- * 2) 역·상태코드(`trainSttus` / `arvlCd`: 0 진입 · 1 도착 · 2 출발 · 3 전역출발) 정밀 앵커링:
- *    - 도착(1) 시 실제 승강장 좌표에 24초간 정차한다.
- *    - 진입(0) 시 역 240m 앞에서 부드럽게 감속해 승강장에 정차한다.
- *    - 출발(2)·전역출발(3) 시 실측 역간 거리·소요시간 S-커브(가속→순항→감속)로 주행하되,
- *      다음 역 진입/도착 확인 전에는 다음 역 160m 앞에서 자연 대기해 과도한 선행을 차단한다.
- *    - 급행/특급 열차는 무정차 통과역(군포·당정)에서 정차하지 않고 순항 통과한다.
- * 3) 상태 유지 탄성 추적(`SubwayTrackSync`):
- *    열차번호(`trainNo`)별로 선로 누적 거리를 유지해 새 폴링 수신 시 순간이동(텔레포트)이나
- *    뒤로 후진하는 현상 없이 실제 열차처럼 연속적으로 가감속한다.
+ * 핵심 설계:
+ * 1) 연속 다중 역 시간표 전파(`propagateCorridorFromStation`):
+ *    코레일 1호선 피드는 역 진입/도착 이벤트 간격이 92~170초 이상이므로, 기존 130초
+ *    시간 클램프와 82% 지수 감속 캡(선로 중간 정지 원인)을 완전히 제거했다.
+ *    열차는 승강장(군포·당정·의왕·성균관대)에서만 정확히 22초 정차하고,
+ *    역간 선로에서는 가속→순항→감속 S-커브로 다음 역 승강장까지 끊김 없이 주행한다.
+ * 2) 3D 위치 ↔ 의왕역 도착시간 단일 진실원(`estimateUiwangEtaFromTrackDist`):
+ *    열차의 실제 표시 선로 거리(`shownDistM`)에서 의왕역까지 남은 소요시간과
+ *    예정 시각(`HH:MM`)을 동일 시간표 모델로 역산해, 3D 열차 위치·라벨·역 배지가
+ *    항상 1초 단위로 일치한다.
+ * 3) 유령 열차 자동 제거 & 무정지 탄성 추종(`SubwayTrackSync`):
+ *    7분 이상 갱신 없는 만료 레코드는 즉시 정리하고, 신호 지연으로 시뮬레이션이
+ *    살짝 앞선 경우에도 선로 중간에 멈추지 않고 서행하며 실차와 부드럽게 합류한다.
  */
 
 export interface CorridorAnchors {
@@ -28,7 +34,7 @@ export interface CorridorAnchors {
 /** 경부선 북→남 순서 (금정~화서 6개역) */
 const STATION_ORDER = ["금정", "군포", "당정", "의왕", "성균관대", "화서"] as const;
 
-/** 역간 실측 소요시간 (초, 코레일 경부선 1호선 기준) */
+/** 역간 실측 소요시간 (초, 코레일 경부선 1호선 기준 — subway.ts 와 100% 동일) */
 const LEG_TIME_LOCAL: Record<string, number> = {
   "금정:군포": 150,
   "군포:당정": 92,
@@ -48,13 +54,15 @@ const LEG_TIME_EXPRESS: Record<string, number> = {
 /** 급행 열차가 정차하지 않고 통과하는 역 */
 const EXPRESS_PASS_STATIONS = new Set(["군포", "당정"]);
 
-/** 표준 승강장 정차 시간 (초) */
-const PLATFORM_DWELL_SEC = 24;
-/** 역 진입 감속 구간 거리 (m) 및 소요시간 (초) */
+/** 역 진입 감속 구간 거리 (m) */
 const APPROACH_DIST_M = 240;
-const APPROACH_SEC = 17;
 /** TOPIS → OpenAPI 릴레이 기본 전송 지연 보정치 (초) */
 const BASE_FEED_LAG_SEC = 3.0;
+/** 1호선 최대 순항·추격 속도 상한 (m/s, ≈108 km/h) */
+const MAX_RAIL_SPEED_MPS = 30;
+/** 1호선 물리 가감속 한계 (m/s²) */
+const MAX_RAIL_ACCEL_MPS2 = 1.6;
+const MAX_RAIL_DECEL_MPS2 = 2.0;
 
 function legKey(a: string, b: string): string {
   const ia = STATION_ORDER.indexOf(a as (typeof STATION_ORDER)[number]);
@@ -67,6 +75,10 @@ function legDurationSec(a: string, b: string, isExpress: boolean): number {
   return (isExpress ? LEG_TIME_EXPRESS[k] : LEG_TIME_LOCAL[k]) ?? 145;
 }
 
+function stopsAtStation(station: string, isExpress: boolean): boolean {
+  return !(isExpress && EXPRESS_PASS_STATIONS.has(station));
+}
+
 /**
  * 실제 열차 가감속(가속 → 순항 → 감속)을 근사하는 부드러운 진행률 곡선 (0~1).
  * 급행 무정차 통과역 측에서는 감속 없이 순항 통과한다.
@@ -74,19 +86,30 @@ function legDurationSec(a: string, b: string, isExpress: boolean): number {
 function railEase(u: number, stopStart: boolean, stopEnd: boolean): number {
   const t = Math.max(0, Math.min(1, u));
   if (stopStart && stopEnd) {
-    // 양쪽 역 정차: 완만한 S-커브 (출발 가속 + 도착 감속)
     const smooth = t * t * (3 - 2 * t);
     return 0.45 * t + 0.55 * smooth;
   }
   if (stopStart && !stopEnd) {
-    // 출발 가속 후 고속 통과
     return 0.55 * t + 0.45 * (t * t);
   }
   if (!stopStart && stopEnd) {
-    // 고속 진입 후 역 정차 감속
     return 0.55 * t + 0.45 * (1 - (1 - t) * (1 - t));
   }
   return t;
+}
+
+/** `railEase` 의 단조 역함수 (이분탐색 10회, 오차 <0.001) — 선로 거리에서 남은 시간 정밀 역산 */
+function invertRailEase(posRatio: number, stopStart: boolean, stopEnd: boolean): number {
+  const y = Math.max(0, Math.min(1, posRatio));
+  if (!stopStart && !stopEnd) return y;
+  let lo = 0;
+  let hi = 1;
+  for (let i = 0; i < 10; i++) {
+    const mid = (lo + hi) * 0.5;
+    if (railEase(mid, stopStart, stopEnd) < y) lo = mid;
+    else hi = mid;
+  }
+  return (lo + hi) * 0.5;
 }
 
 function neighborStation(station: string, direction: "up" | "down", step: 1 | -1): string | null {
@@ -106,76 +129,322 @@ function isExpressTrain(trainType: string): boolean {
   return /급행|특급|ITX/i.test(trainType);
 }
 
+interface PropagatedRailState {
+  distM: number;
+  dwelling: boolean;
+  dwellingStation: string | null;
+  speedMps: number;
+  fallbackLabel: string;
+}
+
+/**
+ * 기준역과 초기 상태(진입/정차/출발)에서 경과 시간(`elapsedSec`)만큼
+ * 실제 1호선 다중 역 시간표(진입감속 → 22초 정차 → 다음 역 주행 → 정차 → ...)를
+ * 끊김 없이 전진시킨다. 선로 중간에서 절대 멈추지 않는다.
+ */
+function propagateCorridorFromStation(opts: {
+  startStation: string;
+  phase: "approach" | "dwell" | "cruise";
+  initialCruiseU?: number;
+  elapsedSec: number;
+  direction: "up" | "down";
+  isExpress: boolean;
+  anchors: CorridorAnchors;
+}): PropagatedRailState {
+  const { startStation, direction, isExpress, anchors } = opts;
+  const dirSign = direction === "up" ? -1 : 1;
+  const cruiseSpeed = isExpress ? 23.0 : 17.5;
+  let curSt = startStation;
+  let phase: "approach" | "dwell" | "cruise" = opts.phase;
+  let rem = Math.max(0, opts.elapsedSec);
+  let initialU = Math.max(0, Math.min(0.95, opts.initialCruiseU ?? 0));
+
+  for (let hop = 0; hop < 8; hop++) {
+    const curM = anchors.stationM[curSt];
+    if (curM == null) break;
+    const stopsHere = stopsAtStation(curSt, isExpress);
+
+    if (phase === "approach") {
+      if (!stopsHere) {
+        // 급행 무정차 통과역: 감속 없이 통과 후 바로 다음 역으로 순항
+        const passTime = APPROACH_DIST_M / 23.5;
+        if (rem <= passTime) {
+          return {
+            distM: moveToward(curM - dirSign * APPROACH_DIST_M, curM, rem / passTime),
+            dwelling: false,
+            dwellingStation: null,
+            speedMps: 23.5,
+            fallbackLabel: `${curSt} 통과`,
+          };
+        }
+        rem -= passTime;
+        phase = "cruise";
+        initialU = 0;
+        continue;
+      }
+      if (rem < SUBWAY_APPROACH_SEC) {
+        const u = railEase(rem / SUBWAY_APPROACH_SEC, false, true);
+        return {
+          distM: moveToward(curM - dirSign * APPROACH_DIST_M, curM, u),
+          dwelling: false,
+          dwellingStation: null,
+          speedMps: Math.max(3, (APPROACH_DIST_M / SUBWAY_APPROACH_SEC) * (1 - rem / SUBWAY_APPROACH_SEC)),
+          fallbackLabel: `${curSt} 진입`,
+        };
+      }
+      rem -= SUBWAY_APPROACH_SEC;
+      phase = "dwell";
+    }
+
+    if (phase === "dwell") {
+      const dwellSec = stopsHere ? SUBWAY_PLATFORM_DWELL_SEC : 0;
+      if (rem < dwellSec) {
+        return {
+          distM: curM,
+          dwelling: true,
+          dwellingStation: curSt,
+          speedMps: 0,
+          fallbackLabel: `${curSt} 정차`,
+        };
+      }
+      rem -= dwellSec;
+      phase = "cruise";
+      initialU = 0;
+    }
+
+    // phase === "cruise": curSt → nextSt 전 구간 S-커브 주행 (100% 완주 후 다음 역 정차)
+    const nextSt = neighborStation(curSt, direction, 1);
+    if (!nextSt || anchors.stationM[nextSt] == null) {
+      // 코리더 끝(군포 북쪽 / 성균관대 남쪽)을 벗어나면 일정 순항 속도로 자연스럽게 화면 밖 퇴장
+      return {
+        distM: curM + dirSign * rem * cruiseSpeed,
+        dwelling: false,
+        dwellingStation: null,
+        speedMps: cruiseSpeed,
+        fallbackLabel: direction === "up" ? "서울 방면" : "수원 방면",
+      };
+    }
+
+    const nextM = anchors.stationM[nextSt];
+    const legSec = legDurationSec(curSt, nextSt, isExpress);
+    const stopNext = stopsAtStation(nextSt, isExpress);
+    const startSec = initialU * legSec;
+    const totalSec = startSec + rem;
+
+    if (totalSec < legSec) {
+      const u = totalSec / legSec;
+      const eased = railEase(u, stopsHere, stopNext);
+      const legDistM = Math.abs(nextM - curM);
+      const avgV = legDistM / legSec;
+      // S-커브 미분 근사 순시 속도
+      const du = 0.01;
+      const slope =
+        (railEase(Math.min(1, u + du), stopsHere, stopNext) -
+          railEase(Math.max(0, u - du), stopsHere, stopNext)) /
+        (Math.min(1, u + du) - Math.max(0, u - du) || 1);
+      const instSpeed = Math.max(3.5, Math.min(MAX_RAIL_SPEED_MPS, avgV * slope));
+      return {
+        distM: moveToward(curM, nextM, eased),
+        dwelling: false,
+        dwellingStation: null,
+        speedMps: instSpeed,
+        fallbackLabel: curSt === "의왕" ? "의왕 출발" : `${nextSt} 방면`,
+      };
+    }
+
+    // 다음 역 승강장에 정확히 도착 → 다음 루프에서 정차(또는 급행 통과) 처리
+    rem = totalSec - legSec;
+    curSt = nextSt;
+    phase = "dwell";
+    initialU = 0;
+  }
+
+  const endM = anchors.stationM[curSt] ?? anchors.uiwangM;
+  return {
+    distM: endM + dirSign * rem * cruiseSpeed,
+    dwelling: false,
+    dwellingStation: null,
+    speedMps: cruiseSpeed,
+    fallbackLabel: direction === "up" ? "서울 방면" : "수원 방면",
+  };
+}
+
 /**
  * `etaSec`(의왕역 도착 예정 초)만으로 실제 역간 구간·정차 시간을 역산해 선로 누적 거리를 구한다.
- * (`realtimePosition` 이 없거나 먼 역에서 접근 중일 때 정확한 폴백)
+ * (`realtimePosition` 이 없거나 코리더 밖 역에서 접근 중일 때 사용)
  */
 function distFromUiwangEta(
   remEtaSec: number,
   direction: "up" | "down",
   isExpress: boolean,
   anchors: CorridorAnchors,
-): number {
+): PropagatedRailState {
   const uiwangM = anchors.uiwangM;
-  if (Math.abs(remEtaSec) < 0.5) return uiwangM;
-
-  // 이미 의왕역을 지나간 경우 (음수 ETA)
-  if (remEtaSec < 0) {
-    const afterSec = -remEtaSec;
-    const nextSt = neighborStation("의왕", direction, 1);
-    if (!nextSt) return uiwangM;
-    const nextM = anchors.stationM[nextSt];
-    const legSec = legDurationSec("의왕", nextSt, isExpress);
-    const stopEnd = !(isExpress && EXPRESS_PASS_STATIONS.has(nextSt));
-    if (afterSec <= legSec) {
-      return moveToward(uiwangM, nextM, railEase(afterSec / legSec, true, stopEnd));
-    }
-    const next2 = neighborStation(nextSt, direction, 1);
-    if (!next2) return nextM;
-    const dwell = stopEnd ? PLATFORM_DWELL_SEC : 0;
-    const rem2 = Math.max(0, afterSec - legSec - dwell);
-    const leg2Sec = legDurationSec(nextSt, next2, isExpress);
-    return moveToward(nextM, anchors.stationM[next2], railEase(rem2 / leg2Sec, stopEnd, true));
+  if (remEtaSec <= 0 && remEtaSec >= -SUBWAY_PLATFORM_DWELL_SEC) {
+    return {
+      distM: uiwangM,
+      dwelling: true,
+      dwellingStation: "의왕",
+      speedMps: 0,
+      fallbackLabel: "의왕 정차",
+    };
+  }
+  if (remEtaSec < -SUBWAY_PLATFORM_DWELL_SEC) {
+    return propagateCorridorFromStation({
+      startStation: "의왕",
+      phase: "cruise",
+      elapsedSec: -remEtaSec - SUBWAY_PLATFORM_DWELL_SEC,
+      direction,
+      isExpress,
+      anchors,
+    });
   }
 
-  // 의왕역으로 접근 중 (양수 ETA): 의왕역에서 반대 방향(접근 쪽)으로 역순 적분
+  // 의왕역 접근 중 (양수 ETA): 의왕역에서 접근 방향으로 역순 적분
   let rem = remEtaSec;
   let curSt = "의왕";
   while (rem > 0) {
     const prevSt = neighborStation(curSt, direction, -1);
     if (!prevSt) {
       const dirSign = direction === "up" ? 1 : -1;
-      return anchors.stationM[curSt] + dirSign * rem * (isExpress ? 21 : 16.5);
+      const v = isExpress ? 22 : 16.5;
+      return {
+        distM: anchors.stationM[curSt] + dirSign * rem * v,
+        dwelling: false,
+        dwellingStation: null,
+        speedMps: v,
+        fallbackLabel: `${curSt} 방면`,
+      };
     }
     const curM = anchors.stationM[curSt];
     const prevM = anchors.stationM[prevSt];
     const legSec = legDurationSec(prevSt, curSt, isExpress);
-    const stopPrev = !(isExpress && EXPRESS_PASS_STATIONS.has(prevSt));
-    const stopCur = !(isExpress && EXPRESS_PASS_STATIONS.has(curSt));
+    const stopPrev = stopsAtStation(prevSt, isExpress);
+    const stopCur = stopsAtStation(curSt, isExpress);
 
     if (rem <= legSec) {
-      const progressFromPrev = 1 - rem / legSec;
-      return moveToward(prevM, curM, railEase(progressFromPrev, stopPrev, stopCur));
+      const u = 1 - rem / legSec;
+      return {
+        distM: moveToward(prevM, curM, railEase(u, stopPrev, stopCur)),
+        dwelling: false,
+        dwellingStation: null,
+        speedMps: isExpress ? 22 : 17,
+        fallbackLabel: `${curSt} 방면`,
+      };
     }
     rem -= legSec;
-    const dwell = stopPrev ? PLATFORM_DWELL_SEC : 0;
+    const dwell = stopPrev ? SUBWAY_PLATFORM_DWELL_SEC : 0;
     if (rem <= dwell) {
-      return prevM; // 이전 역 승강장 정차 중
+      return {
+        distM: prevM,
+        dwelling: true,
+        dwellingStation: prevSt,
+        speedMps: 0,
+        fallbackLabel: `${prevSt} 정차`,
+      };
     }
     rem -= dwell;
     curSt = prevSt;
   }
-  return uiwangM;
+  return {
+    distM: uiwangM,
+    dwelling: true,
+    dwellingStation: "의왕",
+    speedMps: 0,
+    fallbackLabel: "의왕 정차",
+  };
+}
+
+/**
+ * 3D 선로 위의 실제 열차 위치(`distM`)에서 의왕역 승강장(`anchors.uiwangM`)까지의
+ * 정확한 남은 도착 예정 시간(초)을 역산한다.
+ * - 양수: 의왕역 접근 중 (초)
+ * - 0: 의왕역 정차 중
+ * - 음수: 의왕역을 이미 출발·통과함
+ */
+export function estimateUiwangEtaFromTrackDist(
+  distM: number,
+  direction: "up" | "down",
+  isExpress: boolean,
+  anchors: CorridorAnchors,
+  dwellingStation?: string | null,
+): number {
+  const dirSign = direction === "up" ? -1 : 1;
+  const toUiwangM = (anchors.uiwangM - distM) * dirSign;
+
+  if (Math.abs(toUiwangM) <= 35) return 0;
+  if (toUiwangM < -35) {
+    const cruiseSpeed = isExpress ? 22 : 17;
+    return -Math.round(SUBWAY_PLATFORM_DWELL_SEC + Math.abs(toUiwangM) / cruiseSpeed);
+  }
+
+  // 의왕역 접근 방향 구간(군포/당정 또는 성균관대/화서)을 순서대로 탐색해 남은 시간 합산
+  let curSt = "의왕";
+  let accSec = 0;
+  for (let step = 0; step < 5; step++) {
+    const prevSt = neighborStation(curSt, direction, -1);
+    if (!prevSt || anchors.stationM[prevSt] == null) {
+      const curM = anchors.stationM[curSt];
+      const extraM = Math.max(0, (curM - distM) * dirSign);
+      return Math.round(accSec + extraM / (isExpress ? 22 : 16.5));
+    }
+    const curM = anchors.stationM[curSt];
+    const prevM = anchors.stationM[prevSt];
+    const legSec = legDurationSec(prevSt, curSt, isExpress);
+    const stopPrev = stopsAtStation(prevSt, isExpress);
+    const stopCur = stopsAtStation(curSt, isExpress);
+
+    const spanM = (curM - prevM) * dirSign;
+    const fromPrevM = (distM - prevM) * dirSign;
+
+    if (fromPrevM >= -25 && fromPrevM <= spanM + 25) {
+      const ratio = Math.max(0, Math.min(1, fromPrevM / Math.max(1, spanM)));
+      const u = invertRailEase(ratio, stopPrev, stopCur);
+      const remLegSec = legSec * (1 - u);
+      const dwellBonus =
+        dwellingStation === prevSt && stopPrev ? Math.round(SUBWAY_PLATFORM_DWELL_SEC * 0.5) : 0;
+      return Math.max(1, Math.round(accSec + remLegSec + dwellBonus));
+    }
+
+    accSec += legSec + (stopPrev ? SUBWAY_PLATFORM_DWELL_SEC : 0);
+    curSt = prevSt;
+  }
+
+  return Math.max(1, Math.round(accSec));
+}
+
+function formatTrainStatusLabel(
+  remEtaSec: number | null,
+  nowMs: number,
+  fallback: string,
+  dwellingStation?: string | null,
+): string {
+  if (dwellingStation === "의왕") return "의왕 정차";
+  if (remEtaSec != null) {
+    if (remEtaSec <= 6 && remEtaSec >= -SUBWAY_PLATFORM_DWELL_SEC) return "의왕 정차";
+    if (remEtaSec < -SUBWAY_PLATFORM_DWELL_SEC) return fallback || "의왕 출발";
+    const clock = formatKstClock(nowMs + remEtaSec * 1000);
+    if (remEtaSec <= SUBWAY_APPROACH_SEC + 5) return `의왕 진입 (${clock})`;
+    if (remEtaSec < 55) return `곧 도착 (${clock})`;
+    return `의왕 ${Math.max(1, Math.round(remEtaSec / 60))}분 (${clock})`;
+  }
+  return fallback;
 }
 
 export interface TruthTrackState {
   distM: number;
   /** 현재 정차(승강장 대기) 중인지 */
   dwelling: boolean;
+  /** 정차 중인 역 이름 */
+  dwellingStation: string | null;
   /** 추정 순시 속도 (m/s) */
   speedMps: number;
-  /** 라벨용 상태 문구 (예: "의왕 정차", "2분", "당정 통과") */
+  /** 의왕역 기준 남은 도착 초 (양수 접근, 0 정차, 음수 출발) */
+  remEtaSec: number | null;
+  /** 라벨용 상태 문구 (예: "의왕 정차", "의왕 2분 (18:31)") */
   statusLabel: string;
+  /** 7분 이상 갱신 없는 만료 유령 열차 여부 */
+  expired: boolean;
 }
 
 /**
@@ -188,197 +457,127 @@ export function computeTruthTrackState(
   nowMs: number,
 ): TruthTrackState {
   const isExpress = isExpressTrain(train.trainType);
-  const rawAgeSec = Math.max(0, Math.min(130, (nowMs - train.observedAt) / 1000));
-  const elapsedSec = rawAgeSec + BASE_FEED_LAG_SEC;
-
-  const st = train.stationName;
-  const stM = st ? anchors.stationM[st] : undefined;
-  const dirSign = train.direction === "up" ? -1 : 1; // 상행은 선로 누적거리 감소, 하행은 증가
-
-  const remEta = train.etaSec != null ? train.etaSec - elapsedSec : null;
-
-  const formatEtaLabel = (fallback: string): string => {
-    if (remEta != null) {
-      if (remEta <= 15 && remEta >= -PLATFORM_DWELL_SEC) return "의왕 정차";
-      if (remEta < -PLATFORM_DWELL_SEC) return "의왕 출발";
-      const clock = formatKstClock(nowMs + remEta * 1000);
-      if (remEta < 55) return `곧 도착 (${clock})`;
-      return `의왕 ${Math.max(1, Math.round(remEta / 60))}분 (${clock})`;
-    }
-    return fallback;
-  };
-
-  // 기준 역이 의왕 코리더(금정~화서) 내에 있을 때: 상태코드(0/1/2/3/4/5) 기반 정밀 앵커링
-  if (stM != null && st) {
-    const nextSt = neighborStation(st, train.direction, 1);
-    const prevSt = neighborStation(st, train.direction, -1);
-    const nextM = nextSt ? anchors.stationM[nextSt] : null;
-    const prevM = prevSt ? anchors.stationM[prevSt] : null;
-    const stopsHere = !(isExpress && EXPRESS_PASS_STATIONS.has(st));
-
-    // 0: 해당 역 진입 중 (240m 앞 → 승강장 감속 → 정차 → 출발)
-    if (train.statusCode === 0) {
-      if (!stopsHere && nextM != null && nextSt) {
-        // 급행 무정차 통과역 진입: 감속 없이 통과
-        const speed = 23.5;
-        const d = stM - dirSign * APPROACH_DIST_M + dirSign * speed * elapsedSec;
-        const capM = nextM - dirSign * 180;
-        const clamped = dirSign > 0 ? Math.min(d, capM) : Math.max(d, capM);
-        return {
-          distM: clamped,
-          dwelling: false,
-          speedMps: speed,
-          statusLabel: formatEtaLabel(`${st} 통과`),
-        };
-      }
-      if (elapsedSec <= APPROACH_SEC) {
-        const u = railEase(elapsedSec / APPROACH_SEC, false, true);
-        const startM = stM - dirSign * APPROACH_DIST_M;
-        return {
-          distM: moveToward(startM, stM, u),
-          dwelling: false,
-          speedMps: Math.max(2, (APPROACH_DIST_M / APPROACH_SEC) * (1 - elapsedSec / APPROACH_SEC)),
-          statusLabel: st === "의왕" ? "의왕 진입" : formatEtaLabel(`${st} 진입`),
-        };
-      }
-      const afterArrive = elapsedSec - APPROACH_SEC;
-      if (afterArrive <= PLATFORM_DWELL_SEC) {
-        return {
-          distM: stM,
-          dwelling: true,
-          speedMps: 0,
-          statusLabel: st === "의왕" ? "의왕 정차" : formatEtaLabel(`${st} 정차`),
-        };
-      }
-      if (nextM != null && nextSt) {
-        const runSec = afterArrive - PLATFORM_DWELL_SEC;
-        const legSec = legDurationSec(st, nextSt, isExpress);
-        const stopNext = !(isExpress && EXPRESS_PASS_STATIONS.has(nextSt));
-        const maxU = 0.82;
-        const u = maxU * (1 - Math.exp(-(runSec / legSec) / maxU));
-        return {
-          distM: moveToward(stM, nextM, railEase(u, true, stopNext)),
-          dwelling: false,
-          speedMps: isExpress ? 22 : 17,
-          statusLabel: st === "의왕" ? "의왕 출발" : formatEtaLabel(`${st} 출발`),
-        };
-      }
-      return { distM: stM, dwelling: true, speedMps: 0, statusLabel: `${st} 정차` };
-    }
-
-    // 1: 해당 역 승강장 도착(정차 중)
-    if (train.statusCode === 1) {
-      if (elapsedSec <= PLATFORM_DWELL_SEC) {
-        return {
-          distM: stM,
-          dwelling: true,
-          speedMps: 0,
-          statusLabel: st === "의왕" ? "의왕 정차" : formatEtaLabel(`${st} 정차`),
-        };
-      }
-      if (nextM != null && nextSt) {
-        const runSec = elapsedSec - PLATFORM_DWELL_SEC;
-        const legSec = legDurationSec(st, nextSt, isExpress);
-        const stopNext = !(isExpress && EXPRESS_PASS_STATIONS.has(nextSt));
-        // 다음 역 진입 보고 전에는 다음 역 직전(82%)에서 자연 대기
-        const maxU = 0.82;
-        const u = maxU * (1 - Math.exp(-(runSec / legSec) / maxU));
-        return {
-          distM: moveToward(stM, nextM, railEase(u, true, stopNext)),
-          dwelling: false,
-          speedMps: isExpress ? 22 : 16.5,
-          statusLabel: st === "의왕" ? "의왕 출발" : formatEtaLabel(`${st} 출발`),
-        };
-      }
-      return { distM: stM, dwelling: true, speedMps: 0, statusLabel: `${st} 정차` };
-    }
-
-    // 2: 해당 역 출발 → 다음 역을 향해 주행 중
-    if (train.statusCode === 2 && nextM != null && nextSt) {
-      const legSec = legDurationSec(st, nextSt, isExpress);
-      const stopNext = !(isExpress && EXPRESS_PASS_STATIONS.has(nextSt));
-      let rawU = elapsedSec / legSec;
-      // 의왕역 직전 역에서 출발했고 ETA 도 있다면 남은 ETA 와 블렌딩해 도착 시각 정합성 극대화
-      if (nextSt === "의왕" && remEta != null && remEta >= 0 && remEta <= legSec + 25) {
-        const etaU = Math.max(0, Math.min(0.92, 1 - remEta / legSec));
-        rawU = rawU * 0.45 + etaU * 0.55;
-      }
-      const maxU = 0.88;
-      const u = maxU * (1 - Math.exp(-Math.max(0, rawU) / maxU));
-      return {
-        distM: moveToward(stM, nextM, railEase(u, stopsHere, stopNext)),
-        dwelling: false,
-        speedMps: isExpress ? 23 : 18,
-        statusLabel: st === "의왕" ? "의왕 출발" : formatEtaLabel(`${nextSt} 방면`),
-      };
-    }
-
-    // 3: 전역 출발 (prevSt → st 구간 주행 중)
-    if (train.statusCode === 3 && prevM != null && prevSt) {
-      const legSec = legDurationSec(prevSt, st, isExpress);
-      const stopPrev = !(isExpress && EXPRESS_PASS_STATIONS.has(prevSt));
-      let rawU = elapsedSec / legSec;
-      if (st === "의왕" && remEta != null && remEta >= 0 && remEta <= legSec + 30) {
-        rawU = Math.max(0.05, Math.min(0.9, 1 - remEta / legSec));
-      } else {
-        rawU = Math.min(0.86, 0.18 + elapsedSec / legSec);
-      }
-      const maxU = 0.88;
-      const u = maxU * (1 - Math.exp(-Math.max(0, rawU) / maxU));
-      return {
-        distM: moveToward(prevM, stM, railEase(u, stopPrev, stopsHere)),
-        dwelling: false,
-        speedMps: isExpress ? 23 : 18,
-        statusLabel: formatEtaLabel(`${st} 방면`),
-      };
-    }
-
-    // 4: 전역 진입 / 5: 전역 도착
-    if ((train.statusCode === 4 || train.statusCode === 5) && prevM != null && prevSt) {
-      const dwellLeft = train.statusCode === 4 ? APPROACH_SEC + PLATFORM_DWELL_SEC : PLATFORM_DWELL_SEC;
-      if (elapsedSec <= dwellLeft) {
-        const distM =
-          train.statusCode === 4 && elapsedSec <= APPROACH_SEC
-            ? moveToward(prevM - dirSign * APPROACH_DIST_M, prevM, railEase(elapsedSec / APPROACH_SEC, false, true))
-            : prevM;
-        return {
-          distM,
-          dwelling: train.statusCode === 5 || elapsedSec > APPROACH_SEC,
-          speedMps: train.statusCode === 4 && elapsedSec <= APPROACH_SEC ? 12 : 0,
-          statusLabel: formatEtaLabel(`${prevSt} 정차`),
-        };
-      }
-      const runSec = elapsedSec - dwellLeft;
-      const legSec = legDurationSec(prevSt, st, isExpress);
-      const maxU = 0.8;
-      const u = maxU * (1 - Math.exp(-(runSec / legSec) / maxU));
-      return {
-        distM: moveToward(prevM, stM, railEase(u, true, stopsHere)),
-        dwelling: false,
-        speedMps: isExpress ? 22 : 17,
-        statusLabel: formatEtaLabel(`${prevSt} 출발`),
-      };
-    }
-  }
-
-  // 폴백: 의왕역 ETA 기반 역간 구간 역산
-  if (remEta != null) {
-    const distM = distFromUiwangEta(remEta, train.direction, isExpress, anchors);
-    const dwelling = remEta <= 0 && remEta >= -PLATFORM_DWELL_SEC;
+  const rawAgeSec = Math.max(0, (nowMs - train.observedAt) / 1000);
+  if (rawAgeSec > SUBWAY_MAX_STALE_SEC) {
     return {
-      distM,
-      dwelling,
-      speedMps: dwelling ? 0 : isExpress ? 22 : 17,
-      statusLabel: formatEtaLabel(train.destination ? `${train.destination}행` : "운행 중"),
+      distM: anchors.uiwangM,
+      dwelling: false,
+      dwellingStation: null,
+      speedMps: 0,
+      remEtaSec: null,
+      statusLabel: "",
+      expired: true,
     };
   }
 
-  // 마지막 안전 폴백: 기준 역 위치 유지
+  const elapsedSec = rawAgeSec + BASE_FEED_LAG_SEC;
+  const st = train.stationName;
+  const stM = st ? anchors.stationM[st] : undefined;
+  const rawRemEta = train.etaSec != null ? train.etaSec - elapsedSec : null;
+
+  let prop: PropagatedRailState | null = null;
+
+  // 기준 역이 의왕 코리더(금정~화서) 내에 있을 때: 연속 다중 역 시간표 전파
+  if (stM != null && st) {
+    const prevSt = neighborStation(st, train.direction, -1);
+
+    if (train.statusCode === 0) {
+      prop = propagateCorridorFromStation({
+        startStation: st,
+        phase: "approach",
+        elapsedSec,
+        direction: train.direction,
+        isExpress,
+        anchors,
+      });
+    } else if (train.statusCode === 1) {
+      prop = propagateCorridorFromStation({
+        startStation: st,
+        phase: "dwell",
+        elapsedSec,
+        direction: train.direction,
+        isExpress,
+        anchors,
+      });
+    } else if (train.statusCode === 2) {
+      prop = propagateCorridorFromStation({
+        startStation: st,
+        phase: "cruise",
+        elapsedSec,
+        direction: train.direction,
+        isExpress,
+        anchors,
+      });
+    } else if (train.statusCode === 3 && prevSt) {
+      const legSec = legDurationSec(prevSt, st, isExpress);
+      // 전역 출발(3): 의왕역 ETA 가 있으면 정확히 일치하는 출발 진행률에서 시작
+      const initU =
+        st === "의왕" && train.etaSec != null && train.etaSec > 0 && train.etaSec <= legSec
+          ? Math.max(0.05, Math.min(0.85, 1 - train.etaSec / legSec))
+          : 0.35;
+      prop = propagateCorridorFromStation({
+        startStation: prevSt,
+        phase: "cruise",
+        initialCruiseU: initU,
+        elapsedSec,
+        direction: train.direction,
+        isExpress,
+        anchors,
+      });
+    } else if ((train.statusCode === 4 || train.statusCode === 5) && prevSt) {
+      prop = propagateCorridorFromStation({
+        startStation: prevSt,
+        phase: train.statusCode === 4 ? "approach" : "dwell",
+        elapsedSec,
+        direction: train.direction,
+        isExpress,
+        anchors,
+      });
+    } else if (rawRemEta != null) {
+      prop = distFromUiwangEta(rawRemEta, train.direction, isExpress, anchors);
+    } else {
+      prop = propagateCorridorFromStation({
+        startStation: st,
+        phase: "dwell",
+        elapsedSec,
+        direction: train.direction,
+        isExpress,
+        anchors,
+      });
+    }
+  } else if (rawRemEta != null) {
+    prop = distFromUiwangEta(rawRemEta, train.direction, isExpress, anchors);
+  }
+
+  if (!prop) {
+    return {
+      distM: stM ?? anchors.uiwangM,
+      dwelling: true,
+      dwellingStation: st || null,
+      speedMps: 0,
+      remEtaSec: rawRemEta,
+      statusLabel: st ? `${st} 부근` : "운행 중",
+      expired: false,
+    };
+  }
+
+  // 표시 위치와 도착 시간의 100% 정합성을 위해 선로 거리 기준 ETA 를 직접 산출
+  const remEtaSec = estimateUiwangEtaFromTrackDist(
+    prop.distM,
+    train.direction,
+    isExpress,
+    anchors,
+    prop.dwellingStation,
+  );
+
   return {
-    distM: stM ?? anchors.uiwangM,
-    dwelling: true,
-    speedMps: 0,
-    statusLabel: st ? `${st} 부근` : "운행 중",
+    distM: prop.distM,
+    dwelling: prop.dwelling,
+    dwellingStation: prop.dwellingStation,
+    speedMps: prop.speedMps,
+    remEtaSec,
+    statusLabel: formatTrainStatusLabel(remEtaSec, nowMs, prop.fallbackLabel, prop.dwellingStation),
+    expired: false,
   };
 }
 
@@ -387,7 +586,6 @@ export function extractLiveTrains(subway: SubwayPayload | null): SubwayLiveTrain
   if (!subway) return [];
   if (subway.trains && subway.trains.length > 0) return subway.trains;
 
-  // 구형 페이로드 호환: up/down 배열을 SubwayLiveTrain 으로 변환
   const fallbackObs = subway.observedAt ?? (Date.parse(subway.updatedAt) || Date.now());
   const toTrain = (a: SubwayArrival): SubwayLiveTrain => ({
     id: a.trainNo ? `${a.direction}:${a.trainNo}` : a.id,
@@ -413,6 +611,7 @@ export interface SyncedSubwayTrain {
   trainType: string;
   destination: string;
   headDistM: number;
+  remEtaSec: number | null;
   statusLabel: string;
   dwelling: boolean;
 }
@@ -422,16 +621,19 @@ interface TrackedTrainState {
   shownDistM: number;
   lastFrameMs: number;
   lastSeenMs: number;
-  speedMps: number;
+  curSpeedMps: number;
+  remEtaSec: number | null;
   statusLabel: string;
   dwelling: boolean;
+  dwellingStation: string | null;
 }
 
 /**
  * 프레임 간 연속성을 유지하는 1호선 실시간 열차 탄성 동기화기.
  *
- * - 새 폴링에서 ETA/위치가 미세하게 흔들려도 순간이동이나 후진 없이 실제 열차처럼 부드럽게 수렴한다.
- * - 의왕역 도착정보에서 막 사라진 출발 직후 열차도 최대 75초간 자연 주행 후 선로 밖으로 빠져나간다.
+ * - 새 폴링에서 ETA/위치가 미세하게 흔들려도 순간이동·후진·선로 중간 급정지 없이
+ *   실제 전동차처럼 물리 가감속 한계 내에서 부드럽게 합류한다.
+ * - 모든 열차의 표시 라벨과 의왕역 배지 ETA 가 실제 3D 선로 위치와 1초 단위로 일치한다.
  */
 export class SubwayTrackSync {
   private readonly states = new Map<string, TrackedTrainState>();
@@ -445,9 +647,15 @@ export class SubwayTrackSync {
     const seen = new Set<string>();
 
     for (const train of live) {
-      seen.add(train.id);
       const truth = computeTruthTrackState(train, anchors, nowMs);
+      if (truth.expired) {
+        this.states.delete(train.id);
+        continue;
+      }
+
+      seen.add(train.id);
       const prev = this.states.get(train.id);
+      const isExpress = isExpressTrain(train.trainType);
 
       if (!prev) {
         this.states.set(train.id, {
@@ -455,40 +663,80 @@ export class SubwayTrackSync {
           shownDistM: truth.distM,
           lastFrameMs: nowMs,
           lastSeenMs: nowMs,
-          speedMps: truth.speedMps,
+          curSpeedMps: truth.speedMps,
+          remEtaSec: truth.remEtaSec,
           statusLabel: truth.statusLabel,
           dwelling: truth.dwelling,
+          dwellingStation: truth.dwellingStation,
         });
         continue;
       }
 
       const dtSec = Math.max(0.016, Math.min(2.5, (nowMs - prev.lastFrameMs) / 1000));
       const dirSign = train.direction === "up" ? -1 : 1;
-      // 양수 = 실제 보정 위치가 현재 화면보다 앞섬, 음수 = 노이즈로 살짝 뒤처짐
+      // 양수 = 실제 보정 위치가 현재 화면보다 앞섬, 음수 = 시뮬레이션이 살짝 앞섬
       const forwardErrM = (truth.distM - prev.shownDistM) * dirSign;
 
       let nextDistM = prev.shownDistM;
-      if (forwardErrM > 950 || forwardErrM < -1600) {
+      let nextSpeed = prev.curSpeedMps;
+
+      if (forwardErrM > 1_100 || forwardErrM < -1_600) {
         // 비정상 대도약(회차·열차 번호 재사용 등)만 즉시 안착
         nextDistM = truth.distM;
+        nextSpeed = truth.speedMps;
       } else if (forwardErrM >= 0) {
-        // 실제 위치가 앞서면 2.4초 시정수로 부드럽게 가속 추격 (최대 34 m/s ≈ 122 km/h)
-        const catchupSpeed = Math.min(34, Math.max(truth.speedMps, forwardErrM / 2.4));
-        const stepM = Math.min(forwardErrM, catchupSpeed * dtSec);
+        const desiredSpeed =
+          truth.dwelling && forwardErrM < 12
+            ? Math.min(truth.speedMps, forwardErrM / 2.5)
+            : Math.min(MAX_RAIL_SPEED_MPS, Math.max(truth.speedMps, truth.speedMps + forwardErrM / 6.0));
+        nextSpeed = Math.max(
+          prev.curSpeedMps - MAX_RAIL_DECEL_MPS2 * dtSec,
+          Math.min(prev.curSpeedMps + MAX_RAIL_ACCEL_MPS2 * dtSec, desiredSpeed),
+        );
+        const stepM = Math.min(forwardErrM, Math.max(0, nextSpeed) * dtSec);
         nextDistM = prev.shownDistM + dirSign * stepM;
       } else {
-        // 코레일 ETA 일시 증가·신호 지연으로 추정치가 살짝 뒤처져도 절대 후진하지 않고 서행 대기
-        const creepSpeed = truth.dwelling || forwardErrM < -250 ? 0 : Math.max(0, Math.min(1.5, truth.speedMps * 0.08));
-        nextDistM = prev.shownDistM + dirSign * creepSpeed * dtSec;
+        // 신호 지연 등으로 시뮬레이션이 약간 앞선 경우:
+        // 승강장 정차 중이거나 크게 앞선(-360m 초과) 경우만 정차하고,
+        // 역간 선로에서는 완전히 멈추지 않고 완만한 서행(3.5~6m/s)으로 실차 합류를 기다린다.
+        const desiredSpeed =
+          truth.dwelling || forwardErrM < -360
+            ? 0
+            : Math.max(3.5, Math.min(6.5, truth.speedMps * 0.35));
+        nextSpeed = Math.max(
+          prev.curSpeedMps - MAX_RAIL_DECEL_MPS2 * dtSec,
+          Math.min(prev.curSpeedMps + MAX_RAIL_ACCEL_MPS2 * dtSec, desiredSpeed),
+        );
+        nextDistM = prev.shownDistM + dirSign * Math.max(0, nextSpeed) * dtSec;
       }
+
+      const dwelling = truth.dwelling && Math.abs(forwardErrM) < 18 && nextSpeed < 1.2;
+      const dwellingStation = dwelling ? truth.dwellingStation : null;
+      const shownRemEta = estimateUiwangEtaFromTrackDist(
+        nextDistM,
+        train.direction,
+        isExpress,
+        anchors,
+        dwellingStation,
+      );
+      const fallbackLabel =
+        dwellingStation != null
+          ? `${dwellingStation} 정차`
+          : shownRemEta < -SUBWAY_PLATFORM_DWELL_SEC
+            ? train.direction === "up"
+              ? "당정 방면"
+              : "성균관대 방면"
+            : truth.statusLabel;
 
       prev.train = train;
       prev.shownDistM = nextDistM;
       prev.lastFrameMs = nowMs;
       prev.lastSeenMs = nowMs;
-      prev.speedMps = truth.speedMps;
-      prev.statusLabel = truth.statusLabel;
-      prev.dwelling = truth.dwelling && Math.abs(forwardErrM) < 8;
+      prev.curSpeedMps = nextSpeed;
+      prev.remEtaSec = shownRemEta;
+      prev.dwelling = dwelling;
+      prev.dwellingStation = dwellingStation;
+      prev.statusLabel = formatTrainStatusLabel(shownRemEta, nowMs, fallbackLabel, dwellingStation);
     }
 
     // 출발 직후 arrival 목록에서 빠진 열차는 선로 끝까지 자연스럽게 이어서 주행 후 제거
@@ -497,16 +745,26 @@ export class SubwayTrackSync {
       const missingSec = (nowMs - st.lastSeenMs) / 1000;
       const inCorridor =
         st.shownDistM >= -150 && st.shownDistM <= anchors.trackTotalM + 150;
-      if (!inCorridor || missingSec > 75 || !subway) {
+      if (!inCorridor || missingSec > 90 || !subway) {
         this.states.delete(id);
         continue;
       }
       const dtSec = Math.max(0.016, Math.min(2.5, (nowMs - st.lastFrameMs) / 1000));
       const dirSign = st.train.direction === "up" ? -1 : 1;
-      const coastSpeed = isExpressTrain(st.train.trainType) ? 21 : 16.5;
-      st.shownDistM += dirSign * coastSpeed * dtSec;
+      const isExpress = isExpressTrain(st.train.trainType);
+      const coastSpeed = isExpress ? 21 : 16.5;
+      st.curSpeedMps = Math.min(coastSpeed, st.curSpeedMps + MAX_RAIL_ACCEL_MPS2 * dtSec);
+      st.shownDistM += dirSign * st.curSpeedMps * dtSec;
       st.lastFrameMs = nowMs;
       st.dwelling = false;
+      st.dwellingStation = null;
+      st.remEtaSec = estimateUiwangEtaFromTrackDist(
+        st.shownDistM,
+        st.train.direction,
+        isExpress,
+        anchors,
+        null,
+      );
       st.statusLabel = st.train.direction === "up" ? "당정 방면" : "성균관대 방면";
     }
 
@@ -521,11 +779,25 @@ export class SubwayTrackSync {
         trainType: st.train.trainType,
         destination: st.train.destination,
         headDistM: st.shownDistM,
+        remEtaSec: st.remEtaSec,
         statusLabel: st.statusLabel,
         dwelling: st.dwelling,
       });
     }
     return out;
+  }
+
+  /** 의왕역으로 접근·정차 중인 열차 중 가장 빠른 방향별 남은 도착 초를 반환한다 */
+  getNextArrivalEtaSec(direction: "up" | "down"): number | null {
+    let best: number | null = null;
+    for (const st of this.states.values()) {
+      if (st.train.direction !== direction) continue;
+      if (st.remEtaSec == null || st.remEtaSec < -SUBWAY_PLATFORM_DWELL_SEC) continue;
+      if (best == null || st.remEtaSec < best) {
+        best = st.remEtaSec;
+      }
+    }
+    return best;
   }
 
   hasActive(): boolean {
