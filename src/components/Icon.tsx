@@ -279,6 +279,7 @@ export const FILTER_ICON: Record<MapFilterId, IconName> = {
 export const LAYER_ICON: Record<PublicLayerId, IconName> = {
   buildings: "building",
   terrain: "mountain",
+  weatherFx: "cloudSun",
   dong3d: "layers",
   traffic: "car",
   cctv: "cctv",

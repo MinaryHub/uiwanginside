@@ -272,6 +272,7 @@ export const MAP_FILTER_MAP = Object.fromEntries(
 export type PublicLayerId =
   | "buildings"
   | "terrain"
+  | "weatherFx"
   | "dong3d"
   | "traffic"
   | "cctv"
@@ -312,6 +313,15 @@ export const PUBLIC_LAYERS: PublicLayerMeta[] = [
     color: "#0d9488",
     source: "SRTM 고도 DEM",
     desc: "청계산·백운산·모락산 3D 기복",
+  },
+  {
+    id: "weatherFx",
+    label: "구름·날씨",
+    shortLabel: "구름·날씨",
+    emoji: "⛅",
+    color: "#0284c7",
+    source: "기상청 실시간",
+    desc: "의왕시 경계 내부 실시간 구름·바람·비·눈 동기화",
   },
   {
     id: "dong3d",
@@ -399,6 +409,7 @@ export const PUBLIC_LAYERS: PublicLayerMeta[] = [
 export const DEFAULT_LAYERS_3D: PublicLayerState = {
   buildings: true,
   terrain: true,
+  weatherFx: true,
   dong3d: false,
   traffic: false,
   cctv: false,

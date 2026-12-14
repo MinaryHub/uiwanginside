@@ -72,6 +72,7 @@ import {
 } from "@/lib/busCalibration";
 import type { Cctv } from "@/lib/cctvTypes";
 import type { LandmarkItem } from "@/components/KakaoMap";
+import UiwangWeatherOverlay from "@/components/UiwangWeatherOverlay";
 import type {
   AirGrade,
   BusPositionsPayload,
@@ -86,6 +87,7 @@ import type {
   Place,
   ShelterItem,
   SubwayPayload,
+  WeatherNow,
 } from "@/lib/types";
 
 const OPENFREEMAP_STYLE_URL = "https://tiles.openfreemap.org/styles/liberty";
@@ -544,6 +546,7 @@ export interface Map3DProps {
   lightingMood: LightingMood;
   airGrade: AirGrade | null;
   weatherPrecip: string | null;
+  weatherNow?: WeatherNow | null;
   cameraPreset: { preset: CameraPreset; seq: number } | null;
   cameraCommand: { kind: "pitch" | "resetNorth"; value?: number; seq: number } | null;
   focusTarget: FocusTarget3D | null;
@@ -719,6 +722,7 @@ export default function Map3D(props: Map3DProps) {
     lightingMood,
     airGrade,
     weatherPrecip,
+    weatherNow,
     cameraPreset,
     cameraCommand,
     focusTarget,
@@ -727,6 +731,7 @@ export default function Map3D(props: Map3DProps) {
 
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MlMap | null>(null);
+  const [mapInstance, setMapInstance] = useState<MlMap | null>(null);
   const readyRef = useRef(false);
   const ownViewRef = useRef<{ lat: number; lng: number; level: number } | null>(null);
   const solvingCameraRef = useRef(false);
@@ -2635,6 +2640,7 @@ export default function Map3D(props: Map3DProps) {
 
           mapRef.current = map;
           readyRef.current = true;
+          setMapInstance(map);
           setMapReady(true);
 
           reportBounds();
@@ -2677,6 +2683,7 @@ export default function Map3D(props: Map3DProps) {
       subwaySyncRef.current?.clear();
       map?.remove();
       mapRef.current = null;
+      setMapInstance(null);
     };
   }, []);
 
@@ -4005,6 +4012,12 @@ export default function Map3D(props: Map3DProps) {
         ref={containerRef}
         className="h-full w-full"
         aria-label="의왕시 3D 인터랙티브 지도"
+      />
+      <UiwangWeatherOverlay
+        map={mapInstance}
+        enabled={activeLayers.weatherFx}
+        weather={weatherNow ?? null}
+        resolvedMood={resolveLightingMood(lightingMood)}
       />
       {hoverTip && (
         <div

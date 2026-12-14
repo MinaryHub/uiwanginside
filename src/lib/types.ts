@@ -43,6 +43,8 @@ export interface WeatherNow {
   humidity: number | null;
   rain1h: number | null;
   windSpeed: number | null;
+  /** 풍향 (기상청 VEC, 0~360°, 바람이 불어오는 방위) */
+  windDir?: number | null;
   /** 강수형태 코드 해석 */
   precipitation: string;
   sky: string;

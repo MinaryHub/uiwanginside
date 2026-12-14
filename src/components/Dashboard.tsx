@@ -496,6 +496,7 @@ function DashboardInner({
     return {
       buildings: layers3d.buildings,
       terrain: layers3d.terrain,
+      weatherFx: layers3d.weatherFx,
       dong3d: dong3dOn,
       transit: activeFilters.includes("transit") || !!busAlert,
       traffic: activeFilters.includes("traffic"),
@@ -1817,6 +1818,7 @@ function DashboardInner({
             lightingMood={lightingMood}
             airGrade={airGrade}
             weatherPrecip={weather.data?.ok ? (weather.data.data.now?.precipitation ?? null) : null}
+            weatherNow={weather.data?.ok ? (weather.data.data.now ?? null) : null}
             cameraPreset={cameraPreset}
             cameraCommand={cameraCommand}
             focusTarget={focusTarget}

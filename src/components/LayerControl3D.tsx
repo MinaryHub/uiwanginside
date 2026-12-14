@@ -36,7 +36,7 @@ const MOOD_OPTIONS: { id: LightingMood; label: string }[] = [
   { id: "night", label: "야경" },
 ];
 
-const EXTRA_LAYER_IDS: PublicLayerId[] = ["buildings", "terrain", "dong3d", "factories"];
+const EXTRA_LAYER_IDS: PublicLayerId[] = ["buildings", "terrain", "weatherFx", "dong3d", "factories"];
 
 /**
  * 지도 표시 설정 팝오버.
