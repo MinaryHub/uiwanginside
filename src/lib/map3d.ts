@@ -228,7 +228,7 @@ export function isWebGLSupported(): boolean {
 }
 
 /**
- * 1-탭 단일 선택 지도 필터 (항상 하나씩만 작동).
+ * 10개 카테고리 다중 선택 지도 필터.
  * 음식점 · 카페 · 병원 · 관공서 · 학교 · 마트 · 도서관 · 대중교통 · 교통상황 · CCTV
  */
 export type MapFilterId =
@@ -262,6 +262,8 @@ export const MAP_FILTERS: MapFilterMeta[] = [
   { id: "traffic", label: "교통상황", color: "#d97706" },
   { id: "cctv", label: "CCTV", color: "#0891b2" },
 ];
+
+export const ALL_MAP_FILTER_IDS: MapFilterId[] = MAP_FILTERS.map((f) => f.id);
 
 export const MAP_FILTER_MAP = Object.fromEntries(
   MAP_FILTERS.map((f) => [f.id, f]),

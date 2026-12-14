@@ -1829,8 +1829,8 @@ export default function Map3D(props: Map3DProps) {
             source: "cctv-src",
             paint: {
               "circle-color": "#0f172a",
-              "circle-radius": ["interpolate", ["linear"], ["zoom"], 11, 8.5, 13.5, 11, 16, 13.5],
-              "circle-stroke-width": 2.6,
+              "circle-radius": ["interpolate", ["linear"], ["zoom"], 11, 4.5, 13.5, 7.5, 16, 10.5],
+              "circle-stroke-width": ["interpolate", ["linear"], ["zoom"], 11, 1.6, 14, 2.2],
               "circle-stroke-color": "#38bdf8",
             },
           });
@@ -1838,18 +1838,19 @@ export default function Map3D(props: Map3DProps) {
             id: "cctv-labels",
             type: "symbol",
             source: "cctv-src",
+            minzoom: 13.0,
             layout: {
-              "text-field": ["step", ["zoom"], "CCTV", 12.2, ["concat", "CCTV · ", ["get", "name"]]],
-              "text-size": ["interpolate", ["linear"], ["zoom"], 11, 9, 13.5, 10.5, 16, 11.5],
+              "text-field": ["concat", "CCTV · ", ["get", "name"]],
+              "text-size": ["interpolate", ["linear"], ["zoom"], 13, 9.5, 16, 11],
               "text-font": ["Noto Sans Regular"],
-              "text-offset": [0, 1.55],
+              "text-offset": [0, 1.4],
               "text-anchor": "top",
               "text-allow-overlap": false,
             },
             paint: {
               "text-color": "#f8fafc",
               "text-halo-color": "#0f172a",
-              "text-halo-width": 2.2,
+              "text-halo-width": 2.0,
             },
           });
 
