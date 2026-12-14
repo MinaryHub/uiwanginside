@@ -46,6 +46,7 @@ function resolveStopProgression(
   routeId: string,
   stationId: string,
   stationIndex: ReadonlyMap<string, { lat: number; lng: number }>,
+  stationSeq?: number | null,
 ): StopProgression {
   const empty: StopProgression = {
     heading: null,
@@ -55,8 +56,23 @@ function resolveStopProgression(
   };
   const seq = ROUTE_SEQ_MAP.get(routeId);
   if (!seq || seq.length < 2) return empty;
-  const idx = seq.indexOf(stationId);
-  if (idx < 0) return empty;
+  const matches: number[] = [];
+  for (let i = 0; i < seq.length; i++) {
+    if (seq[i] === stationId) matches.push(i);
+  }
+  if (matches.length === 0) return empty;
+  let idx = matches[0];
+  if (matches.length > 1 && stationSeq != null && stationSeq > 0) {
+    // 왕복·순환 노선에서 같은 정류소를 두 번 지나는 경우 stationSeq(순번)가 후반부이면 뒤쪽 출현을 선택
+    let bestDelta = Infinity;
+    for (const m of matches) {
+      const d = Math.abs(m + 1 - stationSeq);
+      if (d < bestDelta) {
+        bestDelta = d;
+        idx = m;
+      }
+    }
+  }
   const cur = stationIndex.get(stationId) ?? UIWANG_STATIC_STATION_MAP.get(stationId);
   if (!cur) return empty;
   const approxM = (a: { lat: number; lng: number }, b: { lat: number; lng: number }) =>
@@ -167,11 +183,12 @@ export async function fetchGbisPositions(
         }
         const seats = num(b.remainSeatCnt);
         const crowd = num(b.crowded);
-        const prog = resolveStopProgression(routeId, sid, stationIndex);
+        const stationSeq = num(b.stationSeq);
+        const prog = resolveStopProgression(routeId, sid, stationIndex, stationSeq);
         positions.push({
           vehicleNo: String(b.plateNo ?? ""),
           nodeName: st.name,
-          nodeOrder: num(b.stationSeq),
+          nodeOrder: stationSeq,
           lat: st.lat,
           lng: st.lng,
           heading: prog.heading,

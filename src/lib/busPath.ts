@@ -18,8 +18,10 @@ export type RoutePathInput = LatLng[] | LatLng[][];
 /** 단일 선분이 이 거리를 넘으면 도로가 끊긴 비연속 점프로 간주한다 (m) */
 export const MAX_SEGMENT_GAP_M = 450;
 
-/** 노선 도로에서 허용하는 최대 수직 이탈 거리 (m) */
+/** 노선 도로에서 허용하는 기본 수직 이탈 거리 (m) */
 const MAX_OFF_M = 75;
+/** GPS 튐·터널·고가도로 구간에서도 도로 스냅이 풀리지 않도록 허용하는 2차 확장 거리 (m) */
+const FALLBACK_MAX_OFF_M = 160;
 /** 직선 거리 대비 허용하는 최대 도로 우회 배수 */
 const MAX_DETOUR = 3.2;
 /** 한 번의 갱신에서 도로 경로를 따라 보간할 최대 주행 거리 (m) */
@@ -42,6 +44,43 @@ export function bearingDeg(a: LatLng, b: LatLng): number {
 export function angleDiffDeg(a: number, b: number): number {
   const diff = Math.abs((((a - b) % 360) + 540) % 360 - 180);
   return Math.min(180, diff);
+}
+
+/** 현재 방위각에서 목표 방위각으로 최단 회전 방향 기준 최대 maxTurnDeg 만큼 부드럽게 회전한다 */
+export function stepAngleDeg(fromDeg: number, toDeg: number, maxTurnDeg: number): number {
+  const delta = ((((toDeg - fromDeg) % 360) + 540) % 360) - 180;
+  if (Math.abs(delta) <= maxTurnDeg) return ((toDeg % 360) + 360) % 360;
+  return ((fromDeg + Math.sign(delta) * maxTurnDeg) % 360 + 360) % 360;
+}
+
+/**
+ * 교차로 미세 꼭짓점(1~3m)에서 차체가 순간 사선으로 꺾이지 않도록
+ * 최소 5m 이상의 국소 도로 현(chord) 기준 접선 방위각을 계산한다.
+ */
+function localRoadHeading(path: LatLng[], seg: number, t: number): number {
+  const a = path[seg];
+  const b = path[seg + 1];
+  if (!a || !b) return 0;
+  const segLen = distM(a, b);
+  if (segLen >= 5) return bearingDeg(a, b);
+
+  // 미세 선분이면 앞뒤로 각 ~4m 확장한 안정적 도로 접선을 구한다
+  let backIdx = seg;
+  let backAcc = segLen * Math.max(0, Math.min(1, t));
+  while (backIdx > 0 && backAcc < 4) {
+    backAcc += distM(path[backIdx - 1], path[backIdx]);
+    backIdx--;
+  }
+  let fwdIdx = seg + 1;
+  let fwdAcc = segLen * Math.max(0, Math.min(1, 1 - t));
+  while (fwdIdx < path.length - 1 && fwdAcc < 4) {
+    fwdAcc += distM(path[fwdIdx], path[fwdIdx + 1]);
+    fwdIdx++;
+  }
+  if (distM(path[backIdx], path[fwdIdx]) >= 0.5) {
+    return bearingDeg(path[backIdx], path[fwdIdx]);
+  }
+  return segLen > 0.05 ? bearingDeg(a, b) : 0;
 }
 
 function splitDiscontinuous(line: LatLng[]): LatLng[][] {
@@ -132,7 +171,7 @@ function snapCandidatesInChunk(
         seg: i,
         t,
         off: d,
-        heading: bearingDeg(path[i], path[i + 1]),
+        heading: localRoadHeading(path, i, t),
       });
     }
   }
@@ -238,10 +277,13 @@ export function planRun(
           score += startDiff > 115 ? 110 : startDiff * 0.2;
         }
 
-        if (prevAnchor && prevAnchor.chunk === chunkIdx) {
-          const segDelta = from.seg - prevAnchor.seg;
-          if (segDelta >= -2 && segDelta <= 30) {
-            score -= 45;
+        if (prevAnchor && prevAnchor.chunk === chunkIdx && prevAnchor.seg < chunk.length - 1) {
+          const fwdM = along(chunk, prevAnchor, from);
+          const revM = fwdM < 0 ? along(chunk, from, prevAnchor) : -1;
+          if (fwdM >= 0 && fwdM <= 2_400) {
+            score -= 55;
+          } else if (revM >= 0 && revM <= 40) {
+            score -= 25;
           }
         }
 
@@ -305,9 +347,7 @@ export function walkWithHeading(run: PathRun, ratio: number): { pos: LatLng; hea
 
   if (run.from.seg === run.to.seg || run.length <= 0) {
     const pos: LatLng = [start[0] + (end[0] - start[0]) * r, start[1] + (end[1] - start[1]) * r];
-    const segA = run.path[run.from.seg];
-    const segB = run.path[run.from.seg + 1] ?? end;
-    const h = distM(start, end) > 0.5 ? bearingDeg(start, end) : bearingDeg(segA, segB);
+    const h = localRoadHeading(run.path, run.from.seg, run.from.t + (run.to.t - run.from.t) * r);
     return { pos, heading: h };
   }
 
@@ -321,7 +361,7 @@ export function walkWithHeading(run: PathRun, ratio: number): { pos: LatLng; hea
     if (acc + d >= want) {
       const t = d === 0 ? 0 : (want - acc) / d;
       const pos: LatLng = [cur[0] + (next[0] - cur[0]) * t, cur[1] + (next[1] - cur[1]) * t];
-      return { pos, heading: bearingDeg(cur, next) };
+      return { pos, heading: localRoadHeading(run.path, i - 1, t) };
     }
     acc += d;
     cur = next;
@@ -330,11 +370,9 @@ export function walkWithHeading(run: PathRun, ratio: number): { pos: LatLng; hea
   const d = distM(cur, end);
   const t = d === 0 ? 1 : Math.min(1, (want - acc) / d);
   const pos: LatLng = [cur[0] + (end[0] - cur[0]) * t, cur[1] + (end[1] - cur[1]) * t];
-  const fallbackA = run.path[run.to.seg];
-  const fallbackB = run.path[run.to.seg + 1] ?? end;
   return {
     pos,
-    heading: d > 0.5 ? bearingDeg(cur, end) : bearingDeg(fallbackA, fallbackB),
+    heading: localRoadHeading(run.path, run.to.seg, run.to.t * t),
   };
 }
 
@@ -351,30 +389,39 @@ export function snapWithHeading(
   const segments = toSegments(input);
   if (segments.length === 0) return null;
 
-  let best: PathAnchor | null = null;
-  let bestScore = Infinity;
+  const findBest = (maxOff: number): PathAnchor | null => {
+    let best: PathAnchor | null = null;
+    let bestScore = Infinity;
 
-  for (let chunkIdx = 0; chunkIdx < segments.length; chunkIdx++) {
-    const cands = snapCandidatesInChunk(segments[chunkIdx], chunkIdx, p, MAX_OFF_M);
-    for (const cand of cands) {
-      let score = cand.off;
-      if (preferredHeading != null) {
-        const diff = angleDiffDeg(cand.heading, preferredHeading);
-        score += diff > 95 ? 160 : diff * 0.45;
-      }
-      if (prevAnchor && prevAnchor.chunk === chunkIdx) {
-        const segDelta = cand.seg - prevAnchor.seg;
-        if (segDelta >= -2 && segDelta <= 35) {
-          score -= 35;
+    for (let chunkIdx = 0; chunkIdx < segments.length; chunkIdx++) {
+      const chunk = segments[chunkIdx];
+      const cands = snapCandidatesInChunk(chunk, chunkIdx, p, maxOff);
+      for (const cand of cands) {
+        let score = cand.off;
+        if (preferredHeading != null) {
+          const diff = angleDiffDeg(cand.heading, preferredHeading);
+          score += diff > 95 ? 160 : diff * 0.45;
+        }
+        if (prevAnchor && prevAnchor.chunk === chunkIdx && prevAnchor.seg < chunk.length - 1) {
+          const fwdM = along(chunk, prevAnchor, cand);
+          const revM = fwdM < 0 ? along(chunk, cand, prevAnchor) : -1;
+          if (fwdM >= 0 && fwdM <= 2_400) {
+            score -= 55;
+          } else if (revM >= 0 && revM <= 40) {
+            score -= 25;
+          }
+        }
+        if (score < bestScore) {
+          bestScore = score;
+          best = cand;
         }
       }
-      if (score < bestScore) {
-        bestScore = score;
-        best = cand;
-      }
     }
-  }
+    return best;
+  };
 
+  // 1차 75m 정밀 스냅 실패 시 GPS 오차·터널 구간 대응 160m 2차 스냅으로 도로 이탈 방지
+  const best = findBest(MAX_OFF_M) ?? findBest(FALLBACK_MAX_OFF_M);
   if (!best) return null;
   const chunk = segments[best.chunk];
   return {
@@ -437,15 +484,14 @@ export function advanceAlongPath(
         cur[0] + (next[0] - cur[0]) * ratio,
         cur[1] + (next[1] - cur[1]) * ratio,
       ];
-      return { pos, heading: bearingDeg(cur, next) };
+      return { pos, heading: localRoadHeading(path, i - 1, ratio) };
     }
     remaining -= segLen;
     cur = next;
   }
 
-  const lastA = path[path.length - 2];
-  const lastB = path[path.length - 1];
-  return { pos: lastB, heading: bearingDeg(lastA, lastB) };
+  const lastSeg = path.length - 2;
+  return { pos: path[path.length - 1], heading: localRoadHeading(path, lastSeg, 1) };
 }
 
 /**
@@ -525,7 +571,7 @@ export function advanceFromAnchor(
       segA[0] + (segB[0] - segA[0]) * nextT,
       segA[1] + (segB[1] - segA[1]) * nextT,
     ];
-    const h = fullFirstLen > 0.2 ? bearingDeg(segA, segB) : anchor.heading;
+    const h = fullFirstLen > 0.2 ? localRoadHeading(path, anchor.seg, nextT) : anchor.heading;
     return {
       pos,
       heading: h,
@@ -545,7 +591,7 @@ export function advanceFromAnchor(
     if (segLen >= remaining) {
       const nextT = segLen <= 1e-6 ? 0 : Math.min(1, remaining / segLen);
       const pos: LatLng = [a[0] + (b[0] - a[0]) * nextT, a[1] + (b[1] - a[1]) * nextT];
-      const h = segLen > 0.2 ? bearingDeg(a, b) : anchor.heading;
+      const h = segLen > 0.2 ? localRoadHeading(path, segIdx, nextT) : anchor.heading;
       return {
         pos,
         heading: h,
@@ -561,7 +607,7 @@ export function advanceFromAnchor(
   const lastSeg = path.length - 2;
   const lastA = path[lastSeg];
   const lastB = path[lastSeg + 1];
-  const h = distM(lastA, lastB) > 0.2 ? bearingDeg(lastA, lastB) : anchor.heading;
+  const h = distM(lastA, lastB) > 0.2 ? localRoadHeading(path, lastSeg, 1) : anchor.heading;
   return {
     pos: lastB,
     heading: h,

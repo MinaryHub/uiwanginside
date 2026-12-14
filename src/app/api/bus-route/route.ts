@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import { timedFetch, ok, fail, normalizeServiceKey, asArray, mapWithConcurrency } from "@/lib/fetcher";
 import { fetchWithSharedCache } from "@/lib/sharedCache";
 import { isInsideUiwang, flatMetres } from "@/lib/geo";
@@ -9,7 +11,23 @@ const GBIS = "https://apis.data.go.kr/6410000/busrouteservice/v2/getBusRouteLine
 const CACHE_SEC = 24 * 60 * 60;
 const MARGIN_M = 1_200;
 const THIN_M = 10;
-const MAX_ROUTES_PER_REQ = 48;
+const MAX_ROUTES_PER_REQ = 120;
+
+let staticRoutesCache: Record<string, [number, number][][]> | null = null;
+
+function getStaticBusRoutes(): Record<string, [number, number][][]> {
+  if (staticRoutesCache) return staticRoutesCache;
+  try {
+    const file = path.join(process.cwd(), "public", "geo", "uiwang-bus-routes.json");
+    const parsed = JSON.parse(fs.readFileSync(file, "utf8")) as {
+      routes?: Record<string, [number, number][][]>;
+    };
+    staticRoutesCache = parsed.routes ?? {};
+  } catch {
+    staticRoutesCache = {};
+  }
+  return staticRoutesCache;
+}
 
 interface Pt {
   lineSeq: number;
@@ -121,19 +139,42 @@ export async function GET(req: Request) {
 
   if (ids.length === 0) return ok({ paths: {} }, undefined, CACHE_SEC);
 
-  const key = process.env.GBIS_SERVICE_KEY;
-  if (!key) return fail({ paths: {} }, "버스 인증키가 설정되지 않았습니다.");
-
-  const results = await mapWithConcurrency(ids, 6, async (id) => {
-    try {
-      return [id, await fetchPathSegments(key, id)] as const;
-    } catch {
-      return [id, [] as [number, number][][]] as const;
-    }
-  });
+  // 1) 의왕시 107개 전체 노선 정적 OSM 도로 선형에서 0ms·무할당으로 즉시 응답
+  const staticRoutes = getStaticBusRoutes();
   const paths: Record<string, [number, number][][]> = {};
-  for (const [id, segs] of results) {
-    if (segs.length > 0) paths[id] = segs;
+  const missingIds: string[] = [];
+  for (const id of ids) {
+    const segs = staticRoutes[id];
+    if (segs && segs.length > 0) {
+      paths[id] = segs;
+    } else {
+      missingIds.push(id);
+    }
   }
-  return ok({ paths }, undefined, CACHE_SEC);
+
+  // 2) 카탈로그 외 노선만 GBIS 실시간 노선선 조회 (동시성 2로 429 방어)
+  if (missingIds.length > 0) {
+    const key = process.env.GBIS_SERVICE_KEY;
+    if (!key && Object.keys(paths).length === 0) {
+      return fail({ paths: {} }, "버스 인증키가 설정되지 않았습니다.");
+    }
+    if (key) {
+      const results = await mapWithConcurrency(missingIds, 2, async (id) => {
+        try {
+          return [id, await fetchPathSegments(key, id)] as const;
+        } catch {
+          return [id, [] as [number, number][][]] as const;
+        }
+      });
+      for (const [id, segs] of results) {
+        if (segs.length > 0) paths[id] = segs;
+      }
+    }
+  }
+
+  // 빈 응답 또는 부분 실패 응답을 24시간 CDN 캐시로 굳히는 장애 방지
+  const resolvedCount = Object.keys(paths).length;
+  const cacheSec =
+    resolvedCount === ids.length ? CACHE_SEC : resolvedCount > 0 ? 60 : 0;
+  return ok({ paths }, undefined, cacheSec);
 }

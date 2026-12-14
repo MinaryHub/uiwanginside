@@ -1323,20 +1323,41 @@ function DashboardInner({
   }, [showTrafficLayer, roads.data, traffic.data]);
   const mapLandmarks = mode === null && activeFilters.length === 0 ? LANDMARKS : NO_LANDMARKS;
   /*
-   * 특정 노선 경로를 볼 때도 의왕에서 운행 중인 전체 노선의 도로 선형을 그대로 유지하고
-   * 추적 노선 ID만 합쳐, 클릭 순간 다른 버스의 도로 보정이 풀리거나 점프하지 않게 한다.
+   * 의왕시 107개 전체 노선의 정적 OSM 도로 선형(/geo/uiwang-bus-routes.json)을 즉시 로드해
+   * GBIS 일일 한도(code 22)·48노선 상한과 무관하게 첫 프레임부터 모든 버스가 도로 위를 주행하게 한다.
+   * 카탈로그에 없는 외부 노선만 /api/bus-route 로 보조 조회한다.
    */
-  const shownRouteIds = useMemo(() => {
+  const staticBusRoutePaths = useSWR<{ routes?: Record<string, RouteSegments> }>(
+    "/geo/uiwang-bus-routes.json",
+    async (url: string) => {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return (await res.json()) as { routes?: Record<string, RouteSegments> };
+    },
+    {
+      revalidateOnFocus: false,
+      revalidateIfStale: false,
+      dedupingInterval: 24 * 60 * 60_000,
+    },
+  );
+  const staticPathsReady = Boolean(staticBusRoutePaths.data || staticBusRoutePaths.error);
+
+  const missingRouteIds = useMemo(() => {
+    if (!staticPathsReady) return "";
+    const catalog = staticBusRoutePaths.data?.routes;
     const active = (busFleet.data?.ok ? busFleet.data.data.routes : []).filter(
       (r) => r.positions.length > 0,
     );
-    const ids = new Set<string>(active.slice(0, 48).map((r) => r.routeId).filter(Boolean));
-    if (tracked?.id) ids.add(tracked.id);
-    return [...ids].sort().join(",");
-  }, [tracked, busFleet.data]);
+    const ids = new Set<string>();
+    for (const r of active) {
+      if (r.routeId && !catalog?.[r.routeId]?.length) ids.add(r.routeId);
+    }
+    if (tracked?.id && !catalog?.[tracked.id]?.length) ids.add(tracked.id);
+    return [...ids].sort().slice(0, 120).join(",");
+  }, [staticPathsReady, staticBusRoutePaths.data, tracked, busFleet.data]);
 
   const busRoutePaths = useSWR<ApiEnvelope<{ paths: Record<string, RouteSegments> }>>(
-    shownRouteIds ? `/api/bus-route?routeIds=${shownRouteIds}` : null,
+    missingRouteIds ? `/api/bus-route?routeIds=${missingRouteIds}` : null,
     swrFetcher,
     {
       keepPreviousData: true,
@@ -1345,6 +1366,15 @@ function DashboardInner({
       dedupingInterval: 12 * 60 * 60_000,
     },
   );
+
+  const mergedBusPaths = useMemo<Record<string, RouteSegments>>(() => {
+    const base = staticBusRoutePaths.data?.routes;
+    const extra = busRoutePaths.data?.data.paths;
+    if (!base && !extra) return NO_PATHS;
+    if (!extra || Object.keys(extra).length === 0) return base ?? NO_PATHS;
+    if (!base) return extra;
+    return { ...base, ...extra };
+  }, [staticBusRoutePaths.data, busRoutePaths.data]);
 
   // 버스 번호를 눌러 경로를 볼 때도 다른 버스를 모두 유지하고, 해당 노선의 최신 스냅샷만 부드럽게 병합한다
   const mapBusPositions = useMemo(() => {
@@ -1377,10 +1407,9 @@ function DashboardInner({
     () => (showMedicalLayer ? (emergency.data?.data.rooms ?? NO_EMERGENCY) : NO_EMERGENCY),
     [showMedicalLayer, emergency.data],
   );
-
   const trackedRoutePath = useMemo(
-    () => (tracked ? (busRoutePaths.data?.data.paths[tracked.id] ?? null) : null),
-    [tracked, busRoutePaths.data],
+    () => (tracked ? (mergedBusPaths[tracked.id] ?? null) : null),
+    [tracked, mergedBusPaths],
   );
 
   const showEvLayer = mode === "transit" || (is3d && effectiveLayers.ev);
@@ -1793,7 +1822,7 @@ function DashboardInner({
             medicalOpen={medicalMarkers}
             emergencyRooms={emergencyMarkers}
             busPositions={mapBusPositions}
-            busPaths={busRoutePaths.data?.data.paths ?? NO_PATHS}
+            busPaths={mergedBusPaths}
             trackedRoutePath={trackedRoutePath}
             landmarks={mapLandmarks}
             evStations={evMarkers}
@@ -1863,7 +1892,7 @@ function DashboardInner({
             medicalOpen={medicalMarkers}
             emergencyRooms={emergencyMarkers}
             busPositions={mapBusPositions}
-            busPaths={busRoutePaths.data?.data.paths ?? NO_PATHS}
+            busPaths={mergedBusPaths}
             trackedRoutePath={trackedRoutePath}
             landmarks={mapLandmarks}
             evStations={evMarkers}
