@@ -22,12 +22,12 @@ interface LegendEntry {
  */
 export default function Map3DLegend({
   layers,
-  activeFilter,
+  activeFilters = [],
   dongMetric,
   hasTraffic,
 }: {
   layers: PublicLayerState;
-  activeFilter?: MapFilterId | null;
+  activeFilters?: MapFilterId[];
   dongMetric: Dong3DMetric;
   hasTraffic: boolean;
 }) {
@@ -92,7 +92,7 @@ export default function Map3DLegend({
       key: "medical",
       title: "병원·응급",
       items: [
-        { color: "#e11d48", label: "진료중 병원·응급", shape: "dot" },
+        { color: "#e11d48", label: "병원·응급", shape: "dot" },
         { color: "#0d9488", label: "진료중 약국", shape: "dot" },
       ],
     });
@@ -106,12 +106,18 @@ export default function Map3DLegend({
     });
   }
 
-  if (activeFilter && MAP_FILTER_MAP[activeFilter]?.placeCategory && activeFilter !== "hospital") {
-    const meta = MAP_FILTER_MAP[activeFilter];
+  const activePlaceFilters = activeFilters
+    .map((id) => MAP_FILTER_MAP[id])
+    .filter((m) => m?.placeCategory && m.id !== "hospital");
+  if (activePlaceFilters.length > 0) {
     sections.push({
-      key: `filter-${activeFilter}`,
-      title: meta.label,
-      items: [{ color: meta.color, label: `${meta.label} 위치`, shape: "dot" }],
+      key: "places",
+      title: "장소",
+      items: activePlaceFilters.map((m) => ({
+        color: m.color,
+        label: m.label,
+        shape: "dot" as const,
+      })),
     });
   }
 

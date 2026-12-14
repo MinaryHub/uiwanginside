@@ -26,6 +26,11 @@ export interface MoodSpec {
   fogColor: string;
   /** 높이별 [0m, 10m, 22m, 42m, 70m] 건축 자재 톤 */
   buildingColors: [string, string, string, string, string];
+  /** 의왕시 경계 밖 인접 시(안양·군포·수원·과천) 3D 건물의 저채도·반투명 배경 톤 */
+  outsideBuildingColors: [string, string, string, string, string];
+  outsideBuildingOpacity: number;
+  outsideFootprintFill: string;
+  outsideFootprintOutline: string;
   footprintFill: string;
   footprintOutline: string;
   /** 조명 태양 방향에 연동되는 건물 바닥 그림자 오프셋 [dx, dy] 및 불투명도 */
@@ -54,6 +59,10 @@ export const MOOD_SPECS: Record<ResolvedMood, MoodSpec> = {
     horizonColor: "#dff1ff",
     fogColor: "#edf5fc",
     buildingColors: ["#edf3f9", "#e0ebf5", "#cde0f2", "#a5ccf0", "#76b3ea"],
+    outsideBuildingColors: ["#dbe3ec", "#d2dce6", "#c8d3df", "#bcc9d6", "#b0bfce"],
+    outsideBuildingOpacity: 0.38,
+    outsideFootprintFill: "#dbe3ec",
+    outsideFootprintOutline: "rgba(100, 116, 139, 0.14)",
     footprintFill: "#e4ecf5",
     footprintOutline: "rgba(30, 58, 95, 0.34)",
     shadowTranslate: [3.2, 2.8],
@@ -79,6 +88,10 @@ export const MOOD_SPECS: Record<ResolvedMood, MoodSpec> = {
     horizonColor: "#f2a988",
     fogColor: "#f5e3d8",
     buildingColors: ["#f0e8e6", "#e4dce8", "#cfd4e8", "#a9bee3", "#7fa3db"],
+    outsideBuildingColors: ["#d8d5dc", "#cecbd5", "#c3c0cc", "#b6b4c3", "#a9a7b8"],
+    outsideBuildingOpacity: 0.35,
+    outsideFootprintFill: "#d8d5dc",
+    outsideFootprintOutline: "rgba(100, 116, 139, 0.14)",
     footprintFill: "#e8e0e2",
     footprintOutline: "rgba(71, 85, 105, 0.36)",
     shadowTranslate: [5.4, 2.2],
@@ -104,6 +117,10 @@ export const MOOD_SPECS: Record<ResolvedMood, MoodSpec> = {
     horizonColor: "#102447",
     fogColor: "#0b1a33",
     buildingColors: ["#182942", "#223a5e", "#2d5180", "#3d72ad", "#599ee0"],
+    outsideBuildingColors: ["#132033", "#18273e", "#1d2f49", "#233754", "#2a4162"],
+    outsideBuildingOpacity: 0.3,
+    outsideFootprintFill: "#0f1a2b",
+    outsideFootprintOutline: "rgba(71, 85, 105, 0.18)",
     footprintFill: "#111e33",
     footprintOutline: "rgba(56, 189, 248, 0.36)",
     shadowTranslate: [2.2, 2.6],
