@@ -225,6 +225,18 @@ async function loadBaseStyle(): Promise<StyleSpecification> {
   // 기존 단순 회색 3D 건물 레이어를 제거하고 높이별 건축 톤을 입힌 커스텀 레이어로 교체한다
   cloned.layers = cloned.layers.filter((l) => l.id !== "building-3d");
 
+  // 의왕시 경계 내부는 Overture 100% 불투명 3D 건물만 표시하고, 경계 밖 인접 시(안양·군포·수원·과천)만
+  // 첫 프레임부터 즉시 반투명 배경 톤으로 분리한다 (로딩 중 의왕 내부가 반투명하게 비치는 현상 차단).
+  const initialUiwangPoly: GeoJSON.Feature<GeoJSON.Polygon> = {
+    type: "Feature",
+    properties: {},
+    geometry: {
+      type: "Polygon",
+      coordinates: [ringToLngLat(UIWANG_BOUNDARY)],
+    },
+  };
+  const initialOutsideFilter = ["!", ["within", initialUiwangPoly]] as ExpressionSpecification;
+
   // 바닥 건물 풋프린트 윤곽을 또렷하게 다듬고, 바로 아래에 부드러운 접지 그림자 레이어를 삽입한다
   const buildingFillIdx = cloned.layers.findIndex(
     (l) => l.id === "building" && l.type === "fill",
@@ -232,6 +244,9 @@ async function loadBaseStyle(): Promise<StyleSpecification> {
   if (buildingFillIdx >= 0) {
     const bLayer = cloned.layers[buildingFillIdx];
     bLayer.minzoom = 12.0;
+    if ("filter" in bLayer) {
+      bLayer.filter = initialOutsideFilter;
+    }
     bLayer.paint = {
       ...(bLayer.paint ?? {}),
       "fill-color": "#dbe3ec",
@@ -244,6 +259,7 @@ async function loadBaseStyle(): Promise<StyleSpecification> {
       source: "openmaptiles",
       "source-layer": "building",
       minzoom: 12.2,
+      filter: initialOutsideFilter,
       paint: {
         "fill-color": "#0f172a",
         "fill-opacity": ["interpolate", ["linear"], ["zoom"], 12.2, 0, 13.6, 0.05],
@@ -304,7 +320,7 @@ async function loadBaseStyle(): Promise<StyleSpecification> {
     source: "openmaptiles",
     "source-layer": "building",
     minzoom: 12.0,
-    filter: ["!", ["has", "hide_3d"]],
+    filter: ["all", ["!", ["has", "hide_3d"]], initialOutsideFilter],
     paint: {
       // 의왕시 경계 밖은 저채도 안개 톤 + 반투명으로 처리해 시 내부 3D 건축물이 또렷하게 부각되게 한다
       "fill-extrusion-color": [
@@ -724,8 +740,10 @@ export default function Map3D(props: Map3DProps) {
           attribEl?.removeAttribute("open");
         }
 
-        mlMap.on("load", () => {
-          if (cancelled || !map) return;
+        let layersMounted = false;
+        const mountCustomLayers = () => {
+          if (layersMounted || cancelled || !map) return;
+          layersMounted = true;
 
           // 고해상도 RGBA 카테고리 핀 스프라이트 등록 (3D 건물 위 GPU 심볼 핀 · 선명한 흰 테두리 + 그림자)
           const registerPinSprite = (imgId: string, fillHex: string, ringHex = "#ffffff") => {
@@ -1028,7 +1046,7 @@ export default function Map3D(props: Map3DProps) {
               layout: { visibility: initBldVis },
               paint: {
                 "fill-color": "#eae4da",
-                "fill-opacity": ["interpolate", ["linear"], ["zoom"], 11.4, 0.35, 13.0, 0.92],
+                "fill-opacity": ["interpolate", ["linear"], ["zoom"], 11.4, 0.72, 12.6, 1],
               },
             },
             beforeBuildings,
@@ -1048,7 +1066,7 @@ export default function Map3D(props: Map3DProps) {
             beforeBuildings,
           );
 
-          // ── 의왕시 전역 Overture 3D 건축물 본체 & 고층 옥탑 코어 (LoD 1.5) ──
+          // ── 의왕시 전역 Overture 3D 건축물 본체 & 고층 옥탑 코어 (LoD 1.5, 의왕 시내는 항상 100% 불투명) ──
           map.addLayer({
             id: "uiwang-overture-buildings-3d",
             type: "fill-extrusion",
@@ -1100,7 +1118,21 @@ export default function Map3D(props: Map3DProps) {
 
           // Overture 건축물 데이터 주입 및 의왕 경계 내부 openmaptiles 중복 건물 제거(Z-fighting 차단)
           overturePromise.then((decoded) => {
-            if (cancelled || !map || !decoded) return;
+            if (cancelled || !map) return;
+            if (!decoded) {
+              // Overture 데이터를 못 불러온 예외 상황에는 의왕 내부 건물이 비지 않도록 기본 OSM 건물을 불투명으로 복원
+              if (map.getLayer("uiwang-buildings-3d")) {
+                map.setFilter("uiwang-buildings-3d", ["!", ["has", "hide_3d"]]);
+                map.setPaintProperty("uiwang-buildings-3d", "fill-extrusion-opacity", 1);
+              }
+              if (map.getLayer("uiwang-buildings-shadow")) {
+                map.setFilter("uiwang-buildings-shadow", null);
+              }
+              if (map.getLayer("building")) {
+                map.setFilter("building", null);
+              }
+              return;
+            }
             const bSrc = map.getSource("uiwang-overture-buildings-src") as GeoJSONSource | undefined;
             const rSrc = map.getSource("uiwang-overture-roofs-src") as GeoJSONSource | undefined;
             bSrc?.setData(decoded.buildings);
@@ -2370,7 +2402,14 @@ export default function Map3D(props: Map3DProps) {
 
           reportBounds();
           reportPose();
-        });
+        };
+
+        // style.load 시점에 즉시 커스텀 레이어(의왕 건물·버스·정류소·1호선)를 올려 원격 지형 타일 대기를 없앤다
+        mlMap.on("style.load", mountCustomLayers);
+        mlMap.on("load", mountCustomLayers);
+        if (mlMap.isStyleLoaded()) {
+          mountCustomLayers();
+        }
 
         mlMap.on("error", (ev) => {
           const msg = ev?.error?.message ?? "";

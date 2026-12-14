@@ -1,3 +1,4 @@
+import { after } from "next/server";
 import { ok, fail } from "@/lib/fetcher";
 import { fetchUiwangSubway, UIWANG_STATION } from "@/lib/subway";
 import { fetchWithSharedCache } from "@/lib/sharedCache";
@@ -33,7 +34,9 @@ export async function GET() {
     const cached = await fetchWithSharedCache<SubwayPayload>({
       key: "subway:live:v2",
       ttlMs: 15_000,
-      staleMaxMs: 3 * 60_000,
+      staleWhileRevalidateMs: 3 * 60_000,
+      scheduleBackground: (task) => after(() => task.then(() => undefined, () => undefined)),
+      staleMaxMs: 5 * 60_000,
       failCooldownMs: 25_000,
       provider: "seoul",
       fetcher: async () => {

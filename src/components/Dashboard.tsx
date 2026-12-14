@@ -1,6 +1,14 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, type TouchEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type TouchEvent,
+} from "react";
 import { useSearchParams } from "next/navigation";
 import dynamic from "next/dynamic";
 import useSWR, { SWRConfig } from "swr";
@@ -57,6 +65,7 @@ import type {
   BusFleetPayload,
   RoadsPayload,
 } from "@/lib/types";
+import type { InitialTransitData } from "@/lib/initialTransit";
 import {
   useSavedStops,
   useHomeDong,
@@ -178,6 +187,51 @@ const SWR_GLOBAL_CONFIG = {
   dedupingInterval: 15_000,
 };
 
+const WARM_FLEET_KEY = "uiwang:fleet:warm:v1";
+const WARM_FLEET_MAX_AGE_MS = 5 * 60_000;
+let warmFleetMemo: ApiEnvelope<BusFleetPayload> | undefined;
+let warmFleetLoaded = false;
+
+const subscribeNoop = () => () => {};
+const getServerWarmFleet = (): ApiEnvelope<BusFleetPayload> | undefined => undefined;
+
+function getWarmBusFleetSnapshot(): ApiEnvelope<BusFleetPayload> | undefined {
+  if (typeof window === "undefined") return undefined;
+  if (warmFleetLoaded) return warmFleetMemo;
+  warmFleetLoaded = true;
+  try {
+    const raw = window.sessionStorage.getItem(WARM_FLEET_KEY);
+    if (!raw) return undefined;
+    const parsed = JSON.parse(raw) as { savedAt: number; env: ApiEnvelope<BusFleetPayload> };
+    if (
+      parsed &&
+      typeof parsed.savedAt === "number" &&
+      Date.now() - parsed.savedAt <= WARM_FLEET_MAX_AGE_MS &&
+      parsed.env?.ok &&
+      parsed.env.data?.routes?.length > 0
+    ) {
+      warmFleetMemo = parsed.env;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return warmFleetMemo;
+}
+
+function writeWarmBusFleet(env: ApiEnvelope<BusFleetPayload>) {
+  if (typeof window === "undefined" || !env.ok || !env.data?.routes?.length) return;
+  warmFleetMemo = env;
+  warmFleetLoaded = true;
+  try {
+    window.sessionStorage.setItem(
+      WARM_FLEET_KEY,
+      JSON.stringify({ savedAt: Date.now(), env }),
+    );
+  } catch {
+    // ignore quota errors
+  }
+}
+
 /**
  * 지도가 화면이고 나머지는 그 위에 뜬다.
  *
@@ -185,15 +239,27 @@ const SWR_GLOBAL_CONFIG = {
  * 남짓이었다. 지도 중심 포털에서 지도를 양쪽에서 누르고 있었던 셈이다.
  * 지금은 지도가 전면이고 상단 바·모드 알약·시트가 그 위에 떠 있다.
  */
-export default function Dashboard({ appKey }: { appKey?: string }) {
+export default function Dashboard({
+  appKey,
+  initialTransit,
+}: {
+  appKey?: string;
+  initialTransit?: InitialTransitData;
+}) {
   return (
     <SWRConfig value={SWR_GLOBAL_CONFIG}>
-      <DashboardInner appKey={appKey} />
+      <DashboardInner appKey={appKey} initialTransit={initialTransit} />
     </SWRConfig>
   );
 }
 
-function DashboardInner({ appKey }: { appKey?: string }) {
+function DashboardInner({
+  appKey,
+  initialTransit,
+}: {
+  appKey?: string;
+  initialTransit?: InitialTransitData;
+}) {
   const initial = parseUrlState(useSearchParams());
 
   /** null = 둘러보기. 지도만 보이는 기본 상태다. */
@@ -493,11 +559,13 @@ function DashboardInner({ appKey }: { appKey?: string }) {
       dedupingInterval: 45_000,
     },
   );
-  // 의왕시 경계 내부 전체 버스정류소 422곳 (정적 카탈로그 + 24시간 CDN 캐시 — 상류 API 소모 0)
+  // 의왕시 경계 내부 전체 버스정류소 422곳 (SSR 즉시 주입 + 24시간 CDN 캐시 — 초기 지연 0ms)
   const allBusStops = useSWR<ApiEnvelope<{ stops: BusStop[]; total: number; updatedAt: string }>>(
     def?.layers.bus || effectiveLayers.transit ? "/api/bus-stops" : null,
     swrFetcher,
     {
+      fallbackData: initialTransit?.busStops,
+      revalidateOnMount: !initialTransit?.busStops,
       revalidateOnFocus: false,
       revalidateOnReconnect: false,
       revalidateIfStale: false,
@@ -601,6 +669,8 @@ function DashboardInner({ appKey }: { appKey?: string }) {
     needs("subway") || effectiveLayers.transit ? "/api/subway" : null,
     swrFetcher,
     {
+      fallbackData: initialTransit?.subway,
+      revalidateOnMount: true,
       refreshInterval: 15_000,
       keepPreviousData: true,
       focusThrottleInterval: 12_000,
@@ -634,15 +704,22 @@ function DashboardInner({ appKey }: { appKey?: string }) {
   /**
    * 의왕시 전 구역 실시간 운행 버스 (마을·시내·광역·공항 전 노선 107개 통합 스냅샷).
    *
-   * 모든 접속자가 동일한 `/api/bus-positions?all=1` CDN·L1·L2 캐시(30초)를 공유하므로
-   * 동시 접속이 늘어도 상류 호출이 폭증하지 않으면서 의왕 시내 버스를 빠짐없이 표시한다.
+   * SSR 캐시 스냅샷과 세션 백업을 즉시 주입해 첫 화면 진입 순간부터 지체 없이 버스를 표시하고,
+   * `/api/bus-positions?all=1` 공용 SWR 캐시로 백그라운드에서 실시간 위치를 이어받는다.
    */
   const busLayerActive = !!def?.layers.bus || effectiveLayers.transit;
+  const warmBusFleet = useSyncExternalStore(
+    subscribeNoop,
+    getWarmBusFleetSnapshot,
+    getServerWarmFleet,
+  );
 
   const busFleet = useSWR<ApiEnvelope<BusFleetPayload>>(
     busLayerActive ? "/api/bus-positions?all=1" : null,
     swrFetcher,
     {
+      fallbackData: initialTransit?.busFleet ?? warmBusFleet,
+      revalidateOnMount: true,
       refreshInterval: 22_000,
       keepPreviousData: true,
       refreshWhenHidden: false,
@@ -650,6 +727,7 @@ function DashboardInner({ appKey }: { appKey?: string }) {
       focusThrottleInterval: 15_000,
       revalidateOnReconnect: true,
       dedupingInterval: 10_000,
+      onSuccess: writeWarmBusFleet,
     },
   );
 

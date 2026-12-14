@@ -130,6 +130,8 @@ export async function fetchGbisPositions(
     failCooldownMs: 18_000,
     providerCooldownMs: 25_000,
     provider: "gbis-bus",
+    // 전체 통합 스냅샷(uiwang:fleet:all:v2)이 이미 Neon L2 1건으로 저장되므로 노선별 107회 DB 왕복을 생략
+    useDb: !useStaticOnly,
     fetcher: async () => {
       const url = `${GBIS_LOCATION}?serviceKey=${normalizeServiceKey(serviceKey)}&routeId=${routeId}&format=json`;
       const [json, stationIndex] = await Promise.all([
