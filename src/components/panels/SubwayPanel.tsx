@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Section, Skeleton, Empty, LiveDot, Notice, Unavailable } from "@/components/ui";
+import { formatKstClock } from "@/lib/subway";
 import type { ApiEnvelope, SubwayArrival, SubwayPayload } from "@/lib/types";
 
 function formatEta(item: SubwayArrival, nowMs: number): { text: string; urgent: boolean } {
@@ -18,12 +19,13 @@ function formatEta(item: SubwayArrival, nowMs: number): { text: string; urgent: 
     if (rem < -24) {
       return { text: "의왕 출발", urgent: false };
     }
+    const clock = formatKstClock(nowMs + rem * 1000);
     if (rem < 60) {
-      return { text: "곧 도착", urgent: true };
+      return { text: `곧 도착 · ${clock} 예정`, urgent: true };
     }
     const min = Math.max(1, Math.round(rem / 60));
     const stHint = item.currentStation ? ` (${item.currentStation})` : "";
-    return { text: `${min}분 후${stHint}`, urgent: min <= 3 };
+    return { text: `${min}분 후 · ${clock} 도착${stHint}`, urgent: min <= 3 };
   }
   if (item.arvlMsg) {
     const urgent = /도착|진입|전역/.test(item.arvlMsg);

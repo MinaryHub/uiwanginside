@@ -39,7 +39,7 @@ import {
 import { SubwayTrackSync } from "@/lib/subwaySync";
 import { buildDataPillarsGeoJSON } from "@/lib/data3d";
 import { industryGroup } from "@/lib/factories";
-import { UIWANG_STATION } from "@/lib/subway";
+import { formatKstClock, UIWANG_STATION } from "@/lib/subway";
 import {
   DONG_METRIC_META,
   MOOD_SPECS,
@@ -454,6 +454,7 @@ function createSubwayBadgeEl(subway: SubwayPayload | null): HTMLDivElement {
   const upFirst = subway?.up?.[0];
   const downFirst = subway?.down?.[0];
   const nowMs = Date.now();
+  const isCompact = typeof window !== "undefined" && window.innerWidth < 640;
   const fmt = (item?: SubwayPayload["up"][number]) => {
     if (!item) return "대기";
     if (item.etaSec != null) {
@@ -462,17 +463,19 @@ function createSubwayBadgeEl(subway: SubwayPayload | null): HTMLDivElement {
           ? Math.max(0, Math.min(120, (nowMs - item.observedAt) / 1000))
           : 0;
       const rem = Math.round(item.etaSec - age);
-      if (rem <= 15 && rem >= -24) return "정차";
+      if (rem <= 15 && rem >= -24) return "도착";
       if (rem < -24) return "출발";
-      if (rem < 60) return "곧 도착";
-      return `${Math.max(1, Math.round(rem / 60))}분`;
+      const clock = formatKstClock(nowMs + rem * 1000);
+      if (rem < 60) return isCompact ? "곧도착" : `곧도착(${clock})`;
+      const min = Math.max(1, Math.round(rem / 60));
+      return isCompact ? `${min}분` : `${min}분(${clock})`;
     }
     if (item.arvlMsg) return item.arvlMsg.slice(0, 6);
     return "대기";
   };
   el.style.cssText = `
     display:flex;align-items:center;gap:5px;
-    padding:4px 9px 4px 7px;border-radius:999px;
+    padding:4px 8px 4px 7px;border-radius:999px;
     background:#0052a4;color:#fff;border:1px solid rgba(255,255,255,0.45);cursor:pointer;
     box-shadow:0 2px 8px rgba(15,23,42,0.28);
     font-size:11px;font-weight:700;white-space:nowrap;
@@ -487,10 +490,11 @@ function createSubwayBadgeEl(subway: SubwayPayload | null): HTMLDivElement {
 
   if (upFirst || downFirst) {
     const eta = document.createElement("span");
-    eta.style.cssText = "font-weight:700;opacity:.92;font-size:10.5px";
+    eta.style.cssText =
+      "font-weight:700;font-size:10.5px;padding:1px 6px;border-radius:999px;background:rgba(255,255,255,0.18);font-variant-numeric:tabular-nums;";
     const parts: string[] = [];
-    if (upFirst) parts.push(`상 ${fmt(upFirst)}`);
-    if (downFirst) parts.push(`하 ${fmt(downFirst)}`);
+    if (upFirst) parts.push(`▲ ${fmt(upFirst)}`);
+    if (downFirst) parts.push(`▼ ${fmt(downFirst)}`);
     eta.textContent = parts.join(" · ");
     el.append(eta);
   }
@@ -2294,11 +2298,15 @@ export default function Map3D(props: Map3DProps) {
                 });
               } else if (propsObj.kind === "subway") {
                 const tType = typeof propsObj.trainType === "string" && propsObj.trainType !== "일반" ? ` ${propsObj.trainType}` : "";
+                const dest =
+                  typeof propsObj.destination === "string" && propsObj.destination
+                    ? ` · ${propsObj.destination.endsWith("행") ? propsObj.destination : `${propsObj.destination}행`}`
+                    : "";
                 const stLabel = typeof propsObj.statusLabel === "string" && propsObj.statusLabel ? `${propsObj.statusLabel} · ` : "";
                 setHoverTip({
                   x,
                   y,
-                  title: `1호선${tType} ${propsObj.direction === "up" ? "상행" : "하행"} 전동차`,
+                  title: `1호선${tType} ${propsObj.direction === "up" ? "상행" : "하행"}${dest}`,
                   subtitle: `${stLabel}클릭해 의왕역 실시간 도착 확인`,
                   accent: tType ? "#e11d48" : "#0052a4",
                 });

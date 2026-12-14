@@ -450,6 +450,7 @@ export function appendSubwayTrains3D(
       trainNo: t.trainNo,
       direction: t.direction,
       trainType: t.trainType,
+      destination: t.destination,
       statusLabel: t.statusLabel,
     };
 
