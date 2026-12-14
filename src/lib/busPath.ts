@@ -449,6 +449,129 @@ export function advanceAlongPath(
 }
 
 /**
+ * 같은 연속 도로 구간(chunk) 위 두 앵커 사이의 부호 있는 도로 거리(m)를 반환한다.
+ * - 양수: `to` 가 `from` 보다 전방에 있음
+ * - 음수: `to` 가 `from` 보다 후방에 있음
+ * - `null`: 서로 다른 구간이거나 유효하지 않은 앵커
+ */
+export function signedRoadDeltaM(
+  input: RoutePathInput,
+  from: PathAnchor,
+  to: PathAnchor,
+): number | null {
+  if (from.chunk !== to.chunk) return null;
+  const segments = toSegments(input);
+  const path = segments[from.chunk];
+  if (!path || path.length < 2) return null;
+  if (
+    from.seg < 0 ||
+    from.seg >= path.length - 1 ||
+    to.seg < 0 ||
+    to.seg >= path.length - 1
+  ) {
+    return null;
+  }
+  const fwd = along(path, from, to);
+  if (fwd >= 0) return fwd;
+  const rev = along(path, to, from);
+  return rev >= 0 ? -rev : null;
+}
+
+/**
+ * 도로 앵커(`anchor`)에서 전방으로 정확히 `distanceM`(m) 전진한 좌표·방위각·새 앵커를 반환한다.
+ * - 동일 연속 도로 구간 위에서만 전진하므로 반대 차선 점프나 도로 이탈이 불가능하다.
+ * - 구간 끝에 도달하면 `reachedEnd: true` 와 함께 끝점 앵커를 반환한다.
+ */
+export function advanceFromAnchor(
+  input: RoutePathInput,
+  anchor: PathAnchor,
+  distanceM: number,
+): {
+  pos: LatLng;
+  heading: number;
+  anchor: PathAnchor;
+  movedM: number;
+  reachedEnd: boolean;
+} | null {
+  const segments = toSegments(input);
+  const path = segments[anchor.chunk];
+  if (!path || path.length < 2 || anchor.seg < 0 || anchor.seg >= path.length - 1) {
+    return null;
+  }
+
+  const startPos = at(path, anchor);
+  const want = Math.max(0, distanceM);
+  if (want <= 1e-4) {
+    return {
+      pos: startPos,
+      heading: anchor.heading,
+      anchor,
+      movedM: 0,
+      reachedEnd: false,
+    };
+  }
+
+  let remaining = want;
+  let moved = 0;
+
+  // 1) 현재 선분(anchor.seg)의 남은 구간 먼저 진행
+  const segA = path[anchor.seg];
+  const segB = path[anchor.seg + 1];
+  const fullFirstLen = distM(segA, segB);
+  const remFirstLen = fullFirstLen * Math.max(0, 1 - anchor.t);
+  if (remFirstLen >= remaining) {
+    const nextT = fullFirstLen <= 1e-6 ? 1 : Math.min(1, anchor.t + remaining / fullFirstLen);
+    const pos: LatLng = [
+      segA[0] + (segB[0] - segA[0]) * nextT,
+      segA[1] + (segB[1] - segA[1]) * nextT,
+    ];
+    const h = fullFirstLen > 0.2 ? bearingDeg(segA, segB) : anchor.heading;
+    return {
+      pos,
+      heading: h,
+      anchor: { chunk: anchor.chunk, seg: anchor.seg, t: nextT, off: anchor.off, heading: h },
+      movedM: want,
+      reachedEnd: false,
+    };
+  }
+  remaining -= remFirstLen;
+  moved += remFirstLen;
+
+  // 2) 이후 선분 순차 전진
+  for (let segIdx = anchor.seg + 1; segIdx < path.length - 1; segIdx++) {
+    const a = path[segIdx];
+    const b = path[segIdx + 1];
+    const segLen = distM(a, b);
+    if (segLen >= remaining) {
+      const nextT = segLen <= 1e-6 ? 0 : Math.min(1, remaining / segLen);
+      const pos: LatLng = [a[0] + (b[0] - a[0]) * nextT, a[1] + (b[1] - a[1]) * nextT];
+      const h = segLen > 0.2 ? bearingDeg(a, b) : anchor.heading;
+      return {
+        pos,
+        heading: h,
+        anchor: { chunk: anchor.chunk, seg: segIdx, t: nextT, off: anchor.off, heading: h },
+        movedM: moved + remaining,
+        reachedEnd: false,
+      };
+    }
+    remaining -= segLen;
+    moved += segLen;
+  }
+
+  const lastSeg = path.length - 2;
+  const lastA = path[lastSeg];
+  const lastB = path[lastSeg + 1];
+  const h = distM(lastA, lastB) > 0.2 ? bearingDeg(lastA, lastB) : anchor.heading;
+  return {
+    pos: lastB,
+    heading: h,
+    anchor: { chunk: anchor.chunk, seg: lastSeg, t: 1, off: anchor.off, heading: h },
+    movedM: moved,
+    reachedEnd: true,
+  };
+}
+
+/**
  * 표준노드링크(GBIS) 양방향 노선선의 교차로 X자 꼬임(bowtie) 제거용 표시 보정.
  *
  * 표준노드링크는 왕복 상·하행 선을 도로 양쪽 차선(8~20m 간격)으로 분리했다가
