@@ -728,8 +728,8 @@ export default function KakaoMap({
       path: [world, ring],
       strokeWeight: 0,
       strokeOpacity: 0,
-      fillColor: "#0f1b2d",
-      fillOpacity: dimOutside ? 0.34 : 0.18,
+      fillColor: "#0a182c",
+      fillOpacity: dimOutside ? 0.56 : 0.44,
       zIndex: 1,
     });
     mask.setMap(map);
@@ -737,9 +737,9 @@ export default function KakaoMap({
 
     const casing = new window.kakao.maps.Polygon({
       path: ring,
-      strokeWeight: 8,
+      strokeWeight: 9,
       strokeColor: "#ffffff",
-      strokeOpacity: 0.92,
+      strokeOpacity: 1,
       strokeStyle: "solid",
       fillOpacity: 0,
       zIndex: 2,
@@ -749,17 +749,88 @@ export default function KakaoMap({
 
     const outline = new window.kakao.maps.Polygon({
       path: ring,
-      strokeWeight: 4.5,
-      strokeColor: "#d9480f",
+      strokeWeight: 5,
+      strokeColor: "#0284c7",
       strokeOpacity: 1,
       strokeStyle: "solid",
-      fillColor: "#d9480f",
+      fillColor: "#0284c7",
       fillOpacity: 0,
       zIndex: 3,
     });
     outline.setMap(map);
     boundaryRef.current.push(outline);
   }, [ready, showBoundary, dimOutside]);
+
+  // 2D 모드에서도 동일한 WASD 키보드 네비게이션 지원 (한글 IME 무관 e.code 기준)
+  useEffect(() => {
+    if (!ready) return;
+    const pressed = new Set<string>();
+    let rafId: number | null = null;
+    let lastMs = 0;
+
+    const isEditable = (target: EventTarget | null) => {
+      const el = (target instanceof HTMLElement ? target : document.activeElement) as HTMLElement | null;
+      if (!el) return false;
+      const tag = el.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || el.isContentEditable) return true;
+      const role = el.getAttribute("role");
+      return role === "textbox" || role === "searchbox" || role === "combobox";
+    };
+
+    const tick = (now: number) => {
+      const map = mapRef.current;
+      if (!map || pressed.size === 0) {
+        rafId = null;
+        return;
+      }
+      const dt = lastMs > 0 ? Math.max(0.008, Math.min(0.05, (now - lastMs) / 1000)) : 0.016;
+      lastMs = now;
+      let ix = 0;
+      let iy = 0;
+      if (pressed.has("KeyW")) iy += 1;
+      if (pressed.has("KeyS")) iy -= 1;
+      if (pressed.has("KeyA")) ix -= 1;
+      if (pressed.has("KeyD")) ix += 1;
+      const len = Math.hypot(ix, iy);
+      if (len > 0) {
+        const bounds = map.getBounds();
+        const sw = bounds.getSouthWest();
+        const ne = bounds.getNorthEast();
+        const boost = pressed.has("ShiftLeft") || pressed.has("ShiftRight") ? 1.8 : 1;
+        const speedFrac = 0.55 * boost * dt;
+        const dLat = ((ne.getLat() - sw.getLat()) * speedFrac * iy) / len;
+        const dLng = ((ne.getLng() - sw.getLng()) * speedFrac * ix) / len;
+        const c = map.getCenter();
+        map.setCenter(new window.kakao.maps.LatLng(c.getLat() + dLat, c.getLng() + dLng));
+      }
+      rafId = requestAnimationFrame(tick);
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (!["KeyW", "KeyA", "KeyS", "KeyD", "ShiftLeft", "ShiftRight"].includes(e.code)) return;
+      if (isEditable(e.target)) return;
+      const isMove = e.code !== "ShiftLeft" && e.code !== "ShiftRight";
+      if (isMove) e.preventDefault();
+      pressed.add(e.code);
+      if (isMove && rafId == null) {
+        lastMs = performance.now();
+        rafId = requestAnimationFrame(tick);
+      }
+    };
+    const onKeyUp = (e: KeyboardEvent) => pressed.delete(e.code);
+    const clear = () => pressed.clear();
+
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("blur", clear);
+    return () => {
+      if (rafId != null) cancelAnimationFrame(rafId);
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("blur", clear);
+    };
+  }, [ready]);
 
   // 선택한 행정동 경계 강조
   useEffect(() => {
