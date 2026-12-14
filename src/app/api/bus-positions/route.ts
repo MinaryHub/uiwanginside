@@ -44,7 +44,7 @@ const PROBE_BATCH_SIZE = 8;
 
 const FLEET_CACHE_KEY = "uiwang:fleet:all:v2";
 const FLEET_META_KEY = "uiwang:fleet:meta:v1";
-const FAST_CORE_ROUTE_COUNT = 24;
+const FAST_CORE_ROUTE_COUNT = 12;
 
 interface FleetMeta {
   /** 직전 스캔에서 의왕 경계 내 차량이 확인된 Tier 1 활성 노선 */
@@ -457,14 +457,15 @@ async function allUiwangRoutes() {
     const fleetTtlMs = nightMode ? 120_000 : 25_000;
     const cdnSec = nightMode ? 60 : ALL_CACHE_SEC;
 
-    // 1) 완전 콜드 스타트(L1·L2 캐시가 10분 이상 비어 있을 때)에도 1~2초 내 즉시 첫 버스를 표시
-    const existing = await peekSharedCache<BusFleetPayload>(FLEET_CACHE_KEY, 10 * 60_000);
+    // 1) 완전 콜드 스타트(L1·L2 캐시가 1시간 이상 비어 있을 때만) 핵심 12개 노선을 ~1초 내 즉시 반환하고
+    //    나머지 전체 노선은 after() 백그라운드로 채운다.
+    const existing = await peekSharedCache<BusFleetPayload>(FLEET_CACHE_KEY, 60 * 60_000);
     if (!existing) {
       const now = Date.now();
       const meta = await loadFleetMeta();
       const { targets: allTargets } = selectTieredTargets(meta, now, true);
       const coreTargets = allTargets.slice(0, FAST_CORE_ROUTE_COUNT);
-      const fast = await scanFleetTargets(dataKey, coreTargets, meta, now, 6, 20);
+      const fast = await scanFleetTargets(dataKey, coreTargets, meta, now, 6, 15);
       await writeSharedCache(FLEET_CACHE_KEY, fast.payload, 8_000);
       await saveFleetMeta(fast.meta);
 
@@ -472,7 +473,7 @@ async function allUiwangRoutes() {
         bgFullScanRunning = true;
         after(async () => {
           try {
-            const full = await scanFleetTargets(dataKey, allTargets, fast.meta, Date.now(), 5, 35);
+            const full = await scanFleetTargets(dataKey, allTargets, fast.meta, Date.now(), 5, 30);
             if ((full.payload.totalBuses ?? 0) > 0) {
               await writeSharedCache(FLEET_CACHE_KEY, full.payload, fleetTtlMs);
               await saveFleetMeta(full.meta);
@@ -488,14 +489,14 @@ async function allUiwangRoutes() {
       return ok(fast.payload, undefined, 6, 8);
     }
 
-    // 2) 캐시가 있으면 0~30ms 내 즉시 반환하고, 만료 시 Neon 원자적 리스 하에 단 1개 인스턴스만
+    // 2) 캐시가 있으면 0~50ms 내 즉시 반환하고, 만료 시 Neon 원자적 리스 하에 단 1개 인스턴스만
     //    Tier 1(활성 노선) + Tier 2(소수 순환 탐침 배치)를 백그라운드 갱신한다.
     const cached = await fetchWithSharedCache<BusFleetPayload>({
       key: FLEET_CACHE_KEY,
       ttlMs: fleetTtlMs,
-      staleWhileRevalidateMs: 10 * 60_000,
+      staleWhileRevalidateMs: 60 * 60_000,
       scheduleBackground: (task) => after(() => task.then(() => undefined, () => undefined)),
-      staleMaxMs: 15 * 60_000,
+      staleMaxMs: 3 * 60 * 60_000,
       failCooldownMs: 20_000,
       fetcher: async () => {
         const now = Date.now();

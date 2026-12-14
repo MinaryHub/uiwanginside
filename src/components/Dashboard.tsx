@@ -205,19 +205,48 @@ const LIVE_TRANSIT_SWR = {
 } as const;
 
 const WARM_FLEET_KEY = "uiwang:fleet:warm:v1";
-const WARM_FLEET_MAX_AGE_MS = 5 * 60_000;
+const WARM_FLEET_MAX_AGE_MS = 30 * 60_000;
+const WARM_SUBWAY_KEY = "uiwang:subway:warm:v1";
+const WARM_SUBWAY_MAX_AGE_MS = 10 * 60_000;
+
 let warmFleetMemo: ApiEnvelope<BusFleetPayload> | undefined;
 let warmFleetLoaded = false;
+const warmFleetListeners = new Set<() => void>();
 
-const subscribeNoop = () => () => {};
+let warmSubwayMemo: ApiEnvelope<SubwayPayload> | undefined;
+let warmSubwayLoaded = false;
+const warmSubwayListeners = new Set<() => void>();
+
+function subscribeWarmFleet(listener: () => void) {
+  warmFleetListeners.add(listener);
+  return () => {
+    warmFleetListeners.delete(listener);
+  };
+}
 const getServerWarmFleet = (): ApiEnvelope<BusFleetPayload> | undefined => undefined;
+
+function subscribeWarmSubway(listener: () => void) {
+  warmSubwayListeners.add(listener);
+  return () => {
+    warmSubwayListeners.delete(listener);
+  };
+}
+const getServerWarmSubway = (): ApiEnvelope<SubwayPayload> | undefined => undefined;
+
+function readStorageItem(key: string): string | null {
+  try {
+    return window.localStorage.getItem(key) ?? window.sessionStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
 
 function getWarmBusFleetSnapshot(): ApiEnvelope<BusFleetPayload> | undefined {
   if (typeof window === "undefined") return undefined;
   if (warmFleetLoaded) return warmFleetMemo;
   warmFleetLoaded = true;
   try {
-    const raw = window.sessionStorage.getItem(WARM_FLEET_KEY);
+    const raw = readStorageItem(WARM_FLEET_KEY);
     if (!raw) return undefined;
     const parsed = JSON.parse(raw) as { savedAt: number; env: ApiEnvelope<BusFleetPayload> };
     if (
@@ -237,15 +266,60 @@ function getWarmBusFleetSnapshot(): ApiEnvelope<BusFleetPayload> | undefined {
 
 function writeWarmBusFleet(env: ApiEnvelope<BusFleetPayload>) {
   if (typeof window === "undefined" || !env.ok || !env.data?.routes?.length) return;
+  const changed = warmFleetMemo !== env;
   warmFleetMemo = env;
   warmFleetLoaded = true;
   try {
-    window.sessionStorage.setItem(
+    window.localStorage.setItem(
       WARM_FLEET_KEY,
       JSON.stringify({ savedAt: Date.now(), env }),
     );
   } catch {
     // ignore quota errors
+  }
+  if (changed) {
+    warmFleetListeners.forEach((fn) => fn());
+  }
+}
+
+function getWarmSubwaySnapshot(): ApiEnvelope<SubwayPayload> | undefined {
+  if (typeof window === "undefined") return undefined;
+  if (warmSubwayLoaded) return warmSubwayMemo;
+  warmSubwayLoaded = true;
+  try {
+    const raw = readStorageItem(WARM_SUBWAY_KEY);
+    if (!raw) return undefined;
+    const parsed = JSON.parse(raw) as { savedAt: number; env: ApiEnvelope<SubwayPayload> };
+    if (
+      parsed &&
+      typeof parsed.savedAt === "number" &&
+      Date.now() - parsed.savedAt <= WARM_SUBWAY_MAX_AGE_MS &&
+      parsed.env?.ok &&
+      parsed.env.data
+    ) {
+      warmSubwayMemo = parsed.env;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return warmSubwayMemo;
+}
+
+function writeWarmSubway(env: ApiEnvelope<SubwayPayload>) {
+  if (typeof window === "undefined" || !env.ok || !env.data) return;
+  const changed = warmSubwayMemo !== env;
+  warmSubwayMemo = env;
+  warmSubwayLoaded = true;
+  try {
+    window.localStorage.setItem(
+      WARM_SUBWAY_KEY,
+      JSON.stringify({ savedAt: Date.now(), env }),
+    );
+  } catch {
+    // ignore quota errors
+  }
+  if (changed) {
+    warmSubwayListeners.forEach((fn) => fn());
   }
 }
 
@@ -708,18 +782,28 @@ function DashboardInner({
       dedupingInterval: 3 * 60_000,
     },
   );
+  const warmSubway = useSyncExternalStore(
+    subscribeWarmSubway,
+    getWarmSubwaySnapshot,
+    getServerWarmSubway,
+  );
   const subway = useSWR<ApiEnvelope<SubwayPayload>>(
     needs("subway") || effectiveLayers.transit ? "/api/subway" : null,
     swrFetcher,
     {
       ...LIVE_TRANSIT_SWR,
-      fallbackData: initialTransit?.subway,
+      fallbackData: initialTransit?.subway ?? warmSubway,
       revalidateOnMount: true,
       refreshInterval: 25_000,
       focusThrottleInterval: 15_000,
       dedupingInterval: 12_000,
+      onSuccess: writeWarmSubway,
     },
   );
+  const effectiveSubway = subway.data?.ok
+    ? subway.data
+    : (warmSubway ?? initialTransit?.subway ?? subway.data);
+
   const localCurrency = useSWR<ApiEnvelope<LocalCurrencyPayload>>(
     needs("currency") || (is3d && effectiveLayers.civic) ? "/api/local-currency" : null,
     swrFetcher,
@@ -747,15 +831,32 @@ function DashboardInner({
   /**
    * 의왕시 전 구역 실시간 운행 버스 (마을·시내·광역·공항 전 노선 107개 통합 스냅샷).
    *
-   * SSR 캐시 스냅샷과 세션 백업을 즉시 주입해 첫 화면 진입 순간부터 지체 없이 버스를 표시하고,
-   * `/api/bus-positions?all=1` 공용 SWR 캐시(25초 주기)로 화면 보는 내내 실시간 동기화를 유지한다.
+   * SSR 캐시 스냅샷과 localStorage 백업(30분)을 즉시 주입해 리프레쉬 직후 첫 프레임부터
+   * 버스를 표시하고, 일시적 업스트림 오류({ ok: false }) 응답 시에도 직전 유효 버스 위치를 유지한다.
    */
   const busLayerActive = !!def?.layers.bus || effectiveLayers.transit;
   const warmBusFleet = useSyncExternalStore(
-    subscribeNoop,
+    subscribeWarmFleet,
     getWarmBusFleetSnapshot,
     getServerWarmFleet,
   );
+
+  useEffect(() => {
+    if (initialTransit?.busFleet?.ok && initialTransit.busFleet.data.routes.length > 0) {
+      const ssrTime = Date.parse(initialTransit.busFleet.data.updatedAt || "");
+      const warmTime = Date.parse(warmFleetMemo?.data.updatedAt || "");
+      if (!warmFleetMemo || (Number.isFinite(ssrTime) && (!Number.isFinite(warmTime) || ssrTime >= warmTime))) {
+        writeWarmBusFleet(initialTransit.busFleet);
+      }
+    }
+    if (initialTransit?.subway?.ok && initialTransit.subway.data) {
+      const ssrTime = Date.parse(initialTransit.subway.data.updatedAt || "");
+      const warmTime = Date.parse(warmSubwayMemo?.data.updatedAt || "");
+      if (!warmSubwayMemo || (Number.isFinite(ssrTime) && (!Number.isFinite(warmTime) || ssrTime >= warmTime))) {
+        writeWarmSubway(initialTransit.subway);
+      }
+    }
+  }, [initialTransit]);
 
   const busFleet = useSWR<ApiEnvelope<BusFleetPayload>>(
     busLayerActive ? "/api/bus-positions?all=1" : null,
@@ -771,16 +872,21 @@ function DashboardInner({
     },
   );
 
+  const effectiveBusFleet =
+    busFleet.data?.ok && busFleet.data.data.routes.length > 0
+      ? busFleet.data
+      : (warmBusFleet ?? initialTransit?.busFleet);
+  const effectiveBusRoutes = effectiveBusFleet?.ok ? effectiveBusFleet.data.routes : NO_BUSES;
+
   const fleetHasTracked = useMemo(
     () =>
       Boolean(
         tracked &&
-          busFleet.data?.ok &&
-          busFleet.data.data.routes.some(
+          effectiveBusRoutes.some(
             (r) => r.routeId === tracked.id && r.positions.length > 0,
           ),
       ),
-    [tracked, busFleet.data],
+    [tracked, effectiveBusRoutes],
   );
 
   // 지도에 이미 운행 중인 노선을 눌렀다면 busFleet 스냅샷을 그대로 유지해 위치 점프와 중복 호출을 차단한다.
@@ -1382,16 +1488,14 @@ function DashboardInner({
   const missingRouteIds = useMemo(() => {
     if (!staticPathsReady) return "";
     const catalog = staticBusRoutePaths.data?.routes;
-    const active = (busFleet.data?.ok ? busFleet.data.data.routes : []).filter(
-      (r) => r.positions.length > 0,
-    );
+    const active = effectiveBusRoutes.filter((r) => r.positions.length > 0);
     const ids = new Set<string>();
     for (const r of active) {
       if (r.routeId && !catalog?.[r.routeId]?.length) ids.add(r.routeId);
     }
     if (tracked?.id && !catalog?.[tracked.id]?.length) ids.add(tracked.id);
     return [...ids].sort().slice(0, 120).join(",");
-  }, [staticPathsReady, staticBusRoutePaths.data, tracked, busFleet.data]);
+  }, [staticPathsReady, staticBusRoutePaths.data, tracked, effectiveBusRoutes]);
 
   const busRoutePaths = useSWR<ApiEnvelope<{ paths: Record<string, RouteSegments> }>>(
     missingRouteIds ? `/api/bus-route?routeIds=${missingRouteIds}` : null,
@@ -1415,7 +1519,7 @@ function DashboardInner({
 
   // 버스 번호를 눌러 경로를 볼 때도 다른 버스를 모두 유지하고, 해당 노선의 최신 스냅샷만 부드럽게 병합한다
   const mapBusPositions = useMemo(() => {
-    const fleet = busFleet.data?.ok ? busFleet.data.data.routes : NO_BUSES;
+    const fleet = effectiveBusRoutes;
     if (!tracked) return fleet;
     const fresh =
       busPositions.data?.ok &&
@@ -1427,7 +1531,7 @@ function DashboardInner({
     if (fleet.length === 0) return [fresh];
     const exists = fleet.some((r) => r.routeId === fresh.routeId);
     return exists ? fleet.map((r) => (r.routeId === fresh.routeId ? fresh : r)) : [...fleet, fresh];
-  }, [tracked, busPositions.data, busFleet.data]);
+  }, [tracked, busPositions.data, effectiveBusRoutes]);
 
   const showMedicalLayer = mode === "medical" || effectiveLayers.medical;
   const medicalMarkers = useMemo(
@@ -1520,7 +1624,7 @@ function DashboardInner({
       mart: places.isLoading || places.isValidating,
       hospital: places.isLoading && medical.isLoading,
       library: libraries.isLoading,
-      transit: busFleet.isLoading && allBusStops.isLoading,
+      transit: effectiveBusRoutes.length === 0 && busFleet.isLoading && allBusStops.isLoading,
       traffic: traffic.isLoading || roads.isLoading,
       cctv: cctv.isLoading,
     }),
@@ -1529,6 +1633,7 @@ function DashboardInner({
       places.isValidating,
       medical.isLoading,
       libraries.isLoading,
+      effectiveBusRoutes.length,
       busFleet.isLoading,
       allBusStops.isLoading,
       traffic.isLoading,
@@ -1642,8 +1747,8 @@ function DashboardInner({
         return (
           <SubwayPanel
             key={id}
-            res={subway.data}
-            isLoading={subway.isLoading}
+            res={effectiveSubway}
+            isLoading={!effectiveSubway && subway.isLoading}
             error={subway.error}
             onFocusStation={(lat, lng) => {
               focus(lat, lng, 320);
@@ -1697,7 +1802,7 @@ function DashboardInner({
             res={transit.data}
             isLoading={transit.isLoading}
             error={transit.error}
-            liveRoutes={busFleet.data?.ok ? busFleet.data.data.routes : NO_BUSES}
+            liveRoutes={effectiveBusRoutes}
             totalBusStops={allBusStops.data?.data.stops.length ?? 0}
             onSelectStop={selectStop}
             trackedRouteId={tracked?.id ?? null}
@@ -1867,7 +1972,7 @@ function DashboardInner({
             libraries={libraryMarkers}
             factories={factoryMarkers}
             localCurrency={currencyMarkers}
-            subway={subway.data?.ok ? subway.data.data : null}
+            subway={effectiveSubway?.ok ? effectiveSubway.data : null}
             trafficSegments={trafficSegments}
             me={me && me.inUiwang ? { lat: me.lat, lng: me.lng } : null}
             cctvs={mapCctvs}
@@ -1976,7 +2081,7 @@ function DashboardInner({
         <div className="flex items-center gap-1.5 sm:gap-2">
           <UnifiedSearchBar
             center={center}
-            liveBusRoutes={busFleet.data?.ok ? busFleet.data.data.routes : NO_BUSES}
+            liveBusRoutes={effectiveBusRoutes}
             busStops={allBusStops.data?.data.stops ?? NO_STOPS}
             cctvs={cctv.data?.data.cameras ?? NO_CCTVS}
             medicalPlaces={medical.data?.data.places ?? NO_MEDICAL}
