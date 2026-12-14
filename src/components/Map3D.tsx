@@ -332,21 +332,21 @@ async function loadBaseStyle(): Promise<StyleSpecification> {
     minzoom: 12.0,
     filter: ["all", ["!", ["has", "hide_3d"]], initialOutsideFilter],
     paint: {
-      // 의왕시 경계 밖은 저채도 안개 톤 + 반투명으로 처리해 시 내부 3D 건축물이 또렷하게 부각되게 한다
+      // 의왕시 경계 밖은 저채도 슬레이트 톤 + 낮은 불투명도로 억제해 의왕시 내부 3D 건축물이 또렷하게 부각되게 한다
       "fill-extrusion-color": [
         "interpolate",
         ["linear"],
         ["coalesce", ["get", "render_height"], 10],
         0,
-        "#dbe3ec",
+        "#8d9fb3",
         10,
-        "#d2dce6",
+        "#8395aa",
         22,
-        "#c8d3df",
+        "#788aa0",
         42,
-        "#bcc9d6",
+        "#6d8096",
         70,
-        "#b0bfce",
+        "#62758c",
       ],
       "fill-extrusion-base": [
         "interpolate",
@@ -366,7 +366,7 @@ async function loadBaseStyle(): Promise<StyleSpecification> {
         13.0,
         ["max", ["coalesce", ["get", "render_height"], 10], 8],
       ],
-      "fill-extrusion-opacity": 0.38,
+      "fill-extrusion-opacity": 0.22,
       "fill-extrusion-vertical-gradient": true,
     },
   };
@@ -1114,15 +1114,32 @@ export default function Map3D(props: Map3DProps) {
             beforeBuildings,
           );
 
-          // ── 시 경계 바깥 스포트라이트 음영 & 4중 발광 의왕시 외곽 경계 ──
+          // ── 시 경계 바깥 스포트라이트 음영 & 입체 부각 의왕시 외곽 경계 ──
           map.addLayer(
             {
               id: "uiwang-mask-fill",
               type: "fill",
               source: "uiwang-mask-src",
               paint: {
-                "fill-color": "#0f1b2d",
-                "fill-opacity": latestRef.current.dimOutside ? 0.36 : 0.22,
+                "fill-color": "#0a182c",
+                "fill-opacity": latestRef.current.dimOutside ? 0.58 : 0.46,
+              },
+            },
+            beforeBuildings,
+          );
+
+          // 의왕시가 주변 시·군 위로 떠 있는 것처럼 보이게 하는 외곽 입체 그림자
+          map.addLayer(
+            {
+              id: "uiwang-border-shadow",
+              type: "line",
+              source: "uiwang-border-src",
+              layout: { "line-join": "round", "line-cap": "round" },
+              paint: {
+                "line-color": "#040c1a",
+                "line-width": ["interpolate", ["linear"], ["zoom"], 10, 18, 14, 28, 17, 36],
+                "line-blur": 14,
+                "line-opacity": 0.58,
               },
             },
             beforeBuildings,
@@ -1135,10 +1152,10 @@ export default function Map3D(props: Map3DProps) {
               source: "uiwang-border-src",
               layout: { "line-join": "round", "line-cap": "round" },
               paint: {
-                "line-color": "#ff7a1a",
-                "line-width": ["interpolate", ["linear"], ["zoom"], 10, 12, 14, 22, 17, 28],
-                "line-blur": 9,
-                "line-opacity": 0.44,
+                "line-color": "#38bdf8",
+                "line-width": ["interpolate", ["linear"], ["zoom"], 10, 12, 14, 21, 17, 27],
+                "line-blur": 8,
+                "line-opacity": 0.62,
               },
             },
             beforeBuildings,
@@ -1151,8 +1168,8 @@ export default function Map3D(props: Map3DProps) {
               layout: { "line-join": "round", "line-cap": "round" },
               paint: {
                 "line-color": "#ffffff",
-                "line-width": ["interpolate", ["linear"], ["zoom"], 10, 6.5, 14, 10.5, 17, 13],
-                "line-opacity": 0.98,
+                "line-width": ["interpolate", ["linear"], ["zoom"], 10, 7.5, 14, 11.5, 17, 14.5],
+                "line-opacity": 1,
               },
             },
             beforeBuildings,
@@ -1164,8 +1181,8 @@ export default function Map3D(props: Map3DProps) {
               source: "uiwang-border-src",
               layout: { "line-join": "round", "line-cap": "round" },
               paint: {
-                "line-color": "#d9480f",
-                "line-width": ["interpolate", ["linear"], ["zoom"], 10, 3.6, 14, 6.0, 17, 7.5],
+                "line-color": "#0284c7",
+                "line-width": ["interpolate", ["linear"], ["zoom"], 10, 4.2, 14, 6.6, 17, 8.2],
                 "line-opacity": 1,
               },
             },
@@ -1180,9 +1197,9 @@ export default function Map3D(props: Map3DProps) {
               source: "uiwang-border-src",
               layout: { "line-join": "round", "line-cap": "round" },
               paint: {
-                "line-color": "#ff6b1a",
-                "line-width": ["interpolate", ["linear"], ["zoom"], 10, 1.8, 15, 2.8],
-                "line-opacity": 0.9,
+                "line-color": "#7dd3fc",
+                "line-width": ["interpolate", ["linear"], ["zoom"], 10, 1.6, 15, 2.8],
+                "line-opacity": 0.92,
               },
             },
             beforeBuildings,
@@ -3903,6 +3920,150 @@ export default function Map3D(props: Map3DProps) {
     if (!mapReady) return;
     syncTransit3D();
   }, [mapReady, busPositions, busPaths, subway, activeLayers.transit]);
+
+  // WASD 키보드 네비게이션 (한글 IME 무관하게 물리 키코드 KeyW/A/S/D 지원, Q/E 시점 회전, Shift 고속 이동)
+  useEffect(() => {
+    if (!mapReady) return;
+    const pressed = new Set<string>();
+    let rafId: number | null = null;
+    let lastMs = 0;
+    let vx = 0;
+    let vy = 0;
+    let vRot = 0;
+
+    const NAV_CODES = new Set([
+      "KeyW",
+      "KeyA",
+      "KeyS",
+      "KeyD",
+      "KeyQ",
+      "KeyE",
+      "ShiftLeft",
+      "ShiftRight",
+    ]);
+
+    const isEditableTarget = (target: EventTarget | null): boolean => {
+      const el = (target instanceof HTMLElement ? target : document.activeElement) as HTMLElement | null;
+      if (!el) return false;
+      const tag = el.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
+      if (el.isContentEditable) return true;
+      const role = el.getAttribute("role");
+      return role === "textbox" || role === "searchbox" || role === "combobox";
+    };
+
+    const tick = (now: number) => {
+      const map = mapRef.current;
+      if (!map || !readyRef.current) {
+        rafId = null;
+        return;
+      }
+      const dt = lastMs > 0 ? Math.max(0.004, Math.min(0.05, (now - lastMs) / 1000)) : 0.016;
+      lastMs = now;
+
+      let ix = 0;
+      let iy = 0;
+      if (pressed.has("KeyW")) iy -= 1;
+      if (pressed.has("KeyS")) iy += 1;
+      if (pressed.has("KeyA")) ix -= 1;
+      if (pressed.has("KeyD")) ix += 1;
+
+      const len = Math.hypot(ix, iy);
+      if (len > 0) {
+        ix /= len;
+        iy /= len;
+      }
+
+      const boost = pressed.has("ShiftLeft") || pressed.has("ShiftRight") ? 1.85 : 1;
+      const pitchBoost = 1 + (map.getPitch() / 64) * 0.25;
+      const baseSpeed = 520 * boost * pitchBoost;
+
+      const targetVx = ix * baseSpeed;
+      const targetVy = iy * baseSpeed;
+      const rotDir = (pressed.has("KeyE") ? 1 : 0) - (pressed.has("KeyQ") ? 1 : 0);
+      const targetVRot = rotDir * 58 * (boost > 1 ? 1.4 : 1);
+
+      const alpha = 1 - Math.exp(-15 * dt);
+      vx += (targetVx - vx) * alpha;
+      vy += (targetVy - vy) * alpha;
+      vRot += (targetVRot - vRot) * alpha;
+
+      const moving = Math.hypot(vx, vy) > 1.2;
+      const rotating = Math.abs(vRot) > 0.25;
+
+      if (moving) {
+        map.panBy([vx * dt, vy * dt], { animate: false });
+      }
+      if (rotating) {
+        map.setBearing(map.getBearing() + vRot * dt);
+      }
+
+      const anyActiveKey =
+        pressed.has("KeyW") ||
+        pressed.has("KeyA") ||
+        pressed.has("KeyS") ||
+        pressed.has("KeyD") ||
+        pressed.has("KeyQ") ||
+        pressed.has("KeyE");
+
+      if (anyActiveKey || moving || rotating) {
+        rafId = requestAnimationFrame(tick);
+      } else {
+        vx = 0;
+        vy = 0;
+        vRot = 0;
+        rafId = null;
+        lastMs = 0;
+      }
+    };
+
+    const startLoop = () => {
+      if (rafId == null) {
+        lastMs = performance.now();
+        rafId = requestAnimationFrame(tick);
+      }
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (!NAV_CODES.has(e.code)) return;
+      if (isEditableTarget(e.target)) return;
+
+      const isMoveKey = e.code !== "ShiftLeft" && e.code !== "ShiftRight";
+      if (isMoveKey) {
+        // 스크롤·버튼 기본 동작 간섭 없이 지도를 부드럽게 이동
+        e.preventDefault();
+        mapRef.current?.stop();
+      }
+      pressed.add(e.code);
+      if (isMoveKey) startLoop();
+    };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      pressed.delete(e.code);
+    };
+
+    const resetKeys = () => {
+      pressed.clear();
+    };
+
+    const onVisibility = () => {
+      if (document.hidden) pressed.clear();
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("blur", resetKeys);
+    document.addEventListener("visibilitychange", onVisibility);
+
+    return () => {
+      if (rafId != null) cancelAnimationFrame(rafId);
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("blur", resetKeys);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [mapReady]);
 
   // ── 5. 외부 카메라 이동 명령 동기화 (center / level / fitBounds / focusTarget / preset / angle) ──
   const viewPadding = () =>
