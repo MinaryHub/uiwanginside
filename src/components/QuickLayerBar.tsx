@@ -24,7 +24,6 @@ export default function QuickLayerBar({
   dong3dOn,
   dongMetric,
   onChangeDongMetric,
-  sheetOpen,
 }: {
   activeFilters: MapFilterId[];
   onToggleFilter: (id: MapFilterId) => void;
@@ -34,7 +33,6 @@ export default function QuickLayerBar({
   dong3dOn: boolean;
   dongMetric: Dong3DMetric;
   onChangeDongMetric: (m: Dong3DMetric) => void;
-  sheetOpen: boolean;
 }) {
   const pillRefs = useRef<Partial<Record<MapFilterId, HTMLButtonElement | null>>>({});
   const didInitScroll = useRef(false);
@@ -53,11 +51,7 @@ export default function QuickLayerBar({
   const activeSet = new Set(activeFilters);
 
   return (
-    <div
-      className={`pointer-events-none absolute inset-x-0 top-[calc(58px+env(safe-area-inset-top,0px))] z-20 px-2.5 sm:top-[64px] sm:px-3 ${
-        sheetOpen ? "sm:left-[412px]" : ""
-      }`}
-    >
+    <div className="pointer-events-none absolute inset-x-0 top-[calc(96px+env(safe-area-inset-top,0px))] z-20 px-2.5 sm:top-[64px] sm:px-3">
       <div className="flex flex-col gap-1.5">
         <div
           role="group"

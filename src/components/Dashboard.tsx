@@ -253,6 +253,12 @@ export default function Dashboard({
   );
 }
 
+const INFO_BUTTONS: { id: ModeId; label: string; title: string }[] = [
+  { id: "news", label: "뉴스", title: "의왕시 실시간 지역 뉴스" },
+  { id: "life", label: "생활소식", title: "시정·행사 공지 · 쓰레기 배출 · 의왕사랑상품권" },
+  { id: "dong", label: "의왕 정보", title: "인구 · 6개 행정동 현황 · 생활 인프라 · 산업" },
+];
+
 function DashboardInner({
   appKey,
   initialTransit,
@@ -262,8 +268,8 @@ function DashboardInner({
 }) {
   const initial = parseUrlState(useSearchParams());
 
-  /** null = 둘러보기. 지도만 보이는 기본 상태다. */
-  const [mode, setMode] = useState<ModeId | null>(initial.mode);
+  /** 기본 화면에서 '뉴스' 패널을 함께 열어 최신 의왕 소식을 바로 볼 수 있게 한다 */
+  const [mode, setMode] = useState<ModeId | null>(() => initial.mode ?? "news");
   const [center, setCenter] = useState({ lat: initial.lat, lng: initial.lng });
   const [level, setLevel] = useState(initial.level);
   const [fitBounds, setFitBounds] = useState<LatLngBox | null>(() =>
@@ -334,7 +340,20 @@ function DashboardInner({
   }, [busAlert]);
   const [firedAlert, setFiredAlert] = useState<FiredBusAlert | null>(null);
   const [newsQuery, setNewsQuery] = useState("의왕시");
-  const [sheetOpen, setSheetOpen] = useState(!!initial.mode);
+  const [sheetOpen, setSheetOpen] = useState(true);
+  const toggleInfoMode = useCallback(
+    (id: ModeId) => {
+      setLayerPanelOpen(false);
+      if (mode === id && sheetOpen) {
+        setSheetOpen(false);
+        setMode(null);
+      } else {
+        setMode(id);
+        setSheetOpen(true);
+      }
+    },
+    [mode, sheetOpen],
+  );
   /** 모바일 바텀시트 높이: 기본 'half' 로 지도와 목록을 함께 보고, 스와이프/탭으로 'full' 확장 */
   const [sheetSnap, setSheetSnap] = useState<"half" | "full">("half");
   const [sheetDragY, setSheetDragY] = useState(0);
@@ -360,10 +379,14 @@ function DashboardInner({
     setSheetDragY(0);
     if (sheetSnap === "half") {
       if (dy <= -45) setSheetSnap("full");
-      else if (dy >= 64) setSheetOpen(false);
+      else if (dy >= 64) {
+        setSheetOpen(false);
+        setMode(null);
+      }
     } else {
       if (dy >= 160) {
         setSheetOpen(false);
+        setMode(null);
         setSheetSnap("half");
       } else if (dy >= 55) {
         setSheetSnap("half");
@@ -1784,7 +1807,7 @@ function DashboardInner({
             dongFactoryCounts={dongFactoryCounts}
             dongEvCounts={dongEvCounts}
             fitBounds={fitBounds}
-            dimOutside={mode === null}
+            dimOutside={!def?.layers.places && !def?.layers.bus}
             sheetOpen={!!def && sheetOpen}
             selectedPlaceId={selectedPlaceId}
             activeLayers={effectiveLayers}
@@ -1851,7 +1874,7 @@ function DashboardInner({
             cctvs={mapCctvs}
             onSelectCctv={selectCctv}
             fitBounds={fitBounds}
-            dimOutside={mode === null}
+            dimOutside={!def?.layers.places && !def?.layers.bus}
             selectedPlaceId={selectedPlaceId}
             selectedMarkerId={markerId}
             onSelectPlace={handleSelectPlace}
@@ -1877,14 +1900,13 @@ function DashboardInner({
       </div>
 
       {/*
-        상단 — 지도 중심 통합 검색창(버스·정류소·CCTV·병원·장소 + 전체 메뉴),
-        데스크톱 실시간 한줄 요약, 지도 설정 버튼만으로 크롬을 최소화한다.
+        상단 — 통합 검색창 + 직접 진입 버튼(뉴스·생활소식·의왕 정보) + 날씨·대기 + 지도 설정.
+        별도 메뉴 드롭다운 없이 원하는 정보를 버튼 한 번으로 바로 열고 닫는다.
       */}
       <header className="pointer-events-none absolute inset-x-0 top-0 z-40 px-2.5 pt-[calc(8px+env(safe-area-inset-top,0px))] sm:px-3 sm:pt-3">
         <div className="flex items-center gap-1.5 sm:gap-2">
           <UnifiedSearchBar
             center={center}
-            activeMode={mode}
             liveBusRoutes={busFleet.data?.ok ? busFleet.data.data.routes : NO_BUSES}
             busStops={allBusStops.data?.data.stops ?? NO_STOPS}
             cctvs={cctv.data?.data.cameras ?? NO_CCTVS}
@@ -1894,8 +1916,8 @@ function DashboardInner({
             libraries={libraries.data?.data.libraries ?? NO_LIBRARIES}
             shelters={shelters.data?.data.shelters ?? NO_SHELTERS}
             onResetHome={() => {
-              setMode(null);
-              setSheetOpen(false);
+              setMode("news");
+              setSheetOpen(true);
               setSelectedPlaceId(null);
               setMarker(null);
               setTracked(null);
@@ -1903,18 +1925,6 @@ function DashboardInner({
               setActiveDong(null);
               setLayerPanelOpen(false);
               setActiveFilters(["transit"]);
-            }}
-            onOpenMode={(id) => {
-              setLayerPanelOpen(false);
-              setMode(id);
-              setSheetOpen(true);
-              if (id === "transit") {
-                enableFilter("transit");
-              } else if (id === "medical") {
-                enableFilter("hospital");
-              } else if (id === "food") {
-                enableFilter("food");
-              }
             }}
             onSelectPreset={handleSelectPreset}
             onTrackBus={(rid, name) => {
@@ -1965,6 +1975,40 @@ function DashboardInner({
             onPickPlace={pickSearched}
           />
 
+          {/* 데스크톱 상단 정보 버튼: 뉴스 · 생활소식 · 의왕 정보 */}
+          <nav
+            aria-label="의왕 정보 패널"
+            className="pointer-events-auto hidden shrink-0 items-center gap-1.5 sm:flex"
+          >
+            {INFO_BUTTONS.map((btn) => {
+              const active = sheetOpen && mode === btn.id;
+              const spec = MODE_ICON[btn.id];
+              return (
+                <button
+                  key={btn.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => toggleInfoMode(btn.id)}
+                  title={btn.title}
+                  className={`press flex h-11 items-center gap-1.5 rounded-[var(--radius-full)] px-3.5 text-[13px] font-extrabold transition sm:h-12 ${
+                    active
+                      ? "brand-fill border"
+                      : "glass text-[var(--text)] hover:border-[var(--brand)]/45 hover:bg-[var(--surface)]"
+                  }`}
+                >
+                  <span
+                    aria-hidden
+                    className="flex shrink-0 items-center"
+                    style={active ? undefined : { color: spec.color }}
+                  >
+                    <Icon name={spec.name} size={15} strokeWidth={2} />
+                  </span>
+                  <span className="whitespace-nowrap">{btn.label}</span>
+                </button>
+              );
+            })}
+          </nav>
+
           <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
             {summary}
 
@@ -1982,6 +2026,40 @@ function DashboardInner({
             </button>
           </div>
         </div>
+
+        {/* 모바일 상단 정보 버튼: 뉴스 · 생활소식 · 의왕 정보 (항상 1-탭 노출) */}
+        <nav
+          aria-label="의왕 정보 패널"
+          className="pointer-events-auto mt-1.5 flex items-center gap-1.5 sm:hidden"
+        >
+          {INFO_BUTTONS.map((btn) => {
+            const active = sheetOpen && mode === btn.id;
+            const spec = MODE_ICON[btn.id];
+            return (
+              <button
+                key={btn.id}
+                type="button"
+                aria-pressed={active}
+                onClick={() => toggleInfoMode(btn.id)}
+                title={btn.title}
+                className={`press flex h-8 flex-1 items-center justify-center gap-1 rounded-[var(--radius-full)] px-2.5 text-[12px] font-extrabold transition ${
+                  active
+                    ? "brand-fill border"
+                    : "glass text-[var(--text)]"
+                }`}
+              >
+                <span
+                  aria-hidden
+                  className="flex shrink-0 items-center"
+                  style={active ? undefined : { color: spec.color }}
+                >
+                  <Icon name={spec.name} size={13.5} strokeWidth={2} />
+                </span>
+                <span className="whitespace-nowrap">{btn.label}</span>
+              </button>
+            );
+          })}
+        </nav>
       </header>
 
       {/* 검색창 바로 아래 10개 카테고리 다중 필터 바 */}
@@ -1994,7 +2072,6 @@ function DashboardInner({
         dong3dOn={effectiveLayers.dong3d}
         dongMetric={dong3dMetric}
         onChangeDongMetric={setDong3dMetric}
-        sheetOpen={!!def && sheetOpen}
       />
 
       {/* 지도 설정 팝오버 (3D/2D · 표현 · 조명 · 화질) */}
@@ -2642,7 +2719,8 @@ function DashboardInner({
       )}
 
       {/*
-        상세 정보 서랍: 상단 검색/메뉴 또는 요약 배지에서 주제를 열었을 때만 표시된다.
+        상세 정보 패널: 상단 버튼(뉴스·생활소식·의왕 정보)으로 열고 닫는다.
+        기본 화면에서는 뉴스가 왼쪽(모바일은 하단 38%)에 열려 3D 지도와 함께 표시된다.
       */}
       {def && sheetOpen && (
         <aside
@@ -2653,10 +2731,12 @@ function DashboardInner({
               ? { transform: `translateY(${sheetDragY}px)`, transition: "none" }
               : undefined
           }
-          className={`glass pop-in absolute inset-x-2.5 bottom-[calc(var(--dock-h)+4px)] z-30 flex flex-col overflow-hidden rounded-[var(--radius-xl)] transition-[height,top,transform] duration-200 sm:inset-x-auto sm:left-3 sm:top-[68px] sm:h-auto sm:max-h-none sm:w-[396px] ${
+          className={`glass pop-in absolute inset-x-2.5 bottom-[calc(var(--dock-h)+4px)] z-30 flex flex-col overflow-hidden rounded-[var(--radius-xl)] transition-[height,top,transform] duration-200 sm:inset-x-auto sm:bottom-[64px] sm:left-3 sm:h-auto sm:max-h-none sm:w-[356px] ${
+            effectiveLayers.dong3d ? "sm:top-[146px]" : "sm:top-[106px]"
+          } ${
             sheetSnap === "full"
-              ? "top-[calc(64px+env(safe-area-inset-top,0px))]"
-              : "h-[52dvh] max-h-[calc(100dvh-var(--dock-h)-98px-env(safe-area-inset-top,0px))]"
+              ? "top-[calc(96px+env(safe-area-inset-top,0px))]"
+              : "h-[38dvh] max-h-[calc(100dvh-var(--dock-h)-136px-env(safe-area-inset-top,0px))]"
           }`}
         >
           {/* 모바일 전용 드래그 손잡이 */}
@@ -2678,20 +2758,20 @@ function DashboardInner({
             onTouchMove={onSheetTouchMove}
             onTouchEnd={onSheetTouchEnd}
             onTouchCancel={onSheetTouchEnd}
-            className="flex touch-none items-center gap-2 border-b border-[var(--border)] bg-[var(--surface-2)]/85 py-2.5 pl-3 pr-2 sm:touch-auto sm:gap-3 sm:py-3"
+            className="flex touch-none items-center gap-2 border-b border-[var(--border)] bg-[var(--surface-2)]/85 py-2 pl-3 pr-2 sm:touch-auto sm:gap-2.5 sm:py-2.5"
           >
             <span
               aria-hidden
-              className="grid h-9 w-9 shrink-0 place-items-center rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] shadow-sm sm:h-11 sm:w-11"
+              className="grid h-8 w-8 shrink-0 place-items-center rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] shadow-sm sm:h-9 sm:w-9"
               style={{ color: MODE_ICON[def.id].color }}
             >
-              <Icon name={MODE_ICON[def.id].name} size={21} strokeWidth={2} />
+              <Icon name={MODE_ICON[def.id].name} size={18} strokeWidth={2} />
             </span>
             <div className="min-w-0 flex-1 text-[var(--text)]">
-              <h1 className="text-[15px] font-extrabold leading-tight sm:text-[length:var(--text-base)]">
+              <h1 className="text-[14.5px] font-extrabold leading-tight sm:text-[15px]">
                 {def.label}
               </h1>
-              <p className="truncate text-[11.5px] font-semibold text-[var(--text-muted)] sm:text-[length:var(--text-xs)]">
+              <p className="truncate text-[11px] font-semibold text-[var(--text-muted)]">
                 {def.hint}
               </p>
             </div>
@@ -2700,17 +2780,20 @@ function DashboardInner({
               type="button"
               onClick={() => setSheetSnap((s) => (s === "half" ? "full" : "half"))}
               aria-label={sheetSnap === "half" ? "크게 보기" : "지도와 함께 보기"}
-              className="press inline-flex h-9 shrink-0 items-center justify-center rounded-[var(--radius-full)] border border-[var(--border)] bg-[var(--surface)] px-2.5 text-[11.5px] font-extrabold text-[var(--text)] sm:hidden"
+              className="press inline-flex h-8 shrink-0 items-center justify-center rounded-[var(--radius-full)] border border-[var(--border)] bg-[var(--surface)] px-2.5 text-[11px] font-extrabold text-[var(--text)] sm:hidden"
             >
               {sheetSnap === "half" ? "크게 ▲" : "지도 ▼"}
             </button>
             <button
               type="button"
-              onClick={() => setSheetOpen(false)}
+              onClick={() => {
+                setSheetOpen(false);
+                setMode(null);
+              }}
               aria-label="닫기"
-              className="press grid h-9 w-9 shrink-0 place-items-center rounded-[var(--radius-full)] border border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)] hover:text-[var(--text)] sm:h-10 sm:w-10"
+              className="press grid h-8 w-8 shrink-0 place-items-center rounded-[var(--radius-full)] border border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)] hover:text-[var(--text)] sm:h-9 sm:w-9"
             >
-              <Icon name="close" size={18} />
+              <Icon name="close" size={16} />
             </button>
           </header>
 
@@ -2747,30 +2830,6 @@ function DashboardInner({
             </p>
           </div>
         </aside>
-      )}
-
-      {/* 상세 서랍을 접어 지도를 넓게 보고 있을 때 다시 펼치거나 종료하는 최소 알약 */}
-      {def && !sheetOpen && !bottomCard && (
-        <div className="glass pop-in absolute bottom-[calc(var(--dock-h)+14px)] left-1/2 z-20 flex -translate-x-1/2 items-center overflow-hidden rounded-[var(--radius-full)]">
-          <button
-            type="button"
-            onClick={() => setSheetOpen(true)}
-            className="press flex min-h-[40px] items-center gap-2 pl-4 pr-3 text-[13px] font-extrabold hover:bg-[var(--surface-2)]"
-          >
-            <span className="flex shrink-0 items-center" style={{ color: MODE_ICON[def.id].color }}>
-              <Icon name={MODE_ICON[def.id].name} size={17} strokeWidth={2} />
-            </span>
-            <span className="max-w-[160px] truncate">{def.label} 보기</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setMode(null)}
-            aria-label={`${def.label} 닫기`}
-            className="grid h-10 w-9 place-items-center border-l border-[var(--border)] text-[var(--text-muted)] hover:bg-[var(--surface-2)] hover:text-[var(--text)]"
-          >
-            <Icon name="close" size={14} />
-          </button>
-        </div>
       )}
     </div>
   );

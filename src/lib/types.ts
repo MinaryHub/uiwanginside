@@ -78,7 +78,7 @@ export interface NewsItem {
 
 export interface NewsPayload {
   items: NewsItem[];
-  source: "naver";
+  source: "naver" | "google-rss";
   updatedAt: string;
 }
 

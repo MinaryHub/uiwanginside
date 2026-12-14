@@ -98,12 +98,11 @@ export default function PopulationPanel({
                 type="button"
                 aria-pressed={on}
                 onClick={() => setSort(k)}
-                className={`min-h-[34px] rounded-[var(--radius)] border-2 px-2 py-0.5 text-[length:var(--text-2xs)] font-bold transition ${
+                className={`press min-h-[30px] rounded-full border px-2.5 py-0.5 text-[11px] font-bold transition ${
                   on
-                    ? "border-[var(--ink)] shadow-[var(--shadow-sm)]"
-                    : "border-transparent text-[var(--text-muted)] hover:bg-[var(--surface-2)]"
+                    ? "brand-fill"
+                    : "border-transparent text-[var(--text-muted)] hover:bg-[var(--surface-2)] hover:text-[var(--text)]"
                 }`}
-                style={on ? { background: "var(--brand-2)", color: "var(--ink)" } : undefined}
               >
                 {label}
               </button>
@@ -124,30 +123,32 @@ export default function PopulationPanel({
                 type="button"
                 onClick={() => onSelectDong(d)}
                 aria-pressed={on}
-                className={`min-w-0 flex-1 rounded-[var(--radius)] border-2 px-2 py-1.5 text-left transition ${
-                  on ? "border-[var(--info)]" : "border-transparent hover:bg-[var(--surface-2)]"
+                className={`min-w-0 flex-1 rounded-[var(--radius)] border px-2 py-1.5 text-left transition ${
+                  on ? "border-[var(--brand)]" : "border-transparent hover:bg-[var(--surface-2)]"
                 }`}
                 style={
                   on
-                    ? { background: "color-mix(in srgb, var(--info) 12%, transparent)" }
+                    ? { background: "color-mix(in srgb, var(--brand) 10%, transparent)" }
                     : undefined
                 }
                 title={`${d.name} 경계 보기 · 법정동: ${d.legalDongs.join(", ")}`}
               >
                 <div className="flex items-baseline gap-1.5">
-                  <span className="text-[length:var(--text-sm)] font-bold">{d.name}</span>
+                  <span className="shrink-0 whitespace-nowrap text-[13.5px] font-extrabold">
+                    {d.name}
+                  </span>
                   {isHome && (
-                    <span className="rounded bg-[var(--brand-soft)] px-1 text-[11px] font-extrabold text-[var(--brand)]">
+                    <span className="shrink-0 whitespace-nowrap rounded bg-[var(--brand-soft)] px-1 text-[10.5px] font-extrabold text-[var(--brand)]">
                       내 동네
                     </span>
                   )}
-                  <span className="text-[length:var(--text-2xs)] text-[var(--text-muted)]">
-                    {d.area}km² · {fmt(density(d.population, d.area))}명/km²
+                  <span className="min-w-0 truncate text-[11px] text-[var(--text-muted)]">
+                    {d.area}km² · {fmt(density(d.population, d.area))}/km²
                   </span>
-                  <span className="ml-auto text-[length:var(--text-sm)] font-bold tabular-nums">
+                  <span className="ml-auto shrink-0 text-[13px] font-extrabold tabular-nums">
                     {fmt(d.population)}
                   </span>
-                  <span className="w-9 text-right text-[length:var(--text-2xs)] tabular-nums text-[var(--text-muted)]">
+                  <span className="w-9 shrink-0 text-right text-[11px] tabular-nums text-[var(--text-muted)]">
                     {share.toFixed(1)}%
                   </span>
                 </div>
