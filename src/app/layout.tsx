@@ -14,6 +14,11 @@ export const metadata: Metadata = {
   alternates: {
     canonical: "/",
   },
+  verification: {
+    other: {
+      "naver-site-verification": "d764798f8ecce910254f4718372f2fb291d68001",
+    },
+  },
   manifest: "/manifest.webmanifest",
   icons: {
     icon: [
