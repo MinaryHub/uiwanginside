@@ -109,6 +109,7 @@ import DongComparePanel from "@/components/panels/DongComparePanel";
 import SubwayPanel from "@/components/panels/SubwayPanel";
 import LocalCurrencyPanel from "@/components/panels/LocalCurrencyPanel";
 import {
+  ALL_MAP_FILTER_IDS,
   CAMERA_PRESETS,
   DEFAULT_LAYERS_3D,
   MAP_FILTER_MAP,
@@ -295,8 +296,8 @@ function DashboardInner({
   >(null);
   const [activeDong, setActiveDong] = useState<string | null>(initial.dong);
   const [mapEngine, setMapEngine] = useState<MapEngineMode>("3d");
-  /** 10개 카테고리 다중 선택 필터(기본: 대중교통). 여러 필터를 동시에 켜고 끌 수 있다. */
-  const [activeFilters, setActiveFilters] = useState<MapFilterId[]>(["transit"]);
+  /** 10개 카테고리 다중 선택 필터(기본: 전체 켜짐). 개별 필터를 자유롭게 끄고 켤 수 있다. */
+  const [activeFilters, setActiveFilters] = useState<MapFilterId[]>(ALL_MAP_FILTER_IDS);
   const enableFilter = useCallback((id: MapFilterId) => {
     setActiveFilters((cur) => (cur.includes(id) ? cur : [...cur, id]));
   }, []);
@@ -314,7 +315,7 @@ function DashboardInner({
     value?: number;
     seq: number;
   } | null>(null);
-  const [cameraPose, setCameraPose] = useState({ pitch: 54, bearing: -16, zoom: 14.0 });
+  const [cameraPose, setCameraPose] = useState({ pitch: 42, bearing: -10, zoom: 12.1 });
   const savedStops = useSavedStops();
   const homeDong = useHomeDong();
   const [tracked, setTracked] = useState<{ id: string; name: string } | null>(null);
@@ -1924,7 +1925,8 @@ function DashboardInner({
               setPinned(null);
               setActiveDong(null);
               setLayerPanelOpen(false);
-              setActiveFilters(["transit"]);
+              setActiveFilters(ALL_MAP_FILTER_IDS);
+              setFitBounds({ ...UIWANG_BBOX });
             }}
             onSelectPreset={handleSelectPreset}
             onTrackBus={(rid, name) => {

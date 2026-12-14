@@ -167,8 +167,8 @@ export const QUALITY_SPECS: Record<ResolvedQuality, QualitySpec> = {
     terrain: true,
     hillshade: true,
     sky: true,
-    buildingMinZoom: 11.6,
-    buildingFadeZoom: 12.6,
+    buildingMinZoom: 11.0,
+    buildingFadeZoom: 12.0,
   },
   medium: {
     id: "medium",
@@ -178,8 +178,8 @@ export const QUALITY_SPECS: Record<ResolvedQuality, QualitySpec> = {
     terrain: false,
     hillshade: true,
     sky: true,
-    buildingMinZoom: 11.8,
-    buildingFadeZoom: 12.8,
+    buildingMinZoom: 11.2,
+    buildingFadeZoom: 12.2,
   },
   low: {
     id: "low",
@@ -189,8 +189,8 @@ export const QUALITY_SPECS: Record<ResolvedQuality, QualitySpec> = {
     terrain: false,
     hillshade: false,
     sky: false,
-    buildingMinZoom: 13.0,
-    buildingFadeZoom: 13.8,
+    buildingMinZoom: 12.6,
+    buildingFadeZoom: 13.4,
   },
 };
 
@@ -228,7 +228,7 @@ export function isWebGLSupported(): boolean {
 }
 
 /**
- * 1-탭 단일 선택 지도 필터 (항상 하나씩만 작동).
+ * 10개 카테고리 다중 선택 지도 필터.
  * 음식점 · 카페 · 병원 · 관공서 · 학교 · 마트 · 도서관 · 대중교통 · 교통상황 · CCTV
  */
 export type MapFilterId =
@@ -262,6 +262,8 @@ export const MAP_FILTERS: MapFilterMeta[] = [
   { id: "traffic", label: "교통상황", color: "#d97706" },
   { id: "cctv", label: "CCTV", color: "#0891b2" },
 ];
+
+export const ALL_MAP_FILTER_IDS: MapFilterId[] = MAP_FILTERS.map((f) => f.id);
 
 export const MAP_FILTER_MAP = Object.fromEntries(
   MAP_FILTERS.map((f) => [f.id, f]),
@@ -456,11 +458,11 @@ export const CAMERA_PRESETS: CameraPreset[] = [
     id: "city",
     label: "의왕 전체",
     emoji: "🗺️",
-    lat: 37.352,
-    lng: 126.976,
-    zoom: 12.6,
-    pitch: 50,
-    bearing: -14,
+    lat: 37.358,
+    lng: 126.988,
+    zoom: 12.1,
+    pitch: 42,
+    bearing: -10,
   },
   {
     id: "baegun",

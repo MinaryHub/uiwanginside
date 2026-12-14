@@ -2,7 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import type { ReadonlyURLSearchParams } from "next/navigation";
-import { UIWANG, CATEGORY_MAP, type CategoryKey } from "./uiwang";
+import { CATEGORY_MAP, type CategoryKey } from "./uiwang";
 import { DONG_BOUNDARIES } from "./dong-boundaries";
 import { isModeId, type ModeId } from "./modes";
 
@@ -23,9 +23,9 @@ export interface UrlState {
 
 export const DEFAULT_STATE: UrlState = {
   mode: null,
-  lat: UIWANG.center.lat,
-  lng: UIWANG.center.lng,
-  level: 7,
+  lat: 37.358,
+  lng: 126.988,
+  level: 9,
   dong: null,
   only: null,
 };

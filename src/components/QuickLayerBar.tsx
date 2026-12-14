@@ -37,13 +37,14 @@ export default function QuickLayerBar({
   const pillRefs = useRef<Partial<Record<MapFilterId, HTMLButtonElement | null>>>({});
   const didInitScroll = useRef(false);
 
-  // 최초 로드 시 기본 활성 필터('대중교통')가 모바일 화면 중앙에 보이도록 1회 정렬한다
+  // 최초 로드 시 단일 필터만 켜진 경우에만 해당 필터를 모바일 중앙에 정렬한다
   useEffect(() => {
-    if (didInitScroll.current || activeFilters.length === 0) return;
+    if (didInitScroll.current) return;
+    didInitScroll.current = true;
+    if (activeFilters.length !== 1) return;
     const first = activeFilters[0];
     const el = pillRefs.current[first];
     if (el) {
-      didInitScroll.current = true;
       el.scrollIntoView({ inline: "center", block: "nearest", behavior: "instant" });
     }
   }, [activeFilters]);
