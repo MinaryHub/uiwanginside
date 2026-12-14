@@ -33,6 +33,7 @@ import {
   appendSubwayTrains3D,
   buildLine1StationsGeoJSON,
   buildLine1TrackGeoJSON,
+  headingToKoreanDir,
   type Vehicle3DBatch,
 } from "@/lib/transit3d";
 import { SubwayTrackSync } from "@/lib/subwaySync";
@@ -794,6 +795,36 @@ export default function Map3D(props: Map3DProps) {
           registerPinSprite("pin-LIB", "#2563eb"); // 도서관
           registerPinSprite("pin-default", "#0284c7");
           registerPinSprite("pin-selected", "#0284c7", "#38bdf8");
+
+          // 버스 노선 경로 진행 방향 화살표 스프라이트 (MapLibre line 심볼 기본 방향인 우측(+X)을 가리킴)
+          if (!map.hasImage("route-dir-arrow")) {
+            const aw = 28;
+            const ah = 28;
+            const ac = document.createElement("canvas");
+            ac.width = aw;
+            ac.height = ah;
+            const actx = ac.getContext("2d");
+            if (actx) {
+              actx.lineCap = "round";
+              actx.lineJoin = "round";
+              actx.beginPath();
+              actx.moveTo(8, 6);
+              actx.lineTo(20, 14);
+              actx.lineTo(8, 22);
+              actx.strokeStyle = "rgba(12, 74, 110, 0.55)";
+              actx.lineWidth = 6.5;
+              actx.stroke();
+              actx.strokeStyle = "#ffffff";
+              actx.lineWidth = 3.4;
+              actx.stroke();
+              const img = actx.getImageData(0, 0, aw, ah);
+              map.addImage(
+                "route-dir-arrow",
+                { width: aw, height: ah, data: new Uint8Array(img.data.buffer) },
+                { pixelRatio: 2 },
+              );
+            }
+          }
 
           // 쿨 데이라이트 방향광으로 3D 건물 벽면·지붕 명암 강조
           map.setLight({
@@ -1862,6 +1893,23 @@ export default function Map3D(props: Map3DProps) {
             },
           });
 
+          // ── 추적 중인 버스 노선 경로 진행 방향 화살표 ──
+          map.addLayer({
+            id: "tracked-route-arrows",
+            type: "symbol",
+            source: "tracked-route-src",
+            layout: {
+              "symbol-placement": "line",
+              "symbol-spacing": 68,
+              "icon-image": "route-dir-arrow",
+              "icon-size": ["interpolate", ["linear"], ["zoom"], 11.5, 0.72, 15, 0.95],
+              "icon-allow-overlap": true,
+              "icon-ignore-placement": true,
+              "icon-rotation-alignment": "map",
+              "icon-pitch-alignment": "map",
+            },
+          });
+
           // ── 실시간 3D 입체 버스 · 6량 편성 1호선 전동차 ──
           map.addLayer({
             id: "vehicles-3d",
@@ -2058,10 +2106,14 @@ export default function Map3D(props: Map3DProps) {
             } else if (lid === "vehicles-3d" || lid === "vehicles-labels") {
               if (propsObj.kind === "bus") {
                 const nodeName = typeof propsObj.nodeName === "string" ? propsObj.nodeName : "";
+                const rawHeading = Number(propsObj.heading);
+                const dirText = Number.isFinite(rawHeading)
+                  ? ` · ${headingToKoreanDir(rawHeading)} 진행`
+                  : "";
                 setHoverTip({
                   x,
                   y,
-                  title: `${String(propsObj.routeName ?? "")}번 버스`,
+                  title: `${String(propsObj.routeName ?? "")}번 버스${dirText}`,
                   subtitle: `${nodeName ? `${nodeName} 부근 · ` : ""}클릭해 노선 경로 보기`,
                   accent: "#0284c7",
                 });

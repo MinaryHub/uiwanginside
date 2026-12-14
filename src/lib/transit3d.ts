@@ -155,6 +155,46 @@ export function orientedBoxRing(
   return ring;
 }
 
+/**
+ * 진행 방향(headingDeg, 북=0° 시계방향)을 정면으로 가리키는 뾰족한 3D 화살촉(Chevron) 링을 생성한다.
+ * tipForwardM(꼭짓점), tailForwardM(양 날개 끝), notchForwardM(안쪽 오목점), halfWidthM(좌우 반폭)
+ */
+export function orientedChevronRing(
+  lat: number,
+  lng: number,
+  headingDeg: number,
+  tipForwardM: number,
+  tailForwardM: number,
+  notchForwardM: number,
+  halfWidthM: number,
+): [number, number][] {
+  const rad = (headingDeg * Math.PI) / 180;
+  const sinH = Math.sin(rad);
+  const cosH = Math.cos(rad);
+  const pts: [number, number][] = [
+    [tipForwardM, 0], // 정면 화살촉 끝
+    [tailForwardM, halfWidthM], // 우측 날개
+    [notchForwardM, 0], // 후면 중앙 오목부
+    [tailForwardM, -halfWidthM], // 좌측 날개
+  ];
+  const ring: [number, number][] = pts.map(([f, r]) => {
+    const eastM = f * sinH + r * cosH;
+    const northM = f * cosH - r * sinH;
+    return [lng + eastM / METERS_PER_LNG, lat + northM / METERS_PER_LAT];
+  });
+  ring.push(ring[0]);
+  return ring;
+}
+
+const COMPASS_KO = ["북쪽", "북동쪽", "동쪽", "남동쪽", "남쪽", "남서쪽", "서쪽", "북서쪽"] as const;
+
+/** 방위각(0~360°, 북=0° 시계방향)을 한글 8방위 진행 방향으로 변환한다 */
+export function headingToKoreanDir(headingDeg: number): string {
+  const norm = ((headingDeg % 360) + 360) % 360;
+  const idx = Math.round(norm / 45) % 8;
+  return COMPASS_KO[idx];
+}
+
 /** 한국 버스 노선 분류·혼잡도에 맞춘 실제 도색 색상 */
 export function busBodyColor(
   routeName: string,
@@ -196,9 +236,9 @@ export interface Vehicle3DBatch {
 }
 
 /**
- * 실시간 버스 1대를 실제 미니어처 3D 버스(그림자 + 차체 + 지붕 에어컨 + 전면 유리 + 노선 라벨)로 변환한다.
+ * 실시간 버스 1대를 실제 미니어처 3D 버스(그림자 + 차체 + 지붕 에어컨 + 전면 유리 + 진행방향 화살표 + 노선 라벨)로 변환한다.
  * 도시 전체(150대+) 동시 렌더링 시에는 compact 모드로 하부 스커트를 생략해 폴리곤 수를 절감하면서도
- * 차체·전면유리·지붕 포드 실루엣을 그대로 유지한다.
+ * 차체·전면유리·지붕 포드·진행방향 화살표를 그대로 유지한다.
  */
 export function appendBus3D(
   batch: Vehicle3DBatch,
@@ -211,12 +251,14 @@ export function appendBus3D(
   const W = (compact ? 4.6 : 5.2) * s;
   const H = 1.15 * s;
   const bodyColor = busBodyColor(b.routeName, b.crowded, b.category);
+  const headingRounded = Math.round(((b.heading % 360) + 360) % 360);
 
   const meta = {
     kind: "bus",
     routeId: b.routeId,
     routeName: b.routeName,
     nodeName: b.nodeName ?? "",
+    heading: headingRounded,
     key: b.key,
   };
 
@@ -321,7 +363,29 @@ export function appendBus3D(
     });
   }
 
-  // 6) 상단 노선번호 라벨 (OpenFreeMap Noto Sans 폰트에 없는 이모지 제외해 404 방지)
+  // 6) 전면 진행 방향 3D 화살촉 (흰 외곽 테두리 + 노선 컬러 상부 화살촉으로 광역·근접 줌 모두에서 주행 방향을 즉각 판독)
+  batch.extrusions.push({
+    type: "Feature",
+    properties: { ...meta, color: "#ffffff", base: 0.35 * H, height: 1.75 * H },
+    geometry: {
+      type: "Polygon",
+      coordinates: [
+        orientedChevronRing(b.lat, b.lng, b.heading, L * 1.42, L * 0.56, L * 0.74, W * 0.98),
+      ],
+    },
+  });
+  batch.extrusions.push({
+    type: "Feature",
+    properties: { ...meta, color: bodyColor, base: 1.75 * H, height: 3.15 * H },
+    geometry: {
+      type: "Polygon",
+      coordinates: [
+        orientedChevronRing(b.lat, b.lng, b.heading, L * 1.31, L * 0.64, L * 0.8, W * 0.74),
+      ],
+    },
+  });
+
+  // 7) 상단 노선번호 라벨 (OpenFreeMap Noto Sans 폰트에 없는 이모지 제외해 404 방지)
   batch.labels.push({
     type: "Feature",
     properties: {
