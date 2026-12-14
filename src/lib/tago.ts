@@ -23,17 +23,38 @@ function bearingDeg(lat1: number, lng1: number, lat2: number, lng2: number): num
   return ((Math.atan2(dx, dy) * 180) / Math.PI + 360) % 360;
 }
 
-function estimateTagoProgression(routeId: string, lat: number, lng: number) {
+function normStopName(name: string): string {
+  return name.replace(/[\s.·\-()]/g, "");
+}
+
+function estimateTagoProgression(
+  routeId: string,
+  lat: number,
+  lng: number,
+  nodeName?: string,
+  nodeOrder?: number | null,
+) {
   const seq = ROUTE_SEQ_MAP.get(routeId);
   if (!seq || seq.length < 2) return null;
+  const wantName = nodeName ? normStopName(nodeName) : "";
   let bestIdx = -1;
-  let bestD = 120;
+  let bestScore = Infinity;
   for (let i = 0; i < seq.length; i++) {
     const st = UIWANG_STATIC_STATION_MAP.get(seq[i]);
     if (!st) continue;
     const d = Math.hypot((lat - st.lat) * 111_000, (lng - st.lng) * 88_000);
-    if (d < bestD) {
-      bestD = d;
+    if (d > 160) continue;
+    let score = d;
+    if (wantName) {
+      const candName = normStopName(st.name);
+      if (candName === wantName) score -= 45;
+      else if (candName.includes(wantName) || wantName.includes(candName)) score -= 20;
+    }
+    if (nodeOrder != null && nodeOrder > 0) {
+      score += Math.min(30, Math.abs(i + 1 - nodeOrder) * 0.4);
+    }
+    if (score < bestScore) {
+      bestScore = score;
       bestIdx = i;
     }
   }
@@ -49,6 +70,18 @@ function estimateTagoProgression(routeId: string, lat: number, lng: number) {
         nextLat: next.lat,
         nextLng: next.lng,
         stopGapM: Math.round(d),
+      };
+    }
+  }
+  const prev = bestIdx > 0 ? UIWANG_STATIC_STATION_MAP.get(seq[bestIdx - 1]) : null;
+  if (prev) {
+    const d = Math.hypot((prev.lat - cur.lat) * 111_000, (prev.lng - cur.lng) * 88_000);
+    if (d >= 15 && d <= 2500) {
+      return {
+        heading: Math.round(bearingDeg(prev.lat, prev.lng, cur.lat, cur.lng)),
+        nextLat: null,
+        nextLng: null,
+        stopGapM: null,
       };
     }
   }
@@ -201,11 +234,13 @@ export async function fetchBusPositions(
         const lat = num(p.gpslati);
         const lng = num(p.gpslong);
         if (lat === null || lng === null) continue;
-        const prog = estimateTagoProgression(gbisRouteId, lat, lng);
+        const nodeName = String(p.nodenm ?? "");
+        const nodeOrder = num(p.nodeord);
+        const prog = estimateTagoProgression(gbisRouteId, lat, lng, nodeName, nodeOrder);
         positions.push({
           vehicleNo: String(p.vehicleno ?? ""),
-          nodeName: String(p.nodenm ?? ""),
-          nodeOrder: num(p.nodeord),
+          nodeName,
+          nodeOrder,
           lat,
           lng,
           heading: prog?.heading ?? null,

@@ -22,6 +22,7 @@ import {
   distM,
   planRun,
   snapWithHeading,
+  stepAngleDeg,
   type LatLng,
   type PathAnchor,
   type RouteSegments,
@@ -3687,17 +3688,22 @@ export default function Map3D(props: Map3DProps) {
               dtSec,
             });
             item.shown = step.pos;
-            item.heading = step.heading;
+            item.heading = step.snapped
+              ? step.heading
+              : stepAngleDeg(item.heading, step.heading, 200 * dtSec);
             item.anchor = step.anchor;
             item.curSpeedMps = step.speedMps;
             if (step.moving) {
               anyBusMoving = true;
             }
           } else {
-            // 폴리라인 미수신 노선 폴백: 속도 상한 내에서만 부드럽게 이동 (비연속 장거리 점프만 즉시 안착)
+            // 도로 폴리라인이 아직 없는 예외 노선 폴백:
+            // 장거리(>55m)는 건물을 사선으로 가로지르지 않도록 즉시 목표 정류소에 안착하고,
+            // 근거리(<=55m) 이동 시에는 실제 이동 벡터(bearingDeg)와 차체 각도를 일치시켜 게걸음 사선 주행을 차단한다.
             const directDist = distM(item.shown, item.fallbackTarget);
-            if (directDist > 350) {
+            if (directDist > 55) {
               item.shown = item.fallbackTarget;
+              if (item.preferredHeading != null) item.heading = item.preferredHeading;
               item.curSpeedMps = 0;
             } else if (directDist > 1.2) {
               const capV = Math.min(12, maxPhysicalSpeedMps(item.category));
@@ -3707,7 +3713,8 @@ export default function Map3D(props: Map3DProps) {
                 item.shown[0] + (item.fallbackTarget[0] - item.shown[0]) * ratio,
                 item.shown[1] + (item.fallbackTarget[1] - item.shown[1]) * ratio,
               ];
-              item.heading = item.preferredHeading ?? bearingDeg(item.shown, nextPos);
+              const moveHeading = bearingDeg(item.shown, nextPos);
+              item.heading = stepAngleDeg(item.heading, moveHeading, 200 * dtSec);
               item.shown = nextPos;
               if (directDist - stepM > 1.0) {
                 anyBusMoving = true;
