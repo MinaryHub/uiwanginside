@@ -132,12 +132,17 @@ export function ensureSchema(): Promise<void> {
      */
     await sql`
       CREATE TABLE IF NOT EXISTS api_cache (
-        key        TEXT PRIMARY KEY,
-        payload    JSONB       NOT NULL,
-        notice     TEXT,
-        at         TIMESTAMPTZ NOT NULL DEFAULT now(),
-        expires_at TIMESTAMPTZ NOT NULL
+        key              TEXT PRIMARY KEY,
+        payload          JSONB       NOT NULL,
+        notice           TEXT,
+        at               TIMESTAMPTZ NOT NULL DEFAULT now(),
+        expires_at       TIMESTAMPTZ NOT NULL,
+        refreshing_until TIMESTAMPTZ
       )
+    `;
+    await sql`
+      ALTER TABLE api_cache
+      ADD COLUMN IF NOT EXISTS refreshing_until TIMESTAMPTZ
     `;
 
     ensured = true;

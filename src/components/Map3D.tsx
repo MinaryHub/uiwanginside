@@ -103,21 +103,64 @@ import type {
 
 const OPENFREEMAP_STYLE_URL = "https://tiles.openfreemap.org/styles/liberty";
 const TERRARIUM_TILES = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png";
+const STYLE_LS_KEY = "uiwang:ofm-liberty-style:v1";
+const STYLE_LS_TTL_MS = 24 * 60 * 60_000;
 
 let cachedStylePromise: Promise<StyleSpecification> | null = null;
 
-/** OpenFreeMap Liberty 스타일을 1회만 받아 한글 우선 라벨·3D 건축물 스타일로 가공한다 */
+function readCachedStyle(): { style: StyleSpecification; fresh: boolean } | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(STYLE_LS_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { savedAt?: number; style?: StyleSpecification };
+    if (!parsed?.style?.layers || !Array.isArray(parsed.style.layers)) return null;
+    const age = Date.now() - (parsed.savedAt ?? 0);
+    return { style: parsed.style, fresh: age <= STYLE_LS_TTL_MS };
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedStyle(style: StyleSpecification) {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(STYLE_LS_KEY, JSON.stringify({ savedAt: Date.now(), style }));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+/** OpenFreeMap Liberty 스타일을 localStorage(24h)로 즉시 복원해 리프레쉬 시 0ms 로 3D 지도를 띄운다 */
 async function loadBaseStyle(): Promise<StyleSpecification> {
   if (!cachedStylePromise) {
-    cachedStylePromise = fetch(OPENFREEMAP_STYLE_URL)
-      .then((res) => {
-        if (!res.ok) throw new Error(`스타일 로드 실패 (${res.status})`);
-        return res.json() as Promise<StyleSpecification>;
-      })
-      .catch((err) => {
-        cachedStylePromise = null;
-        throw err;
-      });
+    const stored = readCachedStyle();
+    if (stored) {
+      cachedStylePromise = Promise.resolve(stored.style);
+      if (!stored.fresh) {
+        // 만료된 캐시도 0ms 로 즉시 사용하고 백그라운드에서 조용히 최신 스타일을 갱신
+        void fetch(OPENFREEMAP_STYLE_URL)
+          .then((res) => (res.ok ? (res.json() as Promise<StyleSpecification>) : null))
+          .then((fresh) => {
+            if (fresh?.layers) writeCachedStyle(fresh);
+          })
+          .catch(() => undefined);
+      }
+    } else {
+      cachedStylePromise = fetch(OPENFREEMAP_STYLE_URL)
+        .then((res) => {
+          if (!res.ok) throw new Error(`스타일 로드 실패 (${res.status})`);
+          return res.json() as Promise<StyleSpecification>;
+        })
+        .then((json) => {
+          writeCachedStyle(json);
+          return json;
+        })
+        .catch((err) => {
+          cachedStylePromise = null;
+          throw err;
+        });
+    }
   }
   const raw = await cachedStylePromise;
   const cloned = structuredClone(raw);

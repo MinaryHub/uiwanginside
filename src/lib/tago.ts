@@ -201,6 +201,7 @@ export interface BusPositionResult {
 export async function fetchBusPositions(
   key: string,
   gbisRouteId: string,
+  opts?: { useDb?: boolean; ttlMs?: number },
 ): Promise<BusPositionResult | null> {
   let cityCode: number | undefined = PREFIX_CITY[gbisRouteId.slice(0, 3)];
   if (!cityCode) {
@@ -211,11 +212,12 @@ export async function fetchBusPositions(
 
   const cached = await fetchWithSharedCache<BusPositionResult>({
     key: `tago:pos:${gbisRouteId}`,
-    ttlMs: 12_000,
+    ttlMs: opts?.ttlMs ?? 18_000,
     staleMaxMs: 3 * 60_000,
     failCooldownMs: 15_000,
     providerCooldownMs: 25_000,
     provider: "tago-bus",
+    useDb: opts?.useDb ?? true,
     fetcher: async () => {
       const url =
         `${TAGO}/BusLcInfoInqireService/getRouteAcctoBusLcList` +
