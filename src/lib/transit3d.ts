@@ -363,24 +363,14 @@ export function appendBus3D(
     });
   }
 
-  // 6) 전면 진행 방향 3D 화살촉 (흰 외곽 테두리 + 노선 컬러 상부 화살촉으로 광역·근접 줌 모두에서 주행 방향을 즉각 판독)
+  // 6) 전면 진행 방향 미니 화살촉 (버스 전면에 은은하게 얹히는 저고도 심플 포인터)
   batch.extrusions.push({
     type: "Feature",
-    properties: { ...meta, color: "#ffffff", base: 0.35 * H, height: 1.75 * H },
+    properties: { ...meta, color: bodyColor, base: 0.25 * H, height: 1.05 * H },
     geometry: {
       type: "Polygon",
       coordinates: [
-        orientedChevronRing(b.lat, b.lng, b.heading, L * 1.42, L * 0.56, L * 0.74, W * 0.98),
-      ],
-    },
-  });
-  batch.extrusions.push({
-    type: "Feature",
-    properties: { ...meta, color: bodyColor, base: 1.75 * H, height: 3.15 * H },
-    geometry: {
-      type: "Polygon",
-      coordinates: [
-        orientedChevronRing(b.lat, b.lng, b.heading, L * 1.31, L * 0.64, L * 0.8, W * 0.74),
+        orientedChevronRing(b.lat, b.lng, b.heading, L * 0.92, L * 0.58, L * 0.66, W * 0.36),
       ],
     },
   });

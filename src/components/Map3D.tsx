@@ -825,10 +825,10 @@ export default function Map3D(props: Map3DProps) {
           registerPinSprite("pin-default", "#0284c7");
           registerPinSprite("pin-selected", "#0284c7", "#38bdf8");
 
-          // 버스 노선 경로 진행 방향 화살표 스프라이트 (MapLibre line 심볼 기본 방향인 우측(+X)을 가리킴)
+          // 버스 노선 경로 진행 방향 화살표 스프라이트 (은은하고 심플한 얇은 셰브론)
           if (!map.hasImage("route-dir-arrow")) {
-            const aw = 28;
-            const ah = 28;
+            const aw = 24;
+            const ah = 24;
             const ac = document.createElement("canvas");
             ac.width = aw;
             ac.height = ah;
@@ -837,14 +837,14 @@ export default function Map3D(props: Map3DProps) {
               actx.lineCap = "round";
               actx.lineJoin = "round";
               actx.beginPath();
-              actx.moveTo(8, 6);
-              actx.lineTo(20, 14);
-              actx.lineTo(8, 22);
-              actx.strokeStyle = "rgba(12, 74, 110, 0.55)";
-              actx.lineWidth = 6.5;
+              actx.moveTo(9, 7.5);
+              actx.lineTo(15.5, 12);
+              actx.lineTo(9, 16.5);
+              actx.strokeStyle = "rgba(15, 23, 42, 0.28)";
+              actx.lineWidth = 3.6;
               actx.stroke();
-              actx.strokeStyle = "#ffffff";
-              actx.lineWidth = 3.4;
+              actx.strokeStyle = "rgba(255, 255, 255, 0.92)";
+              actx.lineWidth = 2.0;
               actx.stroke();
               const img = actx.getImageData(0, 0, aw, ah);
               map.addImage(
@@ -1931,13 +1931,16 @@ export default function Map3D(props: Map3DProps) {
             source: "tracked-route-src",
             layout: {
               "symbol-placement": "line",
-              "symbol-spacing": 68,
+              "symbol-spacing": 112,
               "icon-image": "route-dir-arrow",
-              "icon-size": ["interpolate", ["linear"], ["zoom"], 11.5, 0.72, 15, 0.95],
+              "icon-size": ["interpolate", ["linear"], ["zoom"], 11.5, 0.52, 15, 0.72],
               "icon-allow-overlap": true,
               "icon-ignore-placement": true,
               "icon-rotation-alignment": "map",
               "icon-pitch-alignment": "map",
+            },
+            paint: {
+              "icon-opacity": 0.76,
             },
           });
 
