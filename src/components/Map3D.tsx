@@ -234,8 +234,9 @@ async function loadBaseStyle(): Promise<StyleSpecification> {
     bLayer.minzoom = 12.0;
     bLayer.paint = {
       ...(bLayer.paint ?? {}),
-      "fill-color": "#e4ecf5",
-      "fill-outline-color": "rgba(30, 58, 95, 0.34)",
+      "fill-color": "#dbe3ec",
+      "fill-opacity": 0.42,
+      "fill-outline-color": "rgba(100, 116, 139, 0.14)",
     };
     const buildingShadowLayer: StyleSpecification["layers"][number] = {
       id: "uiwang-buildings-shadow",
@@ -245,7 +246,7 @@ async function loadBaseStyle(): Promise<StyleSpecification> {
       minzoom: 12.2,
       paint: {
         "fill-color": "#0f172a",
-        "fill-opacity": ["interpolate", ["linear"], ["zoom"], 12.2, 0, 13.6, 0.14],
+        "fill-opacity": ["interpolate", ["linear"], ["zoom"], 12.2, 0, 13.6, 0.05],
         "fill-translate": [2.8, 2.8],
         "fill-translate-anchor": "map",
       },
@@ -286,7 +287,8 @@ async function loadBaseStyle(): Promise<StyleSpecification> {
     cloned.layers.push(hillshadeLayer);
   }
 
-  // 높이별 건축 3D 익스트루전 레이어.
+  // 의왕시 경계 밖 인접 지역(안양·군포·수원·과천) 3D 배경 건물 레이어.
+  // 의왕시 내부 건물(uiwang-overture-buildings-3d)이 주인공으로 부각되도록 저채도·반투명으로 억제한다.
   // OpenFreeMap 스타일에는 road_one_way_arrow(symbol) 뒤에 교량·2D 건물 풋프린트(building)·경계선(line)이
   // 이어진다. 반드시 모든 바닥 fill/line 레이어보다 뒤에 배치해야 3D 지형(RTT) 패스가 3D 건물을 덮지 않는다.
   let lastGroundIdx = -1;
@@ -304,21 +306,21 @@ async function loadBaseStyle(): Promise<StyleSpecification> {
     minzoom: 12.0,
     filter: ["!", ["has", "hide_3d"]],
     paint: {
-      // 높이별 건축 자재 톤 (저층 알라바스터·중층 트래버틴·아파트 콘크리트·고층 스카이글래스)
+      // 의왕시 경계 밖은 저채도 안개 톤 + 반투명으로 처리해 시 내부 3D 건축물이 또렷하게 부각되게 한다
       "fill-extrusion-color": [
         "interpolate",
         ["linear"],
         ["coalesce", ["get", "render_height"], 10],
         0,
-        "#edf3f9",
+        "#dbe3ec",
         10,
-        "#e0ebf5",
+        "#d2dce6",
         22,
-        "#cde0f2",
+        "#c8d3df",
         42,
-        "#a5ccf0",
+        "#bcc9d6",
         70,
-        "#76b3ea",
+        "#b0bfce",
       ],
       "fill-extrusion-base": [
         "interpolate",
@@ -338,8 +340,7 @@ async function loadBaseStyle(): Promise<StyleSpecification> {
         13.0,
         ["max", ["coalesce", ["get", "render_height"], 10], 8],
       ],
-      // 불투명(1) 단일 패스 깊이 쓰기로 지형과 반투명 겹침(bleed-through)을 제거하고 GPU 성능도 향상
-      "fill-extrusion-opacity": 1,
+      "fill-extrusion-opacity": 0.38,
       "fill-extrusion-vertical-gradient": true,
     },
   };
@@ -2468,7 +2469,7 @@ export default function Map3D(props: Map3DProps) {
               ["coalesce", ["get", "render_min_height"], 0],
             ],
       );
-      const [c0, c1, c2, c3, c4] = moodSpec.buildingColors;
+      const [c0, c1, c2, c3, c4] = moodSpec.outsideBuildingColors;
       const colorExpr: ExpressionSpecification = [
         "interpolate",
         ["linear"],
@@ -2485,6 +2486,11 @@ export default function Map3D(props: Map3DProps) {
         c4,
       ];
       map.setPaintProperty("uiwang-buildings-3d", "fill-extrusion-color", colorExpr);
+      map.setPaintProperty(
+        "uiwang-buildings-3d",
+        "fill-extrusion-opacity",
+        moodSpec.outsideBuildingOpacity,
+      );
     }
     if (map.getLayer("uiwang-overture-buildings-3d")) {
       map.setLayoutProperty(
@@ -2616,8 +2622,9 @@ export default function Map3D(props: Map3DProps) {
       );
     }
     if (map.getLayer("building")) {
-      map.setPaintProperty("building", "fill-color", moodSpec.footprintFill);
-      map.setPaintProperty("building", "fill-outline-color", moodSpec.footprintOutline);
+      map.setPaintProperty("building", "fill-color", moodSpec.outsideFootprintFill);
+      map.setPaintProperty("building", "fill-opacity", 0.42);
+      map.setPaintProperty("building", "fill-outline-color", moodSpec.outsideFootprintOutline);
     }
     if (map.getLayer("uiwang-buildings-shadow")) {
       map.setLayoutProperty(
@@ -2633,7 +2640,7 @@ export default function Map3D(props: Map3DProps) {
         12.2,
         0,
         13.6,
-        moodSpec.shadowOpacity,
+        Number((moodSpec.shadowOpacity * 0.35).toFixed(3)),
       ]);
     }
 
