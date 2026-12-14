@@ -38,7 +38,14 @@ import {
 import { SubwayTrackSync } from "@/lib/subwaySync";
 import { buildDataPillarsGeoJSON } from "@/lib/data3d";
 import { industryGroup } from "@/lib/factories";
-import { formatKstClock, UIWANG_STATION } from "@/lib/subway";
+import {
+  computeLiveArrivalEtaSec,
+  formatKstClock,
+  selectNextArrival,
+  SUBWAY_APPROACH_SEC,
+  SUBWAY_PLATFORM_DWELL_SEC,
+  UIWANG_STATION,
+} from "@/lib/subway";
 import {
   DONG_METRIC_META,
   MOOD_SPECS,
@@ -451,30 +458,46 @@ const MARKER_SVG = {
     '<span style="width:6px;height:6px;border-radius:999px;background:#7c3aed;display:inline-block" aria-hidden="true"></span>',
 } as const;
 
-function createSubwayBadgeEl(subway: SubwayPayload | null): HTMLDivElement {
-  const el = document.createElement("div");
-  const upFirst = subway?.up?.[0];
-  const downFirst = subway?.down?.[0];
-  const nowMs = Date.now();
+function formatSubwayBadgeEtaText(
+  subway: SubwayPayload | null,
+  nowMs: number,
+  syncedUpEta?: number | null,
+  syncedDownEta?: number | null,
+): string {
   const isCompact = typeof window !== "undefined" && window.innerWidth < 640;
-  const fmt = (item?: SubwayPayload["up"][number]) => {
-    if (!item) return "대기";
-    if (item.etaSec != null) {
-      const age =
-        typeof item.observedAt === "number" && Number.isFinite(item.observedAt)
-          ? Math.max(0, Math.min(120, (nowMs - item.observedAt) / 1000))
-          : 0;
-      const rem = Math.round(item.etaSec - age);
-      if (rem <= 15 && rem >= -24) return "도착";
-      if (rem < -24) return "출발";
+  const upItem = selectNextArrival(subway?.up, nowMs);
+  const downItem = selectNextArrival(subway?.down, nowMs);
+  const upRem = syncedUpEta ?? (upItem ? computeLiveArrivalEtaSec(upItem, nowMs) : null);
+  const downRem = syncedDownEta ?? (downItem ? computeLiveArrivalEtaSec(downItem, nowMs) : null);
+
+  const fmtRem = (rem: number | null, item?: SubwayPayload["up"][number]) => {
+    if (rem != null) {
+      if (rem <= 6 && rem >= -SUBWAY_PLATFORM_DWELL_SEC) return "정차";
+      if (rem < -SUBWAY_PLATFORM_DWELL_SEC) return "출발";
       const clock = formatKstClock(nowMs + rem * 1000);
-      if (rem < 60) return isCompact ? "곧도착" : `곧도착(${clock})`;
+      if (rem <= SUBWAY_APPROACH_SEC + 5) return isCompact ? "진입" : `진입(${clock})`;
+      if (rem < 55) return isCompact ? "곧도착" : `곧도착(${clock})`;
       const min = Math.max(1, Math.round(rem / 60));
       return isCompact ? `${min}분` : `${min}분(${clock})`;
     }
-    if (item.arvlMsg) return item.arvlMsg.slice(0, 6);
-    return "대기";
+    if (item?.arvlMsg) return item.arvlMsg.slice(0, 6);
+    return "";
   };
+
+  const parts: string[] = [];
+  const upText = fmtRem(upRem, upItem);
+  const downText = fmtRem(downRem, downItem);
+  if (upText) parts.push(`▲ ${upText}`);
+  if (downText) parts.push(`▼ ${downText}`);
+  return parts.join(" · ");
+}
+
+function createSubwayBadgeEl(
+  subway: SubwayPayload | null,
+  syncedUpEta?: number | null,
+  syncedDownEta?: number | null,
+): { el: HTMLDivElement; etaSpan: HTMLSpanElement } {
+  const el = document.createElement("div");
   el.style.cssText = `
     display:flex;align-items:center;gap:5px;
     padding:4px 8px 4px 7px;border-radius:999px;
@@ -490,17 +513,15 @@ function createSubwayBadgeEl(subway: SubwayPayload | null): HTMLDivElement {
   badge.textContent = "의왕역 1호선";
   el.append(ico, badge);
 
-  if (upFirst || downFirst) {
-    const eta = document.createElement("span");
-    eta.style.cssText =
-      "font-weight:700;font-size:10.5px;padding:1px 6px;border-radius:999px;background:rgba(255,255,255,0.18);font-variant-numeric:tabular-nums;";
-    const parts: string[] = [];
-    if (upFirst) parts.push(`▲ ${fmt(upFirst)}`);
-    if (downFirst) parts.push(`▼ ${fmt(downFirst)}`);
-    eta.textContent = parts.join(" · ");
-    el.append(eta);
-  }
-  return el;
+  const etaSpan = document.createElement("span");
+  etaSpan.style.cssText =
+    "font-weight:700;font-size:10.5px;padding:1px 6px;border-radius:999px;background:rgba(255,255,255,0.18);font-variant-numeric:tabular-nums;";
+  const initialText = formatSubwayBadgeEtaText(subway, Date.now(), syncedUpEta, syncedDownEta);
+  etaSpan.textContent = initialText;
+  etaSpan.style.display = initialText ? "" : "none";
+  el.append(etaSpan);
+
+  return { el, etaSpan };
 }
 
 function createMeEl(): HTMLDivElement {
@@ -755,6 +776,8 @@ export default function Map3D(props: Map3DProps) {
   // DOM 마커 참조 (의왕역 1호선, 내 위치, 랜드마크, 응급실) — 버스·1호선 열차는 WebGL 3D 입체 모델로 렌더
   const meMarkerRef = useRef<MlMarker | null>(null);
   const subwayMarkerRef = useRef<MlMarker | null>(null);
+  const subwayEtaSpanRef = useRef<HTMLSpanElement | null>(null);
+  const lastSubwayBadgeMsRef = useRef<number>(0);
   const landmarkMarkersRef = useRef<MlMarker[]>([]);
   const emergencyMarkersRef = useRef<MlMarker[]>([]);
   const busMarksRef = useRef(
@@ -3328,8 +3351,15 @@ export default function Map3D(props: Map3DProps) {
     // 3-10) 의왕역 1호선 실시간 마커
     subwayMarkerRef.current?.remove();
     subwayMarkerRef.current = null;
+    subwayEtaSpanRef.current = null;
     if (p.activeLayers.transit) {
-      const el = createSubwayBadgeEl(p.subway);
+      const { el, etaSpan } = createSubwayBadgeEl(
+        p.subway,
+        subwaySyncRef.current?.getNextArrivalEtaSec("up"),
+        subwaySyncRef.current?.getNextArrivalEtaSec("down"),
+      );
+      subwayEtaSpanRef.current = etaSpan;
+      lastSubwayBadgeMsRef.current = Date.now();
       el.addEventListener("click", (ev) => {
         ev.stopPropagation();
         latestRef.current.onSelectSubway?.();
@@ -3742,7 +3772,23 @@ export default function Map3D(props: Map3DProps) {
         }
 
         if (!subwaySyncRef.current) subwaySyncRef.current = new SubwayTrackSync();
-        appendSubwayTrains3D(batch, cur.subway, Date.now(), zoomScale, subwaySyncRef.current);
+        const subNowMs = Date.now();
+        appendSubwayTrains3D(batch, cur.subway, subNowMs, zoomScale, subwaySyncRef.current);
+
+        // 의왕역 1호선 배지 도착시간을 3D 열차 실제 선로 위치와 2초 주기로 실시간 동기화
+        if (subwayEtaSpanRef.current && subNowMs - lastSubwayBadgeMsRef.current >= 2_000) {
+          lastSubwayBadgeMsRef.current = subNowMs;
+          const nextText = formatSubwayBadgeEtaText(
+            cur.subway,
+            subNowMs,
+            subwaySyncRef.current.getNextArrivalEtaSec("up"),
+            subwaySyncRef.current.getNextArrivalEtaSec("down"),
+          );
+          if (subwayEtaSpanRef.current.textContent !== nextText) {
+            subwayEtaSpanRef.current.textContent = nextText;
+            subwayEtaSpanRef.current.style.display = nextText ? "" : "none";
+          }
+        }
       }
 
       const shadowSrc = m.getSource("vehicles-shadow-src") as GeoJSONSource | undefined;

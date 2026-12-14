@@ -32,11 +32,11 @@ export async function GET() {
 
   try {
     const cached = await fetchWithSharedCache<SubwayPayload>({
-      key: "subway:live:v3",
+      key: "subway:live:v4",
       ttlMs: 15_000,
-      staleWhileRevalidateMs: 3 * 60_000,
+      staleWhileRevalidateMs: 45_000,
       scheduleBackground: (task) => after(() => task.then(() => undefined, () => undefined)),
-      staleMaxMs: 5 * 60_000,
+      staleMaxMs: 3 * 60_000,
       failCooldownMs: 25_000,
       provider: "seoul",
       fetcher: async () => {

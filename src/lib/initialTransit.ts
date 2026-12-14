@@ -67,7 +67,7 @@ export async function getInitialTransit(): Promise<InitialTransitData> {
 
   const [fleetHit, subwayHit] = await Promise.all([
     withTimeout(peekSharedCache<BusFleetPayload>("uiwang:fleet:all:v2", 15 * 60_000), 280),
-    withTimeout(peekSharedCache<SubwayPayload>("subway:live:v2", 5 * 60_000), 280),
+    withTimeout(peekSharedCache<SubwayPayload>("subway:live:v4", 3 * 60_000), 280),
   ]);
 
   const result: InitialTransitData = { busStops };
