@@ -88,16 +88,41 @@ async function writeDb(key: string, entry: MemEntry): Promise<void> {
     const atIso = new Date(entry.at).toISOString();
     const expIso = new Date(entry.expiresAt).toISOString();
     await sql`
-      INSERT INTO api_cache (key, payload, notice, at, expires_at)
-      VALUES (${key}, ${payloadJson}::jsonb, ${entry.notice ?? null}, ${atIso}::timestamptz, ${expIso}::timestamptz)
+      INSERT INTO api_cache (key, payload, notice, at, expires_at, refreshing_until)
+      VALUES (${key}, ${payloadJson}::jsonb, ${entry.notice ?? null}, ${atIso}::timestamptz, ${expIso}::timestamptz, NULL)
       ON CONFLICT (key) DO UPDATE SET
         payload = EXCLUDED.payload,
         notice = EXCLUDED.notice,
         at = EXCLUDED.at,
-        expires_at = EXCLUDED.expires_at
+        expires_at = EXCLUDED.expires_at,
+        refreshing_until = NULL
     `;
   } catch (e) {
     console.warn("[sharedCache:write]", key, e instanceof Error ? e.message : e);
+  }
+}
+
+/**
+ * 멀티 서버리스 인스턴스 동시 갱신 방지용 원자적 Neon 리스 락.
+ * 같은 캐시 키가 만료된 순간 여러 인스턴스가 동시에 깨어나도 단 1개 인스턴스만
+ * 리스를 획득해 상류 공공 API 를 호출한다.
+ */
+async function tryAcquireDbRefreshLease(key: string, leaseMs: number): Promise<boolean> {
+  if (!hasDb()) return true;
+  try {
+    await ensureSchema();
+    const sql = getSql();
+    const leaseUntilIso = new Date(Date.now() + leaseMs).toISOString();
+    const rows = (await sql`
+      UPDATE api_cache
+      SET refreshing_until = ${leaseUntilIso}::timestamptz
+      WHERE key = ${key}
+        AND (refreshing_until IS NULL OR refreshing_until < now())
+      RETURNING key
+    `) as Array<{ key: string }>;
+    return rows.length > 0;
+  } catch {
+    return true;
   }
 }
 
@@ -200,6 +225,16 @@ export async function fetchWithSharedCache<T>(
     bgRevalidating.add(key);
     const task = (async () => {
       try {
+        if (useDb) {
+          const leaseMs = Math.max(15_000, Math.min(45_000, ttlMs));
+          const leased = await tryAcquireDbRefreshLease(key, leaseMs);
+          if (!leased) {
+            // 다른 서버리스 인스턴스가 이미 상류를 갱신 중 — 최신 DB 스냅샷만 L1 에 동기화하고 종료
+            const latest = await readDb(key);
+            if (latest) putMem(key, latest);
+            return;
+          }
+        }
         const fresh = await fetcher();
         const savedAt = Date.now();
         const effectiveTtl = fresh.customTtlMs ?? ttlMs;

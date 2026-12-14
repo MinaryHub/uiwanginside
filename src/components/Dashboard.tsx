@@ -151,8 +151,8 @@ const NO_LIBRARIES: LibraryItem[] = [];
 const NO_FACTORIES: FactoryItem[] = [];
 const NO_CURRENCY: LocalCurrencyMerchant[] = [];
 
-/** CDN 캐시 히트율을 높이기 위해 좌표를 약 200m 격자로 맞춘다 */
-const snapCoord = (v: number) => (Math.round(v * 500) / 500).toFixed(3);
+/** 정류소 도착정보(/api/transit)는 약 330m 격자로 묶어 WASD·드래그 탐색 중 GBIS 연쇄 호출을 줄인다 */
+const snapTransitCoord = (v: number) => (Math.round(v / 0.003) * 0.003).toFixed(3);
 const roundRect = (rect: string) =>
   rect
     .split(",")
@@ -171,8 +171,8 @@ const POLL = {
   traffic: 90_000,
   transit: 30_000,
   news: 5 * 60_000,
-  // 서버 공용 캐시(10초)에 맞춰 12초마다 갱신해 실시간 주행감을 유지한다.
-  busPositions: 12_000,
+  // 서버 공용 캐시(12~15초)에 맞춰 15초마다 갱신해 실시간 주행감과 한도 효율을 동시에 유지한다
+  busPositions: 15_000,
 };
 
 /**
@@ -187,6 +187,22 @@ const SWR_GLOBAL_CONFIG = {
   revalidateOnReconnect: false,
   dedupingInterval: 15_000,
 };
+
+/**
+ * 실시간 대중교통(버스·1호선·정류소 도착) 전용 상시 동기화 SWR 옵션.
+ * 화면을 보는 동안에는 끊김 없이 동기화하고, 탭 복귀·네트워크 복구·일시 오류 시 즉시 재동기화하되
+ * 백그라운드 탭에서는 폴링을 멈춰 불필요한 API 호출을 차단한다.
+ */
+const LIVE_TRANSIT_SWR = {
+  keepPreviousData: true,
+  refreshWhenHidden: false,
+  refreshWhenOffline: false,
+  revalidateOnFocus: true,
+  revalidateOnReconnect: true,
+  shouldRetryOnError: true,
+  errorRetryCount: 2,
+  errorRetryInterval: 5_000,
+} as const;
 
 const WARM_FLEET_KEY = "uiwang:fleet:warm:v1";
 const WARM_FLEET_MAX_AGE_MS = 5 * 60_000;
@@ -408,8 +424,8 @@ function DashboardInner({
 
   const def = mode ? MODE_MAP[mode] : null;
 
-  const dCenter = useDebounced(center, 500);
-  const geo = `lat=${snapCoord(dCenter.lat)}&lng=${snapCoord(dCenter.lng)}`;
+  const dTransitCenter = useDebounced(center, 700);
+  const transitGeo = `lat=${snapTransitCoord(dTransitCenter.lat)}&lng=${snapTransitCoord(dTransitCenter.lng)}`;
 
   /**
    * 장소 조회에 쓰는 화면 범위.
@@ -597,13 +613,14 @@ function DashboardInner({
       dedupingInterval: 12 * 60 * 60_000,
     },
   );
-  // 주변 6개 정류소 실시간 도착예정은 '버스·교통' 패널 열람 또는 도착 알림 설정 시에만 호출해 GBIS 도착 API 일일 한도를 보호한다
+  // 주변 6개 정류소 실시간 도착예정은 '버스·교통' 패널 열람 또는 도착 알림 설정 시에만 호출하고
+  // 330m 격자 + 700ms 디바운스로 지도 탐색 중 GBIS 도착 API 연쇄 호출을 차단한다
   const transit = useSWR<ApiEnvelope<TransitPayload>>(
-    def?.layers.bus || needs("transit") || !!busAlert ? `/api/transit?${geo}` : null,
+    def?.layers.bus || needs("transit") || !!busAlert ? `/api/transit?${transitGeo}` : null,
     swrFetcher,
     {
-      refreshInterval: busAlert ? 15_000 : POLL.transit,
-      keepPreviousData: true,
+      ...LIVE_TRANSIT_SWR,
+      refreshInterval: busAlert ? 18_000 : POLL.transit,
       focusThrottleInterval: 20_000,
       dedupingInterval: 15_000,
       onSuccess(env) {
@@ -629,9 +646,10 @@ function DashboardInner({
     selectedStopId ? `/api/transit?stationId=${encodeURIComponent(selectedStopId)}` : null,
     swrFetcher,
     {
-      refreshInterval: 25_000,
+      ...LIVE_TRANSIT_SWR,
       keepPreviousData: false,
-      revalidateOnFocus: false,
+      refreshInterval: 25_000,
+      focusThrottleInterval: 15_000,
       dedupingInterval: 15_000,
     },
   );
@@ -694,12 +712,12 @@ function DashboardInner({
     needs("subway") || effectiveLayers.transit ? "/api/subway" : null,
     swrFetcher,
     {
+      ...LIVE_TRANSIT_SWR,
       fallbackData: initialTransit?.subway,
       revalidateOnMount: true,
-      refreshInterval: 15_000,
-      keepPreviousData: true,
-      focusThrottleInterval: 12_000,
-      dedupingInterval: 10_000,
+      refreshInterval: 25_000,
+      focusThrottleInterval: 15_000,
+      dedupingInterval: 12_000,
     },
   );
   const localCurrency = useSWR<ApiEnvelope<LocalCurrencyPayload>>(
@@ -730,7 +748,7 @@ function DashboardInner({
    * 의왕시 전 구역 실시간 운행 버스 (마을·시내·광역·공항 전 노선 107개 통합 스냅샷).
    *
    * SSR 캐시 스냅샷과 세션 백업을 즉시 주입해 첫 화면 진입 순간부터 지체 없이 버스를 표시하고,
-   * `/api/bus-positions?all=1` 공용 SWR 캐시로 백그라운드에서 실시간 위치를 이어받는다.
+   * `/api/bus-positions?all=1` 공용 SWR 캐시(25초 주기)로 화면 보는 내내 실시간 동기화를 유지한다.
    */
   const busLayerActive = !!def?.layers.bus || effectiveLayers.transit;
   const warmBusFleet = useSyncExternalStore(
@@ -743,15 +761,12 @@ function DashboardInner({
     busLayerActive ? "/api/bus-positions?all=1" : null,
     swrFetcher,
     {
+      ...LIVE_TRANSIT_SWR,
       fallbackData: initialTransit?.busFleet ?? warmBusFleet,
       revalidateOnMount: true,
-      refreshInterval: 22_000,
-      keepPreviousData: true,
-      refreshWhenHidden: false,
-      revalidateOnFocus: true,
+      refreshInterval: 25_000,
       focusThrottleInterval: 15_000,
-      revalidateOnReconnect: true,
-      dedupingInterval: 10_000,
+      dedupingInterval: 12_000,
       onSuccess: writeWarmBusFleet,
     },
   );
@@ -776,14 +791,36 @@ function DashboardInner({
       : null,
     swrFetcher,
     {
+      ...LIVE_TRANSIT_SWR,
       refreshInterval: POLL.busPositions,
-      keepPreviousData: true,
-      revalidateOnFocus: true,
-      revalidateOnReconnect: true,
       focusThrottleInterval: 12_000,
-      dedupingInterval: 8_000,
+      dedupingInterval: 10_000,
     },
   );
+
+  // 모바일 화면 잠금 해제·백그라운드 탭 복귀 시 다음 폴링 타이머를 기다리지 않고 버스·1호선을 즉시 재동기화한다
+  const busMutateRef = useRef(busFleet.mutate);
+  const subwayMutateRef = useRef(subway.mutate);
+  useEffect(() => {
+    busMutateRef.current = busFleet.mutate;
+    subwayMutateRef.current = subway.mutate;
+  }, [busFleet.mutate, subway.mutate]);
+  useEffect(() => {
+    let hiddenAt = 0;
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") {
+        hiddenAt = Date.now();
+        return;
+      }
+      if (hiddenAt > 0 && Date.now() - hiddenAt >= 12_000) {
+        hiddenAt = 0;
+        void busMutateRef.current();
+        void subwayMutateRef.current();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, []);
 
   // ── 동작 ──────────────────────────────────────────────
   /**

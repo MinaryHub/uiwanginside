@@ -126,14 +126,26 @@ export function parseDataGoKr(text: string): unknown {
   return json;
 }
 
-/** 일시적 게이트웨이 오류는 한 번 더 시도할 가치가 있다 */
+/** 일시적 게이트웨이 오류는 한 번 더 시도할 가치가 있다 (일일 한도 초과 22 는 즉시 포기) */
 export function isTransientDataGoKrError(e: unknown): boolean {
   const m = e instanceof Error ? e.message : "";
+  if (isDailyQuotaError(e)) return false;
   // 99 = 가용 세션 없음(초당 처리량 초과), 04 = 게이트웨이 HTTP 에러.
-  // 둘 다 잠시 뒤 다시 부르면 대개 통과한다.
-  return /SERVICETIMEOUT|서비스 연결실패|가용한 세션|^0?4:|^0?5:|^22:|^99:|LIMITED_NUMBER/.test(
-    m,
-  );
+  return /SERVICETIMEOUT|서비스 연결실패|가용한 세션|^0?4:|^0?5:|^99:/.test(m);
+}
+
+/** data.go.kr 일일 트래픽 한도 소진(code 22 / LIMITED_NUMBER) 여부 — 당일 자정 전까지 재시도 불필요 */
+export function isDailyQuotaError(e: unknown): boolean {
+  const m = e instanceof Error ? e.message : String(e ?? "");
+  return /^22:|LIMITED_NUMBER|일일.*초과|DAILY_QUOTA/i.test(m);
+}
+
+/** 다음 KST 자정+5분(00:05 KST)까지 남은 밀리초 */
+export function msUntilNextKstMidnight(): number {
+  const kstNow = Date.now() + 9 * 3600_000;
+  const dayMs = 24 * 3600_000;
+  const nextMidnightKst = Math.floor(kstNow / dayMs + 1) * dayMs + 5 * 60_000;
+  return Math.max(60_000, Math.min(dayMs, nextMidnightKst - kstNow));
 }
 
 /** 일시 오류면 잠깐 쉬었다 한 번 더 시도한다 */
