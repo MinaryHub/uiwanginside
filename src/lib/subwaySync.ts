@@ -1,4 +1,5 @@
 import type { SubwayArrival, SubwayLiveTrain, SubwayPayload } from "./types";
+import { formatKstClock } from "./subway";
 
 /**
  * 수도권 1호선(경부선) 의왕 구간 실측 역간 물리·시간표 기반 실시간 열차 동기화 엔진.
@@ -200,8 +201,9 @@ export function computeTruthTrackState(
     if (remEta != null) {
       if (remEta <= 15 && remEta >= -PLATFORM_DWELL_SEC) return "의왕 정차";
       if (remEta < -PLATFORM_DWELL_SEC) return "의왕 출발";
-      if (remEta < 55) return "곧 도착";
-      return `${Math.max(1, Math.round(remEta / 60))}분`;
+      const clock = formatKstClock(nowMs + remEta * 1000);
+      if (remEta < 55) return `곧 도착 (${clock})`;
+      return `의왕 ${Math.max(1, Math.round(remEta / 60))}분 (${clock})`;
     }
     return fallback;
   };

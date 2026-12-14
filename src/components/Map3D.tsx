@@ -39,7 +39,7 @@ import {
 import { SubwayTrackSync } from "@/lib/subwaySync";
 import { buildDataPillarsGeoJSON } from "@/lib/data3d";
 import { industryGroup } from "@/lib/factories";
-import { UIWANG_STATION } from "@/lib/subway";
+import { formatKstClock, UIWANG_STATION } from "@/lib/subway";
 import {
   DONG_METRIC_META,
   MOOD_SPECS,
@@ -454,6 +454,7 @@ function createSubwayBadgeEl(subway: SubwayPayload | null): HTMLDivElement {
   const upFirst = subway?.up?.[0];
   const downFirst = subway?.down?.[0];
   const nowMs = Date.now();
+  const isCompact = typeof window !== "undefined" && window.innerWidth < 640;
   const fmt = (item?: SubwayPayload["up"][number]) => {
     if (!item) return "대기";
     if (item.etaSec != null) {
@@ -462,17 +463,19 @@ function createSubwayBadgeEl(subway: SubwayPayload | null): HTMLDivElement {
           ? Math.max(0, Math.min(120, (nowMs - item.observedAt) / 1000))
           : 0;
       const rem = Math.round(item.etaSec - age);
-      if (rem <= 15 && rem >= -24) return "정차";
+      if (rem <= 15 && rem >= -24) return "도착";
       if (rem < -24) return "출발";
-      if (rem < 60) return "곧 도착";
-      return `${Math.max(1, Math.round(rem / 60))}분`;
+      const clock = formatKstClock(nowMs + rem * 1000);
+      if (rem < 60) return isCompact ? "곧도착" : `곧도착(${clock})`;
+      const min = Math.max(1, Math.round(rem / 60));
+      return isCompact ? `${min}분` : `${min}분(${clock})`;
     }
     if (item.arvlMsg) return item.arvlMsg.slice(0, 6);
     return "대기";
   };
   el.style.cssText = `
     display:flex;align-items:center;gap:5px;
-    padding:4px 9px 4px 7px;border-radius:999px;
+    padding:4px 8px 4px 7px;border-radius:999px;
     background:#0052a4;color:#fff;border:1px solid rgba(255,255,255,0.45);cursor:pointer;
     box-shadow:0 2px 8px rgba(15,23,42,0.28);
     font-size:11px;font-weight:700;white-space:nowrap;
@@ -487,10 +490,11 @@ function createSubwayBadgeEl(subway: SubwayPayload | null): HTMLDivElement {
 
   if (upFirst || downFirst) {
     const eta = document.createElement("span");
-    eta.style.cssText = "font-weight:700;opacity:.92;font-size:10.5px";
+    eta.style.cssText =
+      "font-weight:700;font-size:10.5px;padding:1px 6px;border-radius:999px;background:rgba(255,255,255,0.18);font-variant-numeric:tabular-nums;";
     const parts: string[] = [];
-    if (upFirst) parts.push(`상 ${fmt(upFirst)}`);
-    if (downFirst) parts.push(`하 ${fmt(downFirst)}`);
+    if (upFirst) parts.push(`▲ ${fmt(upFirst)}`);
+    if (downFirst) parts.push(`▼ ${fmt(downFirst)}`);
     eta.textContent = parts.join(" · ");
     el.append(eta);
   }
@@ -568,6 +572,118 @@ export interface Map3DProps {
   onWebGLFallback?: (reason: string) => void;
 }
 
+type CameraPad = { top: number; right: number; bottom: number; left: number };
+
+/** 뉴스 패널·상단 검색/필터 바를 제외한 가시 영역에 의왕시 경계가 꽉 차도록 여백을 최소화한다 */
+function cityFillPadding(sheetOpen: boolean): CameraPad {
+  if (typeof window === "undefined") {
+    return { top: 106, left: sheetOpen ? 372 : 16, right: 20, bottom: 14 };
+  }
+  if (window.innerWidth >= 640) {
+    return {
+      top: 106,
+      left: sheetOpen ? 372 : 16,
+      right: 20,
+      bottom: 14,
+    };
+  }
+  return {
+    top: 132,
+    left: 6,
+    right: 6,
+    bottom: sheetOpen ? Math.round(window.innerHeight * 0.39) : 16,
+  };
+}
+
+/**
+ * 사각형 BBOX 대신 실제 의왕시 행정경계 398개 꼭짓점을 3D 원근(pitch·bearing)으로 직접 투영해
+ * 가시 영역(pad 내부)에 빈 여백 없이 의왕시 지도가 꽉 차는 정확한 중심·줌을 계산한다.
+ */
+function solveTightUiwangCamera(
+  map: MlMap,
+  pad: CameraPad,
+  pitch: number,
+  bearing: number,
+  guardRef: { current: boolean },
+  applyDirectly: boolean,
+): { center: [number, number]; zoom: number; pitch: number; bearing: number } {
+  const canvas = map.getCanvas();
+  const w = canvas.clientWidth || window.innerWidth;
+  const h = canvas.clientHeight || window.innerHeight;
+  const targetW = Math.max(80, w - pad.left - pad.right);
+  const targetH = Math.max(80, h - pad.top - pad.bottom);
+  const targetCx = pad.left + targetW / 2;
+  const targetCy = pad.top + targetH / 2;
+
+  const prev = applyDirectly
+    ? null
+    : {
+        center: map.getCenter(),
+        zoom: map.getZoom(),
+        pitch: map.getPitch(),
+        bearing: map.getBearing(),
+        padding: map.getPadding(),
+      };
+
+  guardRef.current = true;
+  try {
+    map.jumpTo({
+      center: [126.988, 37.358],
+      zoom: 12.2,
+      pitch,
+      bearing,
+      padding: { top: 0, right: 0, bottom: 0, left: 0 },
+    });
+
+    for (let iter = 0; iter < 5; iter++) {
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minY = Infinity;
+      let maxY = -Infinity;
+      for (const [lat, lng] of UIWANG_BOUNDARY) {
+        const pt = map.project([lng, lat]);
+        if (pt.x < minX) minX = pt.x;
+        if (pt.x > maxX) maxX = pt.x;
+        if (pt.y < minY) minY = pt.y;
+        if (pt.y > maxY) maxY = pt.y;
+      }
+      const curW = Math.max(1, maxX - minX);
+      const curH = Math.max(1, maxY - minY);
+      const curCx = (minX + maxX) / 2;
+      const curCy = (minY + maxY) / 2;
+      const scale = Math.min(targetW / curW, targetH / curH);
+      const nextZoom = Math.max(10.5, Math.min(14.8, map.getZoom() + Math.log2(scale)));
+      const curCenterPx = map.project(map.getCenter());
+      const shifted = map.unproject([
+        curCenterPx.x + (curCx - targetCx),
+        curCenterPx.y + (curCy - targetCy),
+      ]);
+      map.jumpTo({
+        center: [shifted.lng, shifted.lat],
+        zoom: nextZoom,
+        pitch,
+        bearing,
+        padding: { top: 0, right: 0, bottom: 0, left: 0 },
+      });
+    }
+
+    const finalCenter = map.getCenter();
+    const result = {
+      center: [finalCenter.lng, finalCenter.lat] as [number, number],
+      zoom: map.getZoom(),
+      pitch,
+      bearing,
+    };
+
+    if (prev) {
+      map.jumpTo(prev);
+    }
+    return result;
+  } finally {
+    guardRef.current = false;
+  }
+}
+
 export default function Map3D(props: Map3DProps) {
   const {
     center,
@@ -613,6 +729,7 @@ export default function Map3D(props: Map3DProps) {
   const mapRef = useRef<MlMap | null>(null);
   const readyRef = useRef(false);
   const ownViewRef = useRef<{ lat: number; lng: number; level: number } | null>(null);
+  const solvingCameraRef = useRef(false);
   const sheetRef = useRef(sheetOpen);
 
   // 클릭 핸들러가 최신 props/데이터를 읽도록 ref 로 보관
@@ -712,16 +829,7 @@ export default function Map3D(props: Map3DProps) {
           Math.abs(initialCenter.lat - 37.358) < 0.002 &&
           Math.abs(initialCenter.lng - 126.988) < 0.002 &&
           latestRef.current.level === 9;
-        const isDesktop = window.innerWidth >= 640;
         const initSheet = latestRef.current.sheetOpen;
-        const initPadding = isDesktop
-          ? { top: 112, left: initSheet ? 384 : 32, right: 56, bottom: 44 }
-          : {
-              top: 138,
-              left: 16,
-              right: 16,
-              bottom: initSheet ? Math.round(window.innerHeight * 0.4) : 48,
-            };
 
         // Next.js Turbopack 번들링 환경에서 MapLibre v6 워커 경로가 깨지지 않도록
         // public/maplibre-gl-worker.mjs 정적 워커 URL 을 명시적으로 지정한다.
@@ -730,21 +838,8 @@ export default function Map3D(props: Map3DProps) {
         const mlMap = new maplibregl.Map({
           container: containerRef.current,
           style,
-          ...(isCityOverview
-            ? {
-                bounds: [
-                  [UIWANG_BBOX.minLng, UIWANG_BBOX.minLat],
-                  [UIWANG_BBOX.maxLng, UIWANG_BBOX.maxLat],
-                ] as [[number, number], [number, number]],
-                fitBoundsOptions: {
-                  padding: initPadding,
-                  maxZoom: 13.0,
-                },
-              }
-            : {
-                center: [initialCenter.lng, initialCenter.lat] as [number, number],
-                zoom: initialZoom,
-              }),
+          center: [initialCenter.lng, initialCenter.lat],
+          zoom: initialZoom,
           pitch: 42,
           bearing: -10,
           maxPitch: 64,
@@ -755,6 +850,16 @@ export default function Map3D(props: Map3DProps) {
             'Pretendard, -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", sans-serif',
           attributionControl: false,
         });
+        if (isCityOverview) {
+          solveTightUiwangCamera(
+            mlMap,
+            cityFillPadding(initSheet),
+            42,
+            -10,
+            solvingCameraRef,
+            true,
+          );
+        }
         map = mlMap;
 
         mlMap.addControl(
@@ -2193,11 +2298,15 @@ export default function Map3D(props: Map3DProps) {
                 });
               } else if (propsObj.kind === "subway") {
                 const tType = typeof propsObj.trainType === "string" && propsObj.trainType !== "일반" ? ` ${propsObj.trainType}` : "";
+                const dest =
+                  typeof propsObj.destination === "string" && propsObj.destination
+                    ? ` · ${propsObj.destination.endsWith("행") ? propsObj.destination : `${propsObj.destination}행`}`
+                    : "";
                 const stLabel = typeof propsObj.statusLabel === "string" && propsObj.statusLabel ? `${propsObj.statusLabel} · ` : "";
                 setHoverTip({
                   x,
                   y,
-                  title: `1호선${tType} ${propsObj.direction === "up" ? "상행" : "하행"} 전동차`,
+                  title: `1호선${tType} ${propsObj.direction === "up" ? "상행" : "하행"}${dest}`,
                   subtitle: `${stLabel}클릭해 의왕역 실시간 도착 확인`,
                   accent: tType ? "#e11d48" : "#0052a4",
                 });
@@ -2493,7 +2602,7 @@ export default function Map3D(props: Map3DProps) {
 
           // ── 이동·회전·줌 이벤트 동기화 ──
           const reportBounds = () => {
-            if (!map) return;
+            if (!map || solvingCameraRef.current) return;
             const c = map.getCenter();
             const b = map.getBounds();
             const lv = zoomToKakaoLevel(map.getZoom());
@@ -2504,7 +2613,7 @@ export default function Map3D(props: Map3DProps) {
           };
 
           const reportPose = () => {
-            if (!map) return;
+            if (!map || solvingCameraRef.current) return;
             latestRef.current.onCameraPose?.({
               pitch: Math.round(map.getPitch()),
               bearing: Math.round(map.getBearing()),
@@ -2513,10 +2622,12 @@ export default function Map3D(props: Map3DProps) {
           };
 
           map.on("moveend", () => {
+            if (solvingCameraRef.current) return;
             reportBounds();
             reportPose();
           });
           map.on("zoomend", () => {
+            if (solvingCameraRef.current) return;
             renderVehiclesRef.current?.();
           });
           map.on("rotate", reportPose);
@@ -3783,18 +3894,34 @@ export default function Map3D(props: Map3DProps) {
       Math.abs(fitBounds.maxLat - UIWANG_BBOX.maxLat) < 0.001 &&
       Math.abs(fitBounds.minLng - UIWANG_BBOX.minLng) < 0.001 &&
       Math.abs(fitBounds.maxLng - UIWANG_BBOX.maxLng) < 0.001;
-    map.fitBounds(
-      [
-        [fitBounds.minLng, fitBounds.minLat],
-        [fitBounds.maxLng, fitBounds.maxLat],
-      ],
-      {
-        padding: viewPadding(),
-        maxZoom: isFullCity ? 13.0 : 16.4,
-        ...(isFullCity ? { pitch: 42, bearing: -10 } : {}),
-        duration: 650,
-      },
-    );
+    if (isFullCity) {
+      const target = solveTightUiwangCamera(
+        map,
+        cityFillPadding(sheetRef.current),
+        42,
+        -10,
+        solvingCameraRef,
+        false,
+      );
+      map.flyTo({
+        ...target,
+        padding: { top: 0, right: 0, bottom: 0, left: 0 },
+        duration: 720,
+        essential: true,
+      });
+    } else {
+      map.fitBounds(
+        [
+          [fitBounds.minLng, fitBounds.minLat],
+          [fitBounds.maxLng, fitBounds.maxLat],
+        ],
+        {
+          padding: viewPadding(),
+          maxZoom: 16.4,
+          duration: 650,
+        },
+      );
+    }
     map.once("moveend", () => {
       const c = map.getCenter();
       const lv = zoomToKakaoLevel(map.getZoom());
@@ -3828,20 +3955,20 @@ export default function Map3D(props: Map3DProps) {
     if (!map || !readyRef.current || !cameraPreset) return;
     const { preset } = cameraPreset;
     if (preset.id === "city") {
-      map.fitBounds(
-        [
-          [UIWANG_BBOX.minLng, UIWANG_BBOX.minLat],
-          [UIWANG_BBOX.maxLng, UIWANG_BBOX.maxLat],
-        ],
-        {
-          padding: viewPadding(),
-          pitch: preset.pitch,
-          bearing: preset.bearing,
-          maxZoom: 13.0,
-          duration: 1050,
-          essential: true,
-        },
+      const target = solveTightUiwangCamera(
+        map,
+        cityFillPadding(sheetRef.current),
+        preset.pitch,
+        preset.bearing,
+        solvingCameraRef,
+        false,
       );
+      map.flyTo({
+        ...target,
+        padding: { top: 0, right: 0, bottom: 0, left: 0 },
+        duration: 950,
+        essential: true,
+      });
       return;
     }
     map.flyTo({

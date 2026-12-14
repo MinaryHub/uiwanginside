@@ -22,6 +22,172 @@ export const UIWANG_STATION = {
 /** 의왕 구간 및 전후 인접역 (경부선 북→남 순) */
 const CORRIDOR_STATIONS = new Set(["금정", "군포", "당정", "의왕", "성균관대", "화서"]);
 
+/**
+ * 수도권 1호선(경부선) 북→남 역 순서 및 인접 역간 실측 소요시간(초).
+ * 코레일 관할역(의왕 등)은 서울 열린데이터광장 `barvlDt`가 0으로 내려오는 경우가 많아
+ * 현재역(`arvlMsg3`)·상태코드(`arvlCd`)·급행 여부로 의왕역 도착 예정 초를 정밀 산출한다.
+ */
+const GYEONGBU_ORDER = [
+  "청량리",
+  "서울",
+  "남영",
+  "용산",
+  "노량진",
+  "대방",
+  "신길",
+  "영등포",
+  "신도림",
+  "구로",
+  "가산디지털단지",
+  "독산",
+  "금천구청",
+  "석수",
+  "관악",
+  "안양",
+  "명학",
+  "금정",
+  "군포",
+  "당정",
+  "의왕",
+  "성균관대",
+  "화서",
+  "수원",
+  "세류",
+  "병점",
+  "세마",
+  "오산대",
+  "오산",
+  "진위",
+  "송탄",
+  "서정리",
+  "평택지제",
+  "평택",
+  "성환",
+  "직산",
+  "두정",
+  "천안",
+] as const;
+
+const UIWANG_IDX = GYEONGBU_ORDER.indexOf("의왕");
+
+/** 각 구간(i → i+1)의 완행/급행 소요시간(초) */
+const GYEONGBU_LEG_LOCAL: number[] = [
+  540, 135, 110, 160, 125, 95, 100, 125, 110, 160, 135, 110, 145, 145, 150, 135, 115, 150, 92, 148,
+  168, 150, 160, 160, 220, 165, 145, 170, 185, 190, 160, 190, 200, 340, 230, 190, 180,
+];
+const GYEONGBU_LEG_EXPRESS: number[] = [
+  420, 105, 85, 125, 95, 70, 75, 95, 85, 120, 95, 75, 100, 100, 105, 95, 80, 108, 46, 104,
+  140, 122, 130, 115, 165, 120, 105, 125, 135, 140, 120, 145, 155, 260, 180, 145, 145,
+];
+
+/** 급행이 주로 정차하는 주요 역 (정차 시간 24초 가산 기준) */
+const EXPRESS_STOP_STATIONS = new Set([
+  "서울",
+  "용산",
+  "노량진",
+  "영등포",
+  "신도림",
+  "구로",
+  "가산디지털단지",
+  "금천구청",
+  "안양",
+  "금정",
+  "의왕",
+  "성균관대",
+  "수원",
+  "병점",
+  "오산",
+  "서정리",
+  "평택",
+  "성환",
+  "두정",
+  "천안",
+]);
+
+/** Unix ms 시각을 KST "HH:MM" 시계 문자열로 포맷한다 */
+export function formatKstClock(epochMs: number): string {
+  const kst = new Date(epochMs + 9 * 3600_000);
+  const hh = String(kst.getUTCHours()).padStart(2, "0");
+  const mm = String(kst.getUTCMinutes()).padStart(2, "0");
+  return `${hh}:${mm}`;
+}
+
+/**
+ * 서울 열린데이터광장 `barvlDt`가 0으로 내려오는 코레일 1호선 열차의
+ * 의왕역 도착 예정 시간(초)을 현재역·상태코드·급행 여부로 정밀 추정한다.
+ */
+export function estimateUiwangEtaSec(opts: {
+  rawBarvlDt: number;
+  statusCode: number | null;
+  direction: "up" | "down";
+  currentStation: string;
+  arvlMsg: string;
+  isExpress: boolean;
+}): number | null {
+  const { rawBarvlDt, statusCode, direction, currentStation, arvlMsg, isExpress } = opts;
+  if (Number.isFinite(rawBarvlDt) && rawBarvlDt > 0) {
+    return Math.round(rawBarvlDt);
+  }
+
+  // 의왕역 진입/도착/출발 직접 상태 코드
+  if (statusCode === 0) return 24;
+  if (statusCode === 1) return 0;
+  if (statusCode === 2) return null;
+
+  // 직전 역(하행=당정, 상행=성균관대) 기준 상태 코드
+  const prevLeg =
+    direction === "up"
+      ? isExpress
+        ? 140
+        : 168
+      : isExpress
+        ? 104
+        : 148;
+  if (statusCode === 3) return Math.round(prevLeg * 0.65);
+  if (statusCode === 4) return prevLeg + 38;
+  if (statusCode === 5) return prevLeg + 20;
+
+  // 현재역이 경부선 역 목록에 있고 의왕역 접근 방향이면 역간 소요시간 + 정차시간 합산
+  const normSt = normalizeStationName(currentStation);
+  const stIdx = GYEONGBU_ORDER.indexOf(normSt as (typeof GYEONGBU_ORDER)[number]);
+  if (stIdx >= 0 && stIdx !== UIWANG_IDX) {
+    // 상행(남→북)은 stIdx > UIWANG_IDX 에서 접근, 하행(북→남)은 stIdx < UIWANG_IDX 에서 접근
+    const approaching = direction === "up" ? stIdx > UIWANG_IDX : stIdx < UIWANG_IDX;
+    if (approaching) {
+      const legs = isExpress ? GYEONGBU_LEG_EXPRESS : GYEONGBU_LEG_LOCAL;
+      const from = Math.min(stIdx, UIWANG_IDX);
+      const to = Math.max(stIdx, UIWANG_IDX);
+      let total = 0;
+      for (let i = from; i < to; i++) {
+        total += legs[i] ?? (isExpress ? 115 : 150);
+        // 중간 정차역(양 끝 제외) 승강장 정차 시간 가산
+        if (i > from) {
+          const midSt = GYEONGBU_ORDER[i];
+          if (!isExpress || EXPRESS_STOP_STATIONS.has(midSt)) {
+            total += 22;
+          }
+        }
+      }
+      return Math.round(total);
+    }
+  }
+
+  // "[N]번째 전역" 패턴 폴백
+  const m = /\[(\d+)\]\s*번째\s*전역/.exec(arvlMsg);
+  if (m) {
+    const hops = Number(m[1]);
+    if (Number.isFinite(hops) && hops > 0 && hops <= 25) {
+      return Math.round(hops * (isExpress ? 120 : 155));
+    }
+  }
+  if (arvlMsg.includes("전역 출발")) return Math.round(prevLeg * 0.65);
+  if (arvlMsg.includes("전역 진입")) return prevLeg + 38;
+  if (arvlMsg.includes("전역 도착")) return prevLeg + 20;
+  if (arvlMsg.includes("의왕 진입") || arvlMsg === "진입") return 24;
+  if (arvlMsg.includes("의왕 도착") || arvlMsg === "도착") return 0;
+  return null;
+}
+
 interface RawArrival {
   subwayId?: string;
   updnLine?: string;
@@ -111,7 +277,9 @@ function extractStationFromMsg(msg2: string, msg3: string): string {
   for (const st of CORRIDOR_STATIONS) {
     if (msg2.includes(st) || msg3.includes(st)) return st;
   }
-  return c3;
+  if (c3) return c3;
+  const paren = /\(([^)]+)\)/.exec(msg2);
+  return paren ? normalizeStationName(paren[1]) : "";
 }
 
 function mapPositionStatusLabel(station: string, sttus: number): string {
@@ -209,23 +377,35 @@ export async function fetchUiwangSubway(rawKey?: string): Promise<SubwayPayload>
     const direction: "up" | "down" = updn.includes("상행") || updn.includes("내선") ? "up" : "down";
     const sec = Number(r.barvlDt);
     const arvlCd = Number(r.arvlCd);
+    const parsedStatus = Number.isFinite(arvlCd) ? arvlCd : null;
     const msg2 = String(r.arvlMsg2 ?? "").trim();
     const msg3 = String(r.arvlMsg3 ?? "").trim();
     const recptnDt = String(r.recptnDt ?? "").trim();
     const observedAt = parseSeoulKstMs(recptnDt, nowMs);
     const trainNo = String(r.btrainNo ?? "").trim();
     const currentStation = extractStationFromMsg(msg2, msg3);
+    const trainType = String(r.btrainSttus ?? "일반").trim() || "일반";
+    const isExpress = /급행|특급|ITX/i.test(trainType);
+    const arvlMsg = msg2 || msg3;
+    const etaSec = estimateUiwangEtaSec({
+      rawBarvlDt: sec,
+      statusCode: parsedStatus,
+      direction,
+      currentStation,
+      arvlMsg,
+      isExpress,
+    });
 
     const item: SubwayArrival = {
       id: `${direction}:${trainNo || i}:${r.ordkey ?? i}`,
       trainNo: trainNo || undefined,
       direction,
       trainLineNm: String(r.trainLineNm ?? "").trim() || (direction === "up" ? "상행" : "하행"),
-      arvlMsg: msg2 || msg3,
-      etaSec: Number.isFinite(sec) && sec >= 0 ? sec : null,
-      statusCode: Number.isFinite(arvlCd) ? arvlCd : null,
+      arvlMsg,
+      etaSec,
+      statusCode: parsedStatus,
       currentStation: currentStation || undefined,
-      trainType: String(r.btrainSttus ?? "일반").trim() || "일반",
+      trainType,
       isLast: String(r.lstcarAt ?? "") === "1",
       receivedAt: recptnDt,
       observedAt,
@@ -269,12 +449,29 @@ export async function fetchUiwangSubway(rawKey?: string): Promise<SubwayPayload>
     const posSttus = Number(p.trainSttus);
     const statusCode = Number.isFinite(posSttus) ? posSttus : (arr?.statusCode ?? 99);
     const trainType = arr?.trainType && arr.trainType !== "일반" ? arr.trainType : mapDirectAt(p.directAt);
+    const isExpress = /급행|특급|ITX/i.test(trainType);
     const destination =
       String(p.statnTnm ?? "").trim() ||
       (arr?.trainLineNm ? arr.trainLineNm.split("-")[0]?.replace(/행$/, "").trim() : "") ||
       (direction === "up" ? "서울" : "수원");
 
     const observedAt = arr?.observedAt ? Math.max(posObsMs, arr.observedAt) : posObsMs;
+    const posEtaSec =
+      arr?.etaSec ??
+      (stationName === "의왕"
+        ? statusCode === 0
+          ? 24
+          : statusCode === 1
+            ? 0
+            : null
+        : estimateUiwangEtaSec({
+            rawBarvlDt: 0,
+            statusCode: 99,
+            direction,
+            currentStation: stationName,
+            arvlMsg: "",
+            isExpress,
+          }));
 
     trainsMap.set(keyNo, {
       id: keyNo,
@@ -284,7 +481,7 @@ export async function fetchUiwangSubway(rawKey?: string): Promise<SubwayPayload>
       trainType,
       stationName,
       statusCode,
-      etaSec: arr?.etaSec ?? null,
+      etaSec: posEtaSec,
       arvlMsg: arr?.arvlMsg || mapPositionStatusLabel(stationName, statusCode),
       isLast: String(p.lstcarAt ?? "") === "1" || Boolean(arr?.isLast),
       observedAt,
@@ -299,7 +496,14 @@ export async function fetchUiwangSubway(rawKey?: string): Promise<SubwayPayload>
     if (matchedArrivalKeys.has(keyNo) || trainsMap.has(keyNo)) continue;
 
     const stationName = arr.currentStation || (arr.statusCode != null && arr.statusCode <= 2 ? "의왕" : "");
-    const statusCode = arr.statusCode ?? 99;
+    // arvlCd 3(전역출발)·4(전역진입)·5(전역도착)에서 arvlMsg3가 이미 직전 역명(당정/성균관대)을 가리키면
+    // 해당 역 기준 상태(2 출발 / 0 진입 / 1 도착)로 정규화해 1역 뒤로 밀리지 않게 보정한다.
+    let statusCode = arr.statusCode ?? 99;
+    if (stationName && stationName !== "의왕") {
+      if (statusCode === 3) statusCode = 2;
+      else if (statusCode === 4) statusCode = 0;
+      else if (statusCode === 5) statusCode = 1;
+    }
     const destination =
       arr.trainLineNm.split("-")[0]?.replace(/행$/, "").trim() ||
       (arr.direction === "up" ? "서울" : "수원");
