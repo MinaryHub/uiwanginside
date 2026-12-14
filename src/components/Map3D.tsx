@@ -22,10 +22,8 @@ import {
   distM,
   planRun,
   snapWithHeading,
-  walkWithHeading,
   type LatLng,
   type PathAnchor,
-  type PathRun,
   type RouteSegments,
 } from "@/lib/busPath";
 import {
@@ -64,11 +62,16 @@ import {
   type BuildingCatCode,
 } from "@/lib/buildings3d";
 import {
-  catchupDurationMs,
+  buildTrafficSpeedGrid,
   computeCalibratedBusPos,
   defaultBusSpeedMps,
+  maxPhysicalSpeedMps,
+  recordBusSpeedSample,
   resolveObservedAtMs,
-  updateBusSpeedEma,
+  sampleTrafficSpeedFactor,
+  stepElasticBusPhysics,
+  type BusSpeedSample,
+  type TrafficSpeedGrid,
 } from "@/lib/busCalibration";
 import type { Cctv } from "@/lib/cctvTypes";
 import type { LandmarkItem } from "@/components/KakaoMap";
@@ -92,10 +95,6 @@ import type {
 
 const OPENFREEMAP_STYLE_URL = "https://tiles.openfreemap.org/styles/liberty";
 const TERRARIUM_TILES = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png";
-
-function busEase(t: number): number {
-  return 0.5 * t + 0.5 * (0.5 - 0.5 * Math.cos(Math.PI * t));
-}
 
 let cachedStylePromise: Promise<StyleSpecification> | null = null;
 
@@ -768,9 +767,10 @@ export default function Map3D(props: Map3DProps) {
         lowPlate: boolean;
         nodeName: string;
         nodeOrder: number | null;
-        from: LatLng;
-        to: LatLng;
         rawTo: LatLng;
+        /** 폴리라인 미수신 시 폴백 목표 좌표 */
+        fallbackTarget: LatLng;
+        /** 현재 화면에 표시 중인 실제 좌표 */
         shown: LatLng;
         /** 확인된 정류소 도로 스냅 좌표 (지연 보정 기준점) */
         stopPos: LatLng;
@@ -778,6 +778,7 @@ export default function Map3D(props: Map3DProps) {
         stopAnchor: PathAnchor | null;
         heading: number;
         preferredHeading: number | null;
+        /** 현재 화면에 표시 중인 버스의 도로 앵커 */
         anchor: PathAnchor | null;
         snappedToRoad: boolean;
         /** 상류 관측 시각 (Unix ms) */
@@ -790,15 +791,22 @@ export default function Map3D(props: Map3DProps) {
         stateCd: number | null;
         /** 다음 정류소까지 간격 (m) */
         stopGapM: number | null;
-        /** 차량별 실측 이동 속도 EMA (m/s) */
+        /** 차량별 다중 구간 누적 표정속도 EMA (m/s) */
         speedMps: number;
-        at: number;
-        dur: number;
-        done: boolean;
-        run: PathRun | null;
+        /** 최근 정류소 간 실측 거리·시간 샘플 (최대 3개) */
+        speedSamples: BusSpeedSample[];
+        /** 현재 화면 표시 순간 속도 (m/s, 물리 가감속 제한 적용) */
+        curSpeedMps: number;
+        /** 직전 물리 프레임 시각 (performance.now()) */
+        lastFrameMs: number;
       }
     >(),
   );
+  const trafficGridRef = useRef<TrafficSpeedGrid | null>(null);
+  useEffect(() => {
+    trafficGridRef.current =
+      trafficSegments.length > 0 ? buildTrafficSpeedGrid(trafficSegments) : null;
+  }, [trafficSegments]);
   const subwaySyncRef = useRef<SubwayTrackSync | null>(null);
   const busRafRef = useRef<number | null>(null);
   const lastVehicleDrawRef = useRef<number>(0);
@@ -3454,6 +3462,7 @@ export default function Map3D(props: Map3DProps) {
             const stopPos = snapped ? snapped.pos : to;
             const stopAnchor = snapped ? snapped.anchor : null;
             const initSpeed = defaultBusSpeedMps(route.category);
+            const trafficFactor = sampleTrafficSpeedFactor(stopPos, trafficGridRef.current);
             const cal =
               hasSegs && stopAnchor
                 ? computeCalibratedBusPos({
@@ -3464,11 +3473,14 @@ export default function Map3D(props: Map3DProps) {
                     observedAtMs: routeObsMs,
                     nowWallMs,
                     speedMps: initSpeed,
+                    category: route.category,
                     stateCd,
                     stopGapM,
+                    trafficFactor,
                   })
                 : null;
             const startPos = cal ? cal.pos : stopPos;
+            const startAnchor = cal ? cal.anchor : stopAnchor;
             marks.set(key, {
               routeId: route.routeId,
               routeName: route.routeName,
@@ -3477,15 +3489,14 @@ export default function Map3D(props: Map3DProps) {
               lowPlate: Boolean(b.lowPlate),
               nodeName: b.nodeName ?? "",
               nodeOrder: b.nodeOrder ?? null,
-              from: startPos,
-              to: startPos,
               rawTo: to,
+              fallbackTarget: startPos,
               shown: startPos,
               stopPos,
               stopAnchor,
               heading: cal ? cal.heading : snapped ? snapped.heading : (prefHeading ?? 0),
               preferredHeading: prefHeading,
-              anchor: stopAnchor,
+              anchor: startAnchor,
               snappedToRoad: Boolean(snapped),
               observedAtMs: routeObsMs,
               lastPollObsMs: routeObsMs,
@@ -3493,10 +3504,9 @@ export default function Map3D(props: Map3DProps) {
               stateCd,
               stopGapM,
               speedMps: initSpeed,
-              at: now,
-              dur: 2_200,
-              done: true,
-              run: null,
+              speedSamples: [],
+              curSpeedMps: cal?.saturated || stateCd === 1 ? 0 : initSpeed * trafficFactor * 0.85,
+              lastFrameMs: now,
             });
           } else {
             const nextNodeName = b.nodeName ?? "";
@@ -3522,7 +3532,7 @@ export default function Map3D(props: Map3DProps) {
               const newStopPos = snapped ? snapped.pos : to;
               const newStopAnchor = snapped ? snapped.anchor : null;
 
-              // 직전 확인 정류소 → 새 정류소 간 실측 도로 거리로 차량별 이동 속도(EMA) 보정
+              // 직전 확인 정류소 → 새 정류소 간 실측 도로 거리를 최근 3구간 누적 표정속도에 반영
               const dtObsSec = Math.max(1, (routeObsMs - prev.observedAtMs) / 1000);
               const stopToStopRun =
                 hasSegs && prev.stopAnchor
@@ -3534,14 +3544,18 @@ export default function Map3D(props: Map3DProps) {
               const measuredRoadM = stopToStopRun
                 ? stopToStopRun.length
                 : distM(prev.stopPos, newStopPos);
-              prev.speedMps = updateBusSpeedEma(
+              const speedUpdate = recordBusSpeedSample(
                 prev.speedMps,
+                prev.speedSamples,
                 measuredRoadM,
                 dtObsSec,
                 prev.category,
               );
+              prev.speedMps = speedUpdate.speedMps;
+              prev.speedSamples = speedUpdate.samples;
 
               prev.rawTo = to;
+              prev.fallbackTarget = newStopPos;
               prev.stopPos = newStopPos;
               prev.stopAnchor = newStopAnchor;
               prev.observedAtMs = routeObsMs;
@@ -3549,77 +3563,28 @@ export default function Map3D(props: Map3DProps) {
               prev.stallCount = 0;
               prev.snappedToRoad = Boolean(snapped);
 
-              // 상류 수집 지연 + 경과 시간을 반영한 현재 실제 예상 도로 위치 산출
-              const cal =
-                hasSegs && newStopAnchor
-                  ? computeCalibratedBusPos({
-                      segs: segs!,
-                      stopPos: newStopPos,
-                      anchor: newStopAnchor,
-                      preferredHeading: prev.preferredHeading,
-                      observedAtMs: routeObsMs,
-                      nowWallMs,
-                      speedMps: prev.speedMps,
-                      stateCd,
-                      stopGapM: prev.stopGapM,
-                      stallCount: 0,
-                    })
-                  : null;
-              const targetPos = cal ? cal.pos : newStopPos;
-              const directDist = distM(prev.shown, targetPos);
-              prev.to = targetPos;
-              prev.at = now;
-
-              const run = hasSegs
-                ? planRun(segs!, prev.shown, targetPos, {
-                    preferredHeading: prev.preferredHeading,
-                    prevAnchor: prev.anchor,
-                  })
-                : null;
-
-              if (run) {
-                prev.from = prev.shown;
-                prev.run = run;
-                prev.anchor = run.toAnchor;
-                prev.dur = catchupDurationMs(run.length);
-                prev.done = false;
-              } else {
-                // 직전 추정이 새 목표보다 앞섰던 경우(350m 이내) 뒤로 후진·점프시키지 않고 현 위치에서 자연 대기
-                const revRun =
-                  hasSegs && directDist <= 350
-                    ? planRun(segs!, targetPos, prev.shown, {
-                        preferredHeading: prev.preferredHeading,
-                        prevAnchor: newStopAnchor,
-                      })
-                    : null;
-                if (revRun && revRun.length <= 350) {
-                  prev.run = null;
-                  prev.anchor = newStopAnchor ?? prev.anchor;
-                  prev.done = true;
-                } else if (directDist <= 35) {
-                  prev.from = prev.shown;
-                  prev.run = null;
-                  prev.anchor = newStopAnchor ?? prev.anchor;
-                  prev.heading = cal
-                    ? cal.heading
-                    : snapped
-                      ? snapped.heading
-                      : (prev.preferredHeading ?? bearingDeg(prev.from, targetPos));
-                  prev.dur = 2_000;
-                  prev.done = false;
-                } else {
-                  // 회차·경계 재진입 등 비연속 이동은 건물 위를 가로지르지 않고 보정 도로 좌표로 즉시 안착
-                  prev.from = targetPos;
-                  prev.shown = targetPos;
-                  prev.run = null;
-                  prev.anchor = newStopAnchor;
-                  prev.heading = cal
-                    ? cal.heading
-                    : snapped
-                      ? snapped.heading
-                      : (prev.preferredHeading ?? prev.heading);
-                  prev.done = true;
-                }
+              // 아직 도로 앵커가 없던 경우(폴리라인 지연 로드)만 현재 위치를 도로에 안착시킨다.
+              // 이미 도로 위를 주행 중이면 탄성 속도 제어기가 물리 속도·가감속 한계 내에서 부드럽게 합류한다.
+              if (hasSegs && newStopAnchor && !prev.anchor) {
+                const trafficFactor = sampleTrafficSpeedFactor(newStopPos, trafficGridRef.current);
+                const cal = computeCalibratedBusPos({
+                  segs: segs!,
+                  stopPos: newStopPos,
+                  anchor: newStopAnchor,
+                  preferredHeading: prev.preferredHeading,
+                  observedAtMs: routeObsMs,
+                  nowWallMs,
+                  speedMps: prev.speedMps,
+                  category: prev.category,
+                  stateCd,
+                  stopGapM: prev.stopGapM,
+                  stallCount: 0,
+                  trafficFactor,
+                });
+                prev.shown = cal.pos;
+                prev.heading = cal.heading;
+                prev.anchor = cal.anchor;
+                prev.lastFrameMs = now;
               }
             } else {
               // 동일 정류소 유지: 새 상류 폴링에서도 이동이 없으면 정체/정차 카운트 증가(전진 감속)
@@ -3627,10 +3592,11 @@ export default function Map3D(props: Map3DProps) {
                 prev.lastPollObsMs = routeObsMs;
                 prev.stallCount = Math.min(6, prev.stallCount + 1);
               }
-              if (prev.done && hasSegs && !prev.snappedToRoad) {
+              if (hasSegs && !prev.snappedToRoad) {
                 // 노선 폴리라인이 버스 위치보다 늦게 도착한 경우 즉시 도로 차선과 지연 보정 좌표에 안착
                 const snapped = snapWithHeading(segs!, prev.rawTo, prev.preferredHeading);
                 if (snapped) {
+                  const trafficFactor = sampleTrafficSpeedFactor(snapped.pos, trafficGridRef.current);
                   const cal = computeCalibratedBusPos({
                     segs: segs!,
                     stopPos: snapped.pos,
@@ -3639,18 +3605,20 @@ export default function Map3D(props: Map3DProps) {
                     observedAtMs: prev.observedAtMs,
                     nowWallMs,
                     speedMps: prev.speedMps,
+                    category: prev.category,
                     stateCd: prev.stateCd,
                     stopGapM: prev.stopGapM,
                     stallCount: prev.stallCount,
+                    trafficFactor,
                   });
                   prev.stopPos = snapped.pos;
                   prev.stopAnchor = snapped.anchor;
-                  prev.from = cal.pos;
-                  prev.to = cal.pos;
+                  prev.fallbackTarget = cal.pos;
                   prev.shown = cal.pos;
                   prev.heading = cal.heading;
-                  prev.anchor = snapped.anchor;
+                  prev.anchor = cal.anchor;
                   prev.snappedToRoad = true;
+                  prev.lastFrameMs = now;
                 }
               }
             }
@@ -3677,36 +3645,18 @@ export default function Map3D(props: Map3DProps) {
         const z = m.getZoom();
         const zoomScale = Math.max(0.95, Math.min(3.6, Math.pow(2, 15.6 - z) * 0.95));
         const compactFleet = marks.size > 35 && z < 15.2;
+        const trafficGrid = trafficGridRef.current;
 
         for (const [key, item] of marks.entries()) {
           const segs = cur.busPaths[item.routeId];
           const hasSegs = Boolean(segs && segs.length > 0);
-          if (!item.done) {
-            const u = Math.min(1, (perfNow - item.at) / item.dur);
-            const eased = busEase(u);
-            if (item.run) {
-              const step = walkWithHeading(item.run, eased);
-              item.shown = step.pos;
-              item.heading = step.heading;
-            } else {
-              // item.run === null 은 directDist <= 35m 인 미세 보정 구간만 진입한다
-              const pos: LatLng = [
-                item.from[0] + (item.to[0] - item.from[0]) * eased,
-                item.from[1] + (item.to[1] - item.from[1]) * eased,
-              ];
-              item.shown = pos;
-            }
-            if (u >= 1) {
-              item.done = true;
-              if (item.run) {
-                item.anchor = item.run.toAnchor;
-              }
-              if (hasSegs && item.stopAnchor) anyBusMoving = true;
-            } else {
-              anyBusMoving = true;
-            }
-          } else if (hasSegs && item.stopAnchor) {
-            // 확인된 정류소 앵커에서 상류 관측 시각 기준 실속도로 다음 정류소 직전(82%)까지 실시간 전진 보정
+          const dtSec = Math.max(0.016, Math.min(0.45, (perfNow - item.lastFrameMs) / 1000));
+          item.lastFrameMs = perfNow;
+
+          const trafficFactor = sampleTrafficSpeedFactor(item.shown, trafficGrid);
+
+          if (hasSegs && item.stopAnchor && item.anchor) {
+            // 단일 연속 탄성 속도 제어: 목표 지연보정 위치까지 실제 도로 속도·가감속 상한 내에서만 자연 추종
             const cal = computeCalibratedBusPos({
               segs: segs!,
               stopPos: item.stopPos,
@@ -3715,18 +3665,53 @@ export default function Map3D(props: Map3DProps) {
               observedAtMs: item.observedAtMs,
               nowWallMs: frameWallMs,
               speedMps: item.speedMps,
+              category: item.category,
               stateCd: item.stateCd,
               stopGapM: item.stopGapM,
               stallCount: item.stallCount,
+              trafficFactor,
             });
-            // 이전 표시 위치보다 역행(후진)하지 않도록 전방 진행일 때만 부드럽게 반영
-            const stepForward = distM(item.stopPos, cal.pos) >= distM(item.stopPos, item.shown) - 1.5;
-            if (stepForward) {
-              item.shown = cal.pos;
-              item.heading = cal.heading;
-            }
-            if (!cal.saturated) {
+            const step = stepElasticBusPhysics({
+              segs: segs!,
+              currentAnchor: item.anchor,
+              currentPos: item.shown,
+              currentHeading: item.heading,
+              currentSpeedMps: item.curSpeedMps,
+              targetAnchor: cal.anchor,
+              targetPos: cal.pos,
+              targetHeading: cal.heading,
+              targetSaturated: cal.saturated,
+              cruiseSpeedMps: item.speedMps,
+              trafficFactor,
+              category: item.category,
+              dtSec,
+            });
+            item.shown = step.pos;
+            item.heading = step.heading;
+            item.anchor = step.anchor;
+            item.curSpeedMps = step.speedMps;
+            if (step.moving) {
               anyBusMoving = true;
+            }
+          } else {
+            // 폴리라인 미수신 노선 폴백: 속도 상한 내에서만 부드럽게 이동 (비연속 장거리 점프만 즉시 안착)
+            const directDist = distM(item.shown, item.fallbackTarget);
+            if (directDist > 350) {
+              item.shown = item.fallbackTarget;
+              item.curSpeedMps = 0;
+            } else if (directDist > 1.2) {
+              const capV = Math.min(12, maxPhysicalSpeedMps(item.category));
+              const stepM = Math.min(directDist, capV * dtSec);
+              const ratio = stepM / directDist;
+              const nextPos: LatLng = [
+                item.shown[0] + (item.fallbackTarget[0] - item.shown[0]) * ratio,
+                item.shown[1] + (item.fallbackTarget[1] - item.shown[1]) * ratio,
+              ];
+              item.heading = item.preferredHeading ?? bearingDeg(item.shown, nextPos);
+              item.shown = nextPos;
+              if (directDist - stepM > 1.0) {
+                anyBusMoving = true;
+              }
             }
           }
 
