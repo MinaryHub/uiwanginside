@@ -36,6 +36,7 @@ interface MemEntry {
 const MAX_MEM_ENTRIES = 240;
 const memStore = new Map<string, MemEntry>();
 const failCooldown = new Map<string, number>();
+const bgRevalidating = new Set<string>();
 const inFlight = createInFlight<CachedResult<unknown>>();
 
 function putMem(key: string, entry: MemEntry) {
@@ -100,11 +101,65 @@ async function writeDb(key: string, entry: MemEntry): Promise<void> {
   }
 }
 
+/**
+ * 상류 API 를 호출하지 않고 L1/L2 캐시에 저장된 최근 스냅샷만 빠르게 조회한다.
+ * 첫 페이지 SSR 초기 데이터 주입처럼 응답 지연을 주면 안 되는 경로에 사용한다.
+ */
+export async function peekSharedCache<T>(
+  key: string,
+  maxAgeMs: number,
+  useDb = true,
+): Promise<{ value: T; at: number; fresh: boolean } | null> {
+  const now = Date.now();
+  const mem = memStore.get(key);
+  if (mem && now - mem.at <= maxAgeMs) {
+    return { value: mem.value as T, at: mem.at, fresh: now < mem.expiresAt };
+  }
+  if (!useDb) return null;
+  const dbHit = await readDb(key);
+  if (dbHit && now - dbHit.at <= maxAgeMs) {
+    putMem(key, dbHit);
+    return { value: dbHit.value as T, at: dbHit.at, fresh: now < dbHit.expiresAt };
+  }
+  return null;
+}
+
+/**
+ * 백그라운드 2단계 워밍업(예: 전체 107개 버스 노선 수집) 결과를 L1/L2 공용 캐시에 직접 기록한다.
+ */
+export async function writeSharedCache<T>(
+  key: string,
+  value: T,
+  ttlMs: number,
+  useDb = true,
+  notice?: string,
+): Promise<void> {
+  const savedAt = Date.now();
+  const entry: MemEntry = {
+    value,
+    notice,
+    at: savedAt,
+    expiresAt: savedAt + ttlMs,
+  };
+  putMem(key, entry);
+  failCooldown.delete(key);
+  if (useDb) {
+    await writeDb(key, entry);
+  }
+}
+
 export interface SharedCacheOptions<T> {
   /** 전역 고유 캐시 키 (예: "weather", "air", "ev-chargers") */
   key: string;
   /** 정상 응답 신선 유지 시간 (ms) */
   ttlMs: number;
+  /**
+   * 만료 후에도 이 시간(ms) 이내 스냅샷이 있으면 대기 없이 즉시 반환하고
+   * 백그라운드에서 조용히 갱신한다 (true Stale-While-Revalidate).
+   */
+  staleWhileRevalidateMs?: number;
+  /** 서버리스 환경에서 백그라운드 갱신이 응답 종료 뒤에도 완료되도록 연결 (예: Next.js `after`) */
+  scheduleBackground?: (task: Promise<unknown>) => void;
   /** 상류 오류 시 마지막 정상 데이터를 대신 돌려줄 수 있는 최대 경과 시간 (ms) */
   staleMaxMs?: number;
   /** 상류 실패 후 stale 이 있을 때 재호출을 잠시 멈추는 쿨다운 (ms) */
@@ -125,6 +180,8 @@ export async function fetchWithSharedCache<T>(
   const {
     key,
     ttlMs,
+    staleWhileRevalidateMs = 0,
+    scheduleBackground,
     staleMaxMs = Math.max(ttlMs * 6, 30 * 60_000),
     failCooldownMs = 45_000,
     providerCooldownMs,
@@ -133,11 +190,66 @@ export async function fetchWithSharedCache<T>(
     fetcher,
   } = opts;
 
+  const triggerBackgroundRefresh = () => {
+    if (bgRevalidating.has(key)) return;
+    const nowBg = Date.now();
+    const bgFail = failCooldown.get(key);
+    if (bgFail && nowBg - bgFail < failCooldownMs) return;
+    if (provider && isProviderCoolingDown(provider)) return;
+
+    bgRevalidating.add(key);
+    const task = (async () => {
+      try {
+        const fresh = await fetcher();
+        const savedAt = Date.now();
+        const effectiveTtl = fresh.customTtlMs ?? ttlMs;
+        const entry: MemEntry = {
+          value: fresh.value,
+          notice: fresh.notice,
+          at: savedAt,
+          expiresAt: savedAt + effectiveTtl,
+        };
+        putMem(key, entry);
+        failCooldown.delete(key);
+        if (useDb) {
+          await writeDb(key, entry);
+        }
+      } catch (err) {
+        failCooldown.set(key, Date.now());
+        if (provider && isRateLimitError(err)) {
+          markProviderRateLimited(provider, providerCooldownMs ?? Math.max(failCooldownMs, 45_000));
+        }
+        console.warn(
+          `[sharedCache:bg] ${key} 백그라운드 갱신 실패:`,
+          err instanceof Error ? err.message : err,
+        );
+      } finally {
+        bgRevalidating.delete(key);
+      }
+    })();
+
+    if (scheduleBackground) {
+      try {
+        scheduleBackground(task);
+      } catch {
+        void task;
+      }
+    } else {
+      void task;
+    }
+  };
+
   const now = Date.now();
   const mem = memStore.get(key);
 
   // 1) L1 신선 히트 → 즉시 반환
   if (mem && now < mem.expiresAt) {
+    return { value: mem.value as T, notice: mem.notice, stale: false };
+  }
+
+  // 1-B) L1 SWR 히트 → 기다리지 않고 즉시 반환 후 백그라운드 갱신
+  if (mem && staleWhileRevalidateMs > 0 && now - mem.at <= staleWhileRevalidateMs) {
+    triggerBackgroundRefresh();
     return { value: mem.value as T, notice: mem.notice, stale: false };
   }
 
@@ -181,6 +293,12 @@ export async function fetchWithSharedCache<T>(
           putMem(key, dbHit);
         }
       }
+    }
+
+    // L2 SWR 히트 → 6~10초 걸리는 상류 일괄 수집을 기다리지 않고 즉시 반환 + 백그라운드 갱신
+    if (staleBackup && staleWhileRevalidateMs > 0 && tNow - staleBackup.at <= staleWhileRevalidateMs) {
+      triggerBackgroundRefresh();
+      return { value: staleBackup.value, notice: staleBackup.notice, stale: false };
     }
 
     // 공급자 rate-limit 쿨다운 중이고 DB/L1 stale 이 있으면 즉시 반환
