@@ -223,8 +223,11 @@ function DashboardInner({ appKey }: { appKey?: string }) {
   >(null);
   const [activeDong, setActiveDong] = useState<string | null>(initial.dong);
   const [mapEngine, setMapEngine] = useState<MapEngineMode>("3d");
-  /** 10개 카테고리 단일 필터(기본: 대중교통). 항상 하나씩만 작동한다. */
-  const [activeFilter, setActiveFilter] = useState<MapFilterId | null>("transit");
+  /** 10개 카테고리 다중 선택 필터(기본: 대중교통). 여러 필터를 동시에 켜고 끌 수 있다. */
+  const [activeFilters, setActiveFilters] = useState<MapFilterId[]>(["transit"]);
+  const enableFilter = useCallback((id: MapFilterId) => {
+    setActiveFilters((cur) => (cur.includes(id) ? cur : [...cur, id]));
+  }, []);
   const [layers3d, setLayers3d] = useState<PublicLayerState>(DEFAULT_LAYERS_3D);
   const [layerPanelOpen, setLayerPanelOpen] = useState(false);
   const [dong3dMetric, setDong3dMetric] = useState<Dong3DMetric>("population");
@@ -243,6 +246,20 @@ function DashboardInner({ appKey }: { appKey?: string }) {
   const savedStops = useSavedStops();
   const homeDong = useHomeDong();
   const [tracked, setTracked] = useState<{ id: string; name: string } | null>(null);
+  const clearTracked = useCallback(() => {
+    setTracked((cur) => (cur ? null : cur));
+  }, []);
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      setTracked((cur) => {
+        if (cur) return null;
+        return cur;
+      });
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
   /** 클라이언트 전용 버스 도착 알림 (설정된 정류소·노선이 임계 시간 이하로 오면 울린다) */
   const [busAlert, setBusAlert] = useState<BusAlertTarget | null>(null);
   const busAlertRef = useRef<BusAlertTarget | null>(null);
@@ -381,8 +398,8 @@ function DashboardInner({ appKey }: { appKey?: string }) {
   const needs = (c: CardId) => !!def?.cards.includes(c);
 
   /**
-   * 10개 카테고리 단일 필터와 3D 환경 설정(건물·지형·동3D)을 결합한다.
-   * 필터는 항상 하나씩만 활성화되어 지도 위 정보가 겹치지 않게 유지한다.
+   * 10개 카테고리 다중 선택 필터와 3D 환경 설정(건물·지형·동3D)을 결합한다.
+   * 원하는 카테고리를 여러 개 동시에 켜서 함께 비교할 수 있다.
    */
   const effectiveLayers = useMemo<PublicLayerState>(() => {
     const dong3dOn = layers3d.dong3d || mode === "dong";
@@ -390,11 +407,11 @@ function DashboardInner({ appKey }: { appKey?: string }) {
       buildings: layers3d.buildings,
       terrain: layers3d.terrain,
       dong3d: dong3dOn,
-      transit: activeFilter === "transit" || !!busAlert,
-      traffic: activeFilter === "traffic",
-      cctv: activeFilter === "cctv",
-      medical: activeFilter === "hospital",
-      library: activeFilter === "library",
+      transit: activeFilters.includes("transit") || !!busAlert,
+      traffic: activeFilters.includes("traffic"),
+      cctv: activeFilters.includes("cctv"),
+      medical: activeFilters.includes("hospital"),
+      library: activeFilters.includes("library"),
       ev: mode === "transit" || (dong3dOn && dong3dMetric === "ev"),
       factories:
         layers3d.factories ||
@@ -402,17 +419,23 @@ function DashboardInner({ appKey }: { appKey?: string }) {
         (dong3dOn && dong3dMetric === "factories"),
       civic: mode === "weather",
     };
-  }, [layers3d, activeFilter, busAlert, mode, dong3dMetric]);
+  }, [layers3d, activeFilters, busAlert, mode, dong3dMetric]);
   const is3d = mapEngine === "3d";
 
-  const filterPlaceCategory = activeFilter
-    ? (MAP_FILTER_MAP[activeFilter].placeCategory ?? null)
-    : null;
+  const filterPlaceCategories = useMemo(
+    () =>
+      activeFilters
+        .map((id) => MAP_FILTER_MAP[id].placeCategory)
+        .filter((c): c is NonNullable<typeof c> => Boolean(c)),
+    [activeFilters],
+  );
   const placeQueryCategories = useMemo(() => {
-    if (def?.categories.length) return [...def.categories].sort();
-    if (filterPlaceCategory) return [filterPlaceCategory];
-    return [];
-  }, [def, filterPlaceCategory]);
+    const merged = new Set<CategoryKey>([
+      ...(def?.categories ?? []),
+      ...filterPlaceCategories,
+    ]);
+    return [...merged].sort();
+  }, [def, filterPlaceCategories]);
   const placeQueryArea = searchArea ?? {
     rect: `${UIWANG_BBOX.minLng},${UIWANG_BBOX.minLat},${UIWANG_BBOX.maxLng},${UIWANG_BBOX.maxLat}`,
     lat: center.lat,
@@ -427,7 +450,7 @@ function DashboardInner({ appKey }: { appKey?: string }) {
       : null,
     swrFetcher,
     {
-      keepPreviousData: false,
+      keepPreviousData: true,
       revalidateOnFocus: false,
       revalidateOnReconnect: false,
       dedupingInterval: 60_000,
@@ -617,7 +640,7 @@ function DashboardInner({ appKey }: { appKey?: string }) {
   const busLayerActive = !!def?.layers.bus || effectiveLayers.transit;
 
   const busFleet = useSWR<ApiEnvelope<BusFleetPayload>>(
-    busLayerActive && !tracked ? "/api/bus-positions?all=1" : null,
+    busLayerActive ? "/api/bus-positions?all=1" : null,
     swrFetcher,
     {
       refreshInterval: 22_000,
@@ -630,8 +653,22 @@ function DashboardInner({ appKey }: { appKey?: string }) {
     },
   );
 
+  const fleetHasTracked = useMemo(
+    () =>
+      Boolean(
+        tracked &&
+          busFleet.data?.ok &&
+          busFleet.data.data.routes.some(
+            (r) => r.routeId === tracked.id && r.positions.length > 0,
+          ),
+      ),
+    [tracked, busFleet.data],
+  );
+
+  // 지도에 이미 운행 중인 노선을 눌렀다면 busFleet 스냅샷을 그대로 유지해 위치 점프와 중복 호출을 차단한다.
+  // 정류소 카드 등에서 fleet 에 없는 노선을 추적할 때만 단일 노선 API 를 보조 조회한다.
   const busPositions = useSWR<ApiEnvelope<BusPositionsPayload>>(
-    tracked
+    tracked && !fleetHasTracked
       ? `/api/bus-positions?routeId=${tracked.id}&routeName=${encodeURIComponent(tracked.name)}`
       : null,
     swrFetcher,
@@ -1076,21 +1113,18 @@ function DashboardInner({ appKey }: { appKey?: string }) {
                       ? `currency:${marker.merchant.id}`
                       : null;
 
-  const selectedPlace = useMemo(
-    () =>
-      placeList.find((p) => p.id === selectedPlaceId) ??
-      (pinned?.id === selectedPlaceId ? pinned : null),
-    [placeList, selectedPlaceId, pinned],
-  );
+  const hasPlaceFilter = filterPlaceCategories.length > 0;
+  const basePlaces = useMemo(() => {
+    if (!def?.layers.places && !hasPlaceFilter) return NO_PLACES;
+    if (def?.layers.places) return placeList;
+    const allowed = new Set<CategoryKey>(filterPlaceCategories);
+    return placeList.filter((p) => allowed.has(p.category));
+  }, [def, hasPlaceFilter, placeList, filterPlaceCategories]);
 
-  /** 화면 아래에 카드가 떠 있는가 — 범례를 비켜 주는 판단에 쓴다 */
-  const bottomCard = !!(selectedPlaceId || marker);
-
-  const basePlaces = def?.layers.places || !!filterPlaceCategory ? placeList : NO_PLACES;
   const mapPlaces = useMemo(() => {
-    // '병원' 단독 필터에서는 야간·주말에도 국립중앙의료원 의왕 병·의원 전체를 함께 표시한다
+    // '병원' 필터가 켜져 있으면 야간·주말에도 국립중앙의료원 의왕 병·의원 전체를 함께 표시한다
     let sourcePlaces = basePlaces;
-    if (activeFilter === "hospital") {
+    if (activeFilters.includes("hospital")) {
       const nmcHospitals: Place[] = (medical.data?.data.places ?? [])
         .filter((m) => m.kind === "hospital" && m.lat != null && m.lng != null)
         .map((m) => ({
@@ -1125,7 +1159,19 @@ function DashboardInner({ appKey }: { appKey?: string }) {
     return pinned && !narrowed.some((p) => p.id === pinned.id)
       ? [...narrowed, pinned]
       : narrowed;
-  }, [basePlaces, activeFilter, medical.data, pinned, only, mode, industryFilter]);
+  }, [basePlaces, activeFilters, medical.data, pinned, only, mode, industryFilter]);
+
+  const selectedPlace = useMemo(
+    () =>
+      mapPlaces.find((p) => p.id === selectedPlaceId) ??
+      placeList.find((p) => p.id === selectedPlaceId) ??
+      (pinned?.id === selectedPlaceId ? pinned : null),
+    [mapPlaces, placeList, selectedPlaceId, pinned],
+  );
+
+  /** 화면 아래에 카드가 떠 있는가 — 범례를 비켜 주는 판단에 쓴다 */
+  const bottomCard = !!(selectedPlaceId || marker);
+
   const showTrafficLayer = !!def?.layers.traffic || effectiveLayers.traffic;
   const showCctvLayer = !!def?.layers.cctv || effectiveLayers.cctv;
   const showIncidentsLayer = !!def?.layers.incidents || effectiveLayers.traffic;
@@ -1172,35 +1218,45 @@ function DashboardInner({ appKey }: { appKey?: string }) {
     if (!ways?.length || !speeds?.length) return NO_SEGMENTS;
     return buildSegments(ways, speeds);
   }, [showTrafficLayer, roads.data, traffic.data]);
-  const mapLandmarks = mode === null && activeFilter === null ? LANDMARKS : NO_LANDMARKS;
+  const mapLandmarks = mode === null && activeFilters.length === 0 ? LANDMARKS : NO_LANDMARKS;
   /*
-   * 노선을 좇는 중이면 그 노선만, 아니면 현재 의왕에서 운행 중인 모든 노선(최대 48개)의
-   * 실제 도로 선형을 로드해 모든 버스가 경로 이탈 없이 실제 도로 위를 주행하게 한다.
+   * 특정 노선 경로를 볼 때도 의왕에서 운행 중인 전체 노선의 도로 선형을 그대로 유지하고
+   * 추적 노선 ID만 합쳐, 클릭 순간 다른 버스의 도로 보정이 풀리거나 점프하지 않게 한다.
    */
   const shownRouteIds = useMemo(() => {
-    if (tracked) return tracked.id;
     const active = (busFleet.data?.ok ? busFleet.data.data.routes : []).filter(
       (r) => r.positions.length > 0,
     );
-    return active
-      .slice(0, 48)
-      .map((r) => r.routeId)
-      .filter(Boolean)
-      .sort()
-      .join(",");
+    const ids = new Set<string>(active.slice(0, 48).map((r) => r.routeId).filter(Boolean));
+    if (tracked?.id) ids.add(tracked.id);
+    return [...ids].sort().join(",");
   }, [tracked, busFleet.data]);
 
   const busRoutePaths = useSWR<ApiEnvelope<{ paths: Record<string, RouteSegments> }>>(
     shownRouteIds ? `/api/bus-route?routeIds=${shownRouteIds}` : null,
     swrFetcher,
-    { revalidateOnFocus: false, revalidateIfStale: false, dedupingInterval: 12 * 60 * 60_000 },
+    {
+      keepPreviousData: true,
+      revalidateOnFocus: false,
+      revalidateIfStale: false,
+      dedupingInterval: 12 * 60 * 60_000,
+    },
   );
 
+  // 버스 번호를 눌러 경로를 볼 때도 다른 버스를 모두 유지하고, 해당 노선의 최신 스냅샷만 부드럽게 병합한다
   const mapBusPositions = useMemo(() => {
-    if (tracked) {
-      return busPositions.data?.ok ? [busPositions.data.data] : NO_BUSES;
-    }
-    return busFleet.data?.ok ? busFleet.data.data.routes : NO_BUSES;
+    const fleet = busFleet.data?.ok ? busFleet.data.data.routes : NO_BUSES;
+    if (!tracked) return fleet;
+    const fresh =
+      busPositions.data?.ok &&
+      busPositions.data.data.routeId === tracked.id &&
+      busPositions.data.data.positions.length > 0
+        ? busPositions.data.data
+        : null;
+    if (!fresh) return fleet;
+    if (fleet.length === 0) return [fresh];
+    const exists = fleet.some((r) => r.routeId === fresh.routeId);
+    return exists ? fleet.map((r) => (r.routeId === fresh.routeId ? fresh : r)) : [...fleet, fresh];
   }, [tracked, busPositions.data, busFleet.data]);
 
   const showMedicalLayer = mode === "medical" || effectiveLayers.medical;
@@ -1256,30 +1312,25 @@ function DashboardInner({ appKey }: { appKey?: string }) {
     [is3d, effectiveLayers.civic, localCurrency.data],
   );
 
-  const activeFilterCount = useMemo(() => {
-    if (!activeFilter) return undefined;
-    switch (activeFilter) {
-      case "food":
-      case "cafe":
-      case "gov":
-      case "school":
-      case "mart":
-        return mapPlaces.length;
-      case "hospital":
-        return Math.max(mapPlaces.length, medicalMarkers.length + emergencyMarkers.length);
-      case "library":
-        return libraryMarkers.length;
-      case "transit": {
-        const liveBuses = mapBusPositions.reduce((s, r) => s + r.positions.length, 0);
-        return liveBuses > 0 ? liveBuses : mapStops.length;
-      }
-      case "traffic":
-        return trafficSegments.length + mapIncidents.length;
-      case "cctv":
-        return mapCctvs.length;
+  const filterCounts = useMemo<Partial<Record<MapFilterId, number>>>(() => {
+    const byCat: Partial<Record<CategoryKey, number>> = {};
+    for (const p of mapPlaces) {
+      byCat[p.category] = (byCat[p.category] ?? 0) + 1;
     }
+    const liveBuses = mapBusPositions.reduce((s, r) => s + r.positions.length, 0);
+    return {
+      food: byCat.FD6 ?? 0,
+      cafe: byCat.CE7 ?? 0,
+      hospital: Math.max(byCat.HP8 ?? 0, medicalMarkers.length + emergencyMarkers.length),
+      gov: byCat.PO3 ?? 0,
+      school: byCat.SC4 ?? 0,
+      mart: byCat.MT1 ?? 0,
+      library: libraryMarkers.length,
+      transit: liveBuses > 0 ? liveBuses : mapStops.length,
+      traffic: trafficSegments.length + mapIncidents.length,
+      cctv: mapCctvs.length,
+    };
   }, [
-    activeFilter,
     mapPlaces,
     medicalMarkers,
     emergencyMarkers,
@@ -1291,56 +1342,51 @@ function DashboardInner({ appKey }: { appKey?: string }) {
     mapCctvs,
   ]);
 
-  const activeFilterLoading = useMemo(() => {
-    if (!activeFilter) return false;
-    switch (activeFilter) {
-      case "food":
-      case "cafe":
-      case "gov":
-      case "school":
-      case "mart":
-        return places.isLoading;
-      case "hospital":
-        return places.isLoading && medical.isLoading;
-      case "library":
-        return libraries.isLoading;
-      case "transit":
-        return busFleet.isLoading && allBusStops.isLoading;
-      case "traffic":
-        return traffic.isLoading || roads.isLoading;
-      case "cctv":
-        return cctv.isLoading;
-    }
-  }, [
-    activeFilter,
-    places.isLoading,
-    medical.isLoading,
-    libraries.isLoading,
-    busFleet.isLoading,
-    allBusStops.isLoading,
-    traffic.isLoading,
-    roads.isLoading,
-    cctv.isLoading,
-  ]);
+  const filterLoadingMap = useMemo<Partial<Record<MapFilterId, boolean>>>(
+    () => ({
+      food: places.isLoading || places.isValidating,
+      cafe: places.isLoading || places.isValidating,
+      gov: places.isLoading || places.isValidating,
+      school: places.isLoading || places.isValidating,
+      mart: places.isLoading || places.isValidating,
+      hospital: places.isLoading && medical.isLoading,
+      library: libraries.isLoading,
+      transit: busFleet.isLoading && allBusStops.isLoading,
+      traffic: traffic.isLoading || roads.isLoading,
+      cctv: cctv.isLoading,
+    }),
+    [
+      places.isLoading,
+      places.isValidating,
+      medical.isLoading,
+      libraries.isLoading,
+      busFleet.isLoading,
+      allBusStops.isLoading,
+      traffic.isLoading,
+      roads.isLoading,
+      cctv.isLoading,
+    ],
+  );
 
   const toggleLayer3d = useCallback((id: PublicLayerId) => {
     setLayers3d((prev) => ({ ...prev, [id]: !prev[id] }));
   }, []);
 
   /**
-   * 엄격한 단일 선택 필터링 (필터는 항상 하나씩만 작동):
-   * - 다른 카테고리를 누르면 즉시 그 카테고리 하나만 단독 표시
-   * - 이미 켜진 카테고리를 다시 누르면 해제되어 순수 3D 도시 지도를 표시
+   * 10개 카테고리 다중 선택 토글:
+   * 여러 필터를 동시에 켜서 함께 비교하거나, 개별적으로 끌 수 있다.
    */
-  const handleSelectFilter = useCallback((id: MapFilterId) => {
-    setMode(null);
-    setSheetOpen(false);
+  const handleToggleFilter = useCallback((id: MapFilterId) => {
+    setActiveFilters((cur) =>
+      cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id],
+    );
+  }, []);
+
+  const handleClearFilters = useCallback(() => {
+    setActiveFilters([]);
     setSelectedPlaceId(null);
     setMarker(null);
     setTracked(null);
-    setPinned(null);
-    setOnly(null);
-    setActiveFilter((cur) => (cur === id ? null : id));
   }, []);
 
   const handlePickBuilding = useCallback(
@@ -1445,7 +1491,7 @@ function DashboardInner({ appKey }: { appKey?: string }) {
             error={traffic.error}
             onSelectIncident={selectIncident}
             onFocusCorridor={(lat, lng, spanM) => {
-              setActiveFilter("traffic");
+              enableFilter("traffic");
               focus(lat, lng, spanM ?? 1400);
               revealMap();
             }}
@@ -1688,6 +1734,7 @@ function DashboardInner({ appKey }: { appKey?: string }) {
               setSheetOpen(true);
             }}
             onSelectBus={toggleBusTrack}
+            onClearTrack={clearTracked}
             onSelectStop={selectStop}
             onSelectIncident={selectIncident}
             onSelectCctv={selectCctv}
@@ -1737,6 +1784,7 @@ function DashboardInner({ appKey }: { appKey?: string }) {
             onSelectShelter={selectShelter}
             onSelectLibrary={selectLibrary}
             onSelectBus={toggleBusTrack}
+            onClearTrack={clearTracked}
             onSelectStop={selectStop}
             onSelectIncident={selectIncident}
             onMapMoved={setCenter}
@@ -1776,43 +1824,43 @@ function DashboardInner({ appKey }: { appKey?: string }) {
               setPinned(null);
               setActiveDong(null);
               setLayerPanelOpen(false);
-              setActiveFilter("transit");
+              setActiveFilters(["transit"]);
             }}
             onOpenMode={(id) => {
               setLayerPanelOpen(false);
               setMode(id);
               setSheetOpen(true);
               if (id === "transit") {
-                setActiveFilter("transit");
+                enableFilter("transit");
               } else if (id === "medical") {
-                setActiveFilter("hospital");
+                enableFilter("hospital");
               } else if (id === "food") {
-                setActiveFilter("food");
+                enableFilter("food");
               }
             }}
             onSelectPreset={handleSelectPreset}
             onTrackBus={(rid, name) => {
-              setActiveFilter("transit");
+              enableFilter("transit");
               toggleBusTrack(rid, name);
               revealMap();
             }}
             onSelectStop={(st) => {
-              setActiveFilter("transit");
+              enableFilter("transit");
               selectStop(st);
               focus(st.lat, st.lng, 320);
             }}
             onSelectCctv={(c) => {
-              setActiveFilter("cctv");
+              enableFilter("cctv");
               selectCctv(c);
               focus(c.lat, c.lng, 420);
             }}
             onSelectMedical={(p) => {
-              setActiveFilter("hospital");
+              enableFilter("hospital");
               selectMedical(p);
               if (p.lat != null && p.lng != null) focus(p.lat, p.lng, 350);
             }}
             onSelectEmergency={(room) => {
-              setActiveFilter("hospital");
+              enableFilter("hospital");
               selectEmergency(room);
               focus(room.lat, room.lng, 450);
             }}
@@ -1822,7 +1870,7 @@ function DashboardInner({ appKey }: { appKey?: string }) {
               focus(st.lat, st.lng, 350);
             }}
             onSelectLibrary={(lib) => {
-              setActiveFilter("library");
+              enableFilter("library");
               selectLibrary(lib);
               if (lib.lat != null && lib.lng != null) focus(lib.lat, lib.lng, 380);
             }}
@@ -1858,12 +1906,13 @@ function DashboardInner({ appKey }: { appKey?: string }) {
         </div>
       </header>
 
-      {/* 검색창 바로 아래 10개 카테고리 단일 필터 바 (음식점·카페·병원·관공서·학교·마트·도서관·대중교통·교통상황·CCTV) */}
+      {/* 검색창 바로 아래 10개 카테고리 다중 필터 바 */}
       <QuickLayerBar
-        activeFilter={activeFilter}
-        onSelectFilter={handleSelectFilter}
-        activeCount={activeFilterCount}
-        loading={activeFilterLoading}
+        activeFilters={activeFilters}
+        onToggleFilter={handleToggleFilter}
+        onClearFilters={handleClearFilters}
+        counts={filterCounts}
+        loadingMap={filterLoadingMap}
         dong3dOn={effectiveLayers.dong3d}
         dongMetric={dong3dMetric}
         onChangeDongMetric={setDong3dMetric}
@@ -2056,7 +2105,7 @@ function DashboardInner({ appKey }: { appKey?: string }) {
       {is3d && !bottomCard && !sheetOpen && (
         <Map3DLegend
           layers={effectiveLayers}
-          activeFilter={activeFilter}
+          activeFilters={activeFilters}
           dongMetric={dong3dMetric}
           hasTraffic={showTrafficLayer}
         />

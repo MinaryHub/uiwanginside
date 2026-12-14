@@ -407,6 +407,7 @@ export interface KakaoMapProps {
   onSelectShelter?: (s: ShelterItem) => void;
   onSelectLibrary?: (l: LibraryItem) => void;
   onSelectBus?: (routeId: string, routeName: string) => void;
+  onClearTrack?: () => void;
   onSelectStop: (s: BusStop) => void;
   onSelectIncident: (i: Incident) => void;
   onMapMoved: (c: { lat: number; lng: number }) => void;
@@ -455,6 +456,7 @@ export default function KakaoMap({
   onSelectShelter,
   onSelectLibrary,
   onSelectBus,
+  onClearTrack,
   onSelectStop,
   onSelectIncident,
   onMapMoved,
@@ -547,6 +549,7 @@ export default function KakaoMap({
   const selectShelterRef = useRef(onSelectShelter);
   const selectLibraryRef = useRef(onSelectLibrary);
   const selectBusRef = useRef(onSelectBus);
+  const clearTrackRef = useRef(onClearTrack);
   /**
    * 시트가 열려 있는지. deps 에 넣으면 시트를 여닫을 때마다 지도가
    * 다시 맞춰져 제멋대로 움직인다. 범위를 맞추는 순간에만 들여다본다.
@@ -584,6 +587,7 @@ export default function KakaoMap({
     selectShelterRef.current = onSelectShelter;
     selectLibraryRef.current = onSelectLibrary;
     selectBusRef.current = onSelectBus;
+    clearTrackRef.current = onClearTrack;
     sheetRef.current = sheetOpen;
   }, [
     onMapMoved,
@@ -597,6 +601,7 @@ export default function KakaoMap({
     onSelectShelter,
     onSelectLibrary,
     onSelectBus,
+    onClearTrack,
     sheetOpen,
   ]);
 
@@ -630,6 +635,9 @@ export default function KakaoMap({
         };
         // idle 은 드래그·확대·축소·setBounds 를 모두 아우른다
         window.kakao.maps.event.addListener(map, "idle", report);
+        window.kakao.maps.event.addListener(map, "click", () => {
+          clearTrackRef.current?.();
+        });
         report();
         setReady(true);
       })
@@ -1334,7 +1342,8 @@ export default function KakaoMap({
       b: BusPositionsPayload["positions"][number],
     ) => {
       const el = busEl(routeName, b, detailed);
-      el.addEventListener("click", () => {
+      el.addEventListener("click", (ev) => {
+        ev.stopPropagation();
         const entry = live.get(key);
         if (entry) selectBusRef.current?.(entry.routeId, entry.routeName);
       });
