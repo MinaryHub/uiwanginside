@@ -14,7 +14,7 @@ import { CATEGORY_MAP } from "@/lib/uiwang";
 import { UIWANG_BBOX, UIWANG_BOUNDARY } from "@/lib/uiwang-boundary";
 import { DONG_BOUNDARIES } from "@/lib/dong-boundaries";
 import { DONG_POPULATION, density as calcDensity } from "@/lib/population";
-import { dongFor } from "@/lib/geo";
+import { dongFor, isInsideUiwang } from "@/lib/geo";
 import { LEVEL_COLOR, type TrafficSegment } from "@/lib/traffic";
 import {
   bearingDeg,
@@ -1177,9 +1177,11 @@ export default function Map3D(props: Map3DProps) {
           });
 
           // Overture 건축물 데이터 주입 및 의왕 경계 내부 openmaptiles 중복 건물 제거(Z-fighting 차단)
+          let overtureFallbackActive = false;
           overturePromise.then((decoded) => {
             if (cancelled || !map) return;
             if (!decoded) {
+              overtureFallbackActive = true;
               // Overture 데이터를 못 불러온 예외 상황에는 의왕 내부 건물이 비지 않도록 기본 OSM 건물을 불투명으로 복원
               if (map.getLayer("uiwang-buildings-3d")) {
                 map.setFilter("uiwang-buildings-3d", ["!", ["has", "hide_3d"]]);
@@ -2011,9 +2013,37 @@ export default function Map3D(props: Map3DProps) {
             "dong-3d-prism",
           ];
 
+          const isOutsideUiwangBuilding = (
+            f: maplibregl.MapGeoJSONFeature,
+            fallbackLngLat?: { lat: number; lng: number },
+          ): boolean => {
+            if (f.layer.id !== "uiwang-buildings-3d") return false;
+            // 기본 상태에서는 uiwang-buildings-3d 가 의왕 경계 외부 건물만 표시한다
+            if (!overtureFallbackActive) return true;
+            const geom = f.geometry;
+            const ring =
+              geom.type === "Polygon"
+                ? geom.coordinates[0]
+                : geom.type === "MultiPolygon"
+                  ? geom.coordinates[0]?.[0]
+                  : undefined;
+            if (ring && ring.length > 0) {
+              let sumLng = 0;
+              let sumLat = 0;
+              for (const [lng, lat] of ring) {
+                sumLng += lng;
+                sumLat += lat;
+              }
+              return !isInsideUiwang(sumLat / ring.length, sumLng / ring.length);
+            }
+            return fallbackLngLat ? !isInsideUiwang(fallbackLngLat.lat, fallbackLngLat.lng) : true;
+          };
+
           const pickTopFeature = (
             pt: { x: number; y: number },
             padPx: number,
+            ignoreOutsideBuildings = false,
+            lngLat?: { lat: number; lng: number },
           ): maplibregl.MapGeoJSONFeature | undefined => {
             if (!map) return undefined;
             const activePri = priorityLayers.filter((id) => map!.getLayer(id));
@@ -2058,6 +2088,9 @@ export default function Map3D(props: Map3DProps) {
             const activeBld = buildingLayers.filter((id) => map!.getLayer(id));
             if (activeBld.length === 0) return undefined;
             const bldHits = map.queryRenderedFeatures([pt.x, pt.y], { layers: activeBld });
+            if (ignoreOutsideBuildings) {
+              return bldHits.find((f) => !isOutsideUiwangBuilding(f, lngLat));
+            }
             return bldHits[0];
           };
 
@@ -2066,7 +2099,15 @@ export default function Map3D(props: Map3DProps) {
           let lastHoverId: string | number | null = null;
           let lastHoverCheck = 0;
 
-          map.on("mouseout", () => setHoverTip(null));
+          map.on("mouseout", () => {
+            setHoverTip(null);
+            if (lastHoverId !== null) {
+              lastHoverId = null;
+              (map?.getSource("hover-building-src") as GeoJSONSource | undefined)?.setData(
+                emptyFC(),
+              );
+            }
+          });
           map.on("movestart", () => setHoverTip(null));
 
           map.on("mousemove", (e) => {
@@ -2075,7 +2116,7 @@ export default function Map3D(props: Map3DProps) {
             if (nowMs - lastHoverCheck < 50) return;
             lastHoverCheck = nowMs;
 
-            const top = pickTopFeature(e.point, 8);
+            const top = pickTopFeature(e.point, 8, true, e.lngLat);
             map.getCanvas().style.cursor = top ? "pointer" : "";
 
             if (!finePointer) return;
