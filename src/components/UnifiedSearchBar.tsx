@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import useSWR from "swr";
-import Icon, { MODE_ICON, type IconName } from "@/components/Icon";
+import Icon, { type IconName } from "@/components/Icon";
 import Logo from "@/components/Logo";
 import { swrFetcher } from "@/lib/fetcher";
 import { formatDistance } from "@/lib/format";
@@ -10,7 +10,6 @@ import { useDebounced } from "@/lib/useDebounced";
 import { LANDMARKS } from "@/lib/uiwang";
 import type { LandmarkItem } from "@/components/KakaoMap";
 import { DONG_BBOX } from "@/lib/dong-boundaries";
-import { MODES, type ModeId } from "@/lib/modes";
 import { CAMERA_PRESETS, type CameraPreset } from "@/lib/map3d";
 import { UIWANG_BUS_ROUTES } from "@/lib/uiwangTransitData";
 import { pushRecent } from "@/components/SearchOverlay";
@@ -178,7 +177,6 @@ const ROUTE_CAT_LABEL: Record<string, string> = {
  */
 export default function UnifiedSearchBar({
   center,
-  activeMode,
   liveBusRoutes,
   busStops,
   cctvs,
@@ -188,7 +186,6 @@ export default function UnifiedSearchBar({
   libraries,
   shelters,
   onResetHome,
-  onOpenMode,
   onSelectPreset,
   onTrackBus,
   onSelectStop,
@@ -203,7 +200,6 @@ export default function UnifiedSearchBar({
   onPickPlace,
 }: {
   center: { lat: number; lng: number };
-  activeMode: ModeId | null;
   liveBusRoutes: BusPositionsPayload[];
   busStops: BusStop[];
   cctvs: Cctv[];
@@ -213,7 +209,6 @@ export default function UnifiedSearchBar({
   libraries: LibraryItem[];
   shelters: ShelterItem[];
   onResetHome: () => void;
-  onOpenMode: (id: ModeId) => void;
   onSelectPreset: (preset: CameraPreset) => void;
   onTrackBus: (routeId: string, routeName: string) => void;
   onSelectStop: (stop: BusStop) => void;
@@ -612,10 +607,10 @@ export default function UnifiedSearchBar({
   return (
     <div
       ref={wrapRef}
-      className="pointer-events-auto relative min-w-0 flex-1 sm:w-[376px] sm:flex-none sm:shrink-0"
+      className="pointer-events-auto relative min-w-0 flex-1 sm:w-[310px] sm:flex-none sm:shrink-0 md:w-[348px]"
     >
       {/* 메인 통합 검색 바 */}
-      <div className="glass flex h-11 items-center gap-1.5 rounded-[var(--radius-full)] pl-2 pr-1.5 focus-within:ring-2 focus-within:ring-[var(--brand)] sm:h-12">
+      <div className="glass flex h-11 items-center gap-1.5 rounded-[var(--radius-full)] pl-2 pr-2.5 focus-within:ring-2 focus-within:ring-[var(--brand)] sm:h-12">
         <button
           type="button"
           onClick={() => {
@@ -683,33 +678,9 @@ export default function UnifiedSearchBar({
             <Icon name="close" size={14} />
           </button>
         )}
-
-        <button
-          type="button"
-          onClick={() => {
-            if (open && !trimmed) {
-              setOpen(false);
-            } else {
-              setQ("");
-              setCatFilter("all");
-              openPanel();
-            }
-          }}
-          aria-expanded={open}
-          aria-label="전체 정보 메뉴 열기"
-          title="의왕 정보 메뉴 · 지역 이동"
-          className={`press flex h-8 shrink-0 items-center gap-1 rounded-[var(--radius-full)] px-2.5 text-[12px] font-bold transition ${
-            open || activeMode
-              ? "brand-fill"
-              : "bg-[var(--surface-2)] text-[var(--text)] hover:bg-[var(--surface-3)]"
-          }`}
-        >
-          <Icon name="menu" size={14} />
-          <span>메뉴</span>
-        </button>
       </div>
 
-      {/* 통합 검색 결과 / 빠른 탐색 드롭다운 */}
+      {/* 통합 검색 결과 / 빠른 지역 이동 드롭다운 */}
       {open && (
         <div className="glass pop-in thin-scroll absolute inset-x-0 top-[calc(100%+6px)] z-50 max-h-[min(70dvh,500px)] overflow-y-auto overscroll-contain rounded-[var(--radius-xl)] p-2.5">
           {trimmed ? (
@@ -791,45 +762,7 @@ export default function UnifiedSearchBar({
             )
           ) : (
             <div className="space-y-3 p-0.5">
-              {/* 1. 상세 정보 패널 1-탭 열기 */}
-              <div>
-                <p className="mb-1.5 px-1 text-[11px] font-bold text-[var(--text-faint)]">
-                  의왕 정보
-                </p>
-                <div className="grid grid-cols-4 gap-1.5">
-                  {MODES.map((m) => {
-                    const spec = MODE_ICON[m.id];
-                    const on = activeMode === m.id;
-                    return (
-                      <button
-                        key={m.id}
-                        type="button"
-                        onClick={() => {
-                          onOpenMode(m.id);
-                          setOpen(false);
-                        }}
-                        className={`press flex flex-col items-center justify-center gap-1.5 rounded-[var(--radius)] border px-1 py-2.5 text-center transition ${
-                          on
-                            ? "brand-fill"
-                            : "border-transparent bg-[var(--surface-2)]/70 text-[var(--text)] hover:border-[var(--border)] hover:bg-[var(--surface-2)]"
-                        }`}
-                      >
-                        <Icon
-                          name={spec.name}
-                          size={17}
-                          strokeWidth={1.75}
-                          className={on ? "text-current" : "text-[var(--text-muted)]"}
-                        />
-                        <span className="whitespace-nowrap text-[11.5px] font-bold leading-none">
-                          {m.label}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* 2. 주요 지역 1-탭 이동 */}
+              {/* 주요 지역 1-탭 이동 */}
               <div>
                 <p className="mb-1.5 px-1 text-[11px] font-bold text-[var(--text-faint)]">
                   지역 이동

@@ -46,7 +46,7 @@ export default function NoticesPanel({
             href={l.url}
             target="_blank"
             rel="noreferrer noopener"
-            className="press inline-flex min-h-[36px] items-center rounded-full border-2 border-[var(--ink)] bg-[var(--surface-2)] px-3 text-[length:var(--text-2xs)] font-bold shadow-[var(--shadow-sm)]"
+            className="press inline-flex min-h-[32px] items-center rounded-full border border-[var(--border)] bg-[var(--surface-2)]/80 px-3 text-[11.5px] font-bold text-[var(--text)] transition hover:border-[var(--brand)]/45 hover:text-[var(--brand)]"
           >
             {l.label} ↗
           </a>
@@ -59,7 +59,7 @@ export default function NoticesPanel({
         <Unavailable reason={res?.notice} error={error} />
       ) : (
         <>
-          <div className="mb-2.5 flex flex-wrap gap-1">
+          <div className="mb-2.5 flex flex-wrap gap-1.5">
             {(["all", "event", "recruit", "notice"] as const).map((k) => {
               const on = tab === k;
               const label = k === "all" ? `전체 ${items.length}` : KIND_META[k].label;
@@ -69,12 +69,11 @@ export default function NoticesPanel({
                   type="button"
                   aria-pressed={on}
                   onClick={() => setTab(k)}
-                  className={`min-h-[34px] rounded-full border-2 px-2.5 py-0.5 text-[length:var(--text-2xs)] font-bold transition ${
+                  className={`press min-h-[30px] rounded-full border px-2.5 py-0.5 text-[11.5px] font-bold transition ${
                     on
-                      ? "border-[var(--ink)] shadow-[var(--shadow-sm)]"
-                      : "border-transparent text-[var(--text-muted)] hover:bg-[var(--surface-2)]"
+                      ? "brand-fill"
+                      : "border-[var(--border)] bg-[var(--surface-2)]/60 text-[var(--text-muted)] hover:border-[var(--brand)]/40 hover:text-[var(--text)]"
                   }`}
-                  style={on ? { background: "var(--brand-2)", color: "var(--ink)" } : undefined}
                 >
                   {label}
                 </button>

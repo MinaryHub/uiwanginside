@@ -30,7 +30,7 @@ export default function NewsPanel({
             불러오는 중…
           </span>
         ) : (
-          <LiveDot live={d?.source === "naver" && !!res?.ok} />
+          <LiveDot live={!!res?.ok && (d?.items.length ?? 0) > 0} />
         )
       }
     >
@@ -40,7 +40,7 @@ export default function NewsPanel({
         <Unavailable reason={res?.notice} error={error} />
       ) : (
         <>
-          <div className="thin-scroll mb-2.5 flex gap-1.5 overflow-x-auto pb-1">
+          <div className="no-scrollbar mb-2.5 flex gap-1.5 overflow-x-auto pb-1">
             {presets.map((p) => {
               const on = query === p;
               return (
@@ -49,14 +49,11 @@ export default function NewsPanel({
                   type="button"
                   aria-pressed={on}
                   onClick={() => onQueryChange(p)}
-                  className={`min-h-[36px] shrink-0 rounded-full border-2 px-3 py-1 text-[length:var(--text-xs)] font-semibold transition ${
-                    on ? "shadow-[var(--shadow-sm)]" : "hover:bg-[var(--surface-2)]"
-                  }`}
-                  style={
+                  className={`press min-h-[32px] shrink-0 rounded-full border px-3 py-1 text-[12px] font-bold transition ${
                     on
-                      ? { background: "var(--brand-2)", borderColor: "var(--ink)", color: "var(--ink)" }
-                      : { borderColor: "var(--border)", color: "var(--text-muted)" }
-                  }
+                      ? "brand-fill"
+                      : "border-[var(--border)] bg-[var(--surface-2)]/70 text-[var(--text-muted)] hover:border-[var(--brand)]/40 hover:text-[var(--text)]"
+                  }`}
                 >
                   {p}
                 </button>

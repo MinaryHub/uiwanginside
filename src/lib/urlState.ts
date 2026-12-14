@@ -56,7 +56,7 @@ function toQuery(s: UrlState): string {
   if (s.lat.toFixed(4) !== DEFAULT_STATE.lat.toFixed(4)) p.set("lat", s.lat.toFixed(4));
   if (s.lng.toFixed(4) !== DEFAULT_STATE.lng.toFixed(4)) p.set("lng", s.lng.toFixed(4));
   if (s.level !== DEFAULT_STATE.level) p.set("z", String(s.level));
-  if (s.mode) p.set("m", s.mode);
+  if (s.mode && s.mode !== "news") p.set("m", s.mode);
   if (s.dong) p.set("d", s.dong);
   if (s.only) p.set("c", s.only);
   return p.toString();
