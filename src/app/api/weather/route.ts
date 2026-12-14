@@ -99,7 +99,7 @@ export async function GET() {
 
   try {
     const cached = await fetchWithSharedCache<WeatherPayload>({
-      key: "weather",
+      key: "weather:v2",
       ttlMs: 5 * 60_000,
       staleMaxMs: 2 * 3600_000,
       failCooldownMs: 60_000,
@@ -167,6 +167,7 @@ export async function GET() {
                 humidity: parseNum(pick("REH")),
                 rain1h: parseNum(pick("RN1")),
                 windSpeed: parseNum(pick("WSD")),
+                windDir: parseNum(pick("VEC")),
                 precipitation: PTY[pick("PTY") ?? "0"] ?? "없음",
                 sky: forecast[0]?.sky ?? "-",
                 observedAt: Number.isFinite(obsTs) ? new Date(obsTs).toISOString() : nowISO(),

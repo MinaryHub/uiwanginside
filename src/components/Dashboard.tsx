@@ -315,7 +315,7 @@ function DashboardInner({
     value?: number;
     seq: number;
   } | null>(null);
-  const [cameraPose, setCameraPose] = useState({ pitch: 42, bearing: -10, zoom: 12.1 });
+  const [cameraPose, setCameraPose] = useState({ pitch: 42, bearing: -16, zoom: 12.1 });
   const savedStops = useSavedStops();
   const homeDong = useHomeDong();
   const [tracked, setTracked] = useState<{ id: string; name: string } | null>(null);
@@ -496,6 +496,7 @@ function DashboardInner({
     return {
       buildings: layers3d.buildings,
       terrain: layers3d.terrain,
+      weatherFx: layers3d.weatherFx,
       dong3d: dong3dOn,
       transit: activeFilters.includes("transit") || !!busAlert,
       traffic: activeFilters.includes("traffic"),
@@ -1817,6 +1818,7 @@ function DashboardInner({
             lightingMood={lightingMood}
             airGrade={airGrade}
             weatherPrecip={weather.data?.ok ? (weather.data.data.now?.precipitation ?? null) : null}
+            weatherNow={weather.data?.ok ? (weather.data.data.now ?? null) : null}
             cameraPreset={cameraPreset}
             cameraCommand={cameraCommand}
             focusTarget={focusTarget}

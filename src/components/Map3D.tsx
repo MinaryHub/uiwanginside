@@ -72,6 +72,7 @@ import {
 } from "@/lib/busCalibration";
 import type { Cctv } from "@/lib/cctvTypes";
 import type { LandmarkItem } from "@/components/KakaoMap";
+import UiwangWeatherOverlay from "@/components/UiwangWeatherOverlay";
 import type {
   AirGrade,
   BusPositionsPayload,
@@ -86,6 +87,7 @@ import type {
   Place,
   ShelterItem,
   SubwayPayload,
+  WeatherNow,
 } from "@/lib/types";
 
 const OPENFREEMAP_STYLE_URL = "https://tiles.openfreemap.org/styles/liberty";
@@ -544,6 +546,7 @@ export interface Map3DProps {
   lightingMood: LightingMood;
   airGrade: AirGrade | null;
   weatherPrecip: string | null;
+  weatherNow?: WeatherNow | null;
   cameraPreset: { preset: CameraPreset; seq: number } | null;
   cameraCommand: { kind: "pitch" | "resetNorth"; value?: number; seq: number } | null;
   focusTarget: FocusTarget3D | null;
@@ -577,12 +580,20 @@ type CameraPad = { top: number; right: number; bottom: number; left: number };
 /** 뉴스 패널·상단 검색/필터 바를 제외한 가시 영역에 의왕시 경계가 꽉 차도록 여백을 최소화한다 */
 function cityFillPadding(sheetOpen: boolean): CameraPad {
   if (typeof window === "undefined") {
-    return { top: 106, left: sheetOpen ? 372 : 16, right: 20, bottom: 14 };
+    return { top: 40, left: sheetOpen ? 368 : 16, right: 24, bottom: 14 };
+  }
+  if (window.innerWidth >= 1280) {
+    return {
+      top: 38,
+      left: sheetOpen ? 368 : 16,
+      right: 24,
+      bottom: 14,
+    };
   }
   if (window.innerWidth >= 640) {
     return {
-      top: 106,
-      left: sheetOpen ? 372 : 16,
+      top: 76,
+      left: sheetOpen ? 368 : 16,
       right: 20,
       bottom: 14,
     };
@@ -719,6 +730,7 @@ export default function Map3D(props: Map3DProps) {
     lightingMood,
     airGrade,
     weatherPrecip,
+    weatherNow,
     cameraPreset,
     cameraCommand,
     focusTarget,
@@ -727,6 +739,7 @@ export default function Map3D(props: Map3DProps) {
 
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MlMap | null>(null);
+  const [mapInstance, setMapInstance] = useState<MlMap | null>(null);
   const readyRef = useRef(false);
   const ownViewRef = useRef<{ lat: number; lng: number; level: number } | null>(null);
   const solvingCameraRef = useRef(false);
@@ -841,7 +854,7 @@ export default function Map3D(props: Map3DProps) {
           center: [initialCenter.lng, initialCenter.lat],
           zoom: initialZoom,
           pitch: 42,
-          bearing: -10,
+          bearing: -16,
           maxPitch: 64,
           minZoom: 10.2,
           maxZoom: 18.8,
@@ -855,7 +868,7 @@ export default function Map3D(props: Map3DProps) {
             mlMap,
             cityFillPadding(initSheet),
             42,
-            -10,
+            -16,
             solvingCameraRef,
             true,
           );
@@ -2635,6 +2648,7 @@ export default function Map3D(props: Map3DProps) {
 
           mapRef.current = map;
           readyRef.current = true;
+          setMapInstance(map);
           setMapReady(true);
 
           reportBounds();
@@ -2677,6 +2691,7 @@ export default function Map3D(props: Map3DProps) {
       subwaySyncRef.current?.clear();
       map?.remove();
       mapRef.current = null;
+      setMapInstance(null);
     };
   }, []);
 
@@ -3899,7 +3914,7 @@ export default function Map3D(props: Map3DProps) {
         map,
         cityFillPadding(sheetRef.current),
         42,
-        -10,
+        -16,
         solvingCameraRef,
         false,
       );
@@ -4005,6 +4020,12 @@ export default function Map3D(props: Map3DProps) {
         ref={containerRef}
         className="h-full w-full"
         aria-label="의왕시 3D 인터랙티브 지도"
+      />
+      <UiwangWeatherOverlay
+        map={mapInstance}
+        enabled={activeLayers.weatherFx}
+        weather={weatherNow ?? null}
+        resolvedMood={resolveLightingMood(lightingMood)}
       />
       {hoverTip && (
         <div
