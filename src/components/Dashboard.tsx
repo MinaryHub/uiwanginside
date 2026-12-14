@@ -314,7 +314,7 @@ function DashboardInner({
     value?: number;
     seq: number;
   } | null>(null);
-  const [cameraPose, setCameraPose] = useState({ pitch: 54, bearing: -16, zoom: 14.0 });
+  const [cameraPose, setCameraPose] = useState({ pitch: 42, bearing: -10, zoom: 12.1 });
   const savedStops = useSavedStops();
   const homeDong = useHomeDong();
   const [tracked, setTracked] = useState<{ id: string; name: string } | null>(null);
@@ -1925,6 +1925,7 @@ function DashboardInner({
               setActiveDong(null);
               setLayerPanelOpen(false);
               setActiveFilters(["transit"]);
+              setFitBounds({ ...UIWANG_BBOX });
             }}
             onSelectPreset={handleSelectPreset}
             onTrackBus={(rid, name) => {

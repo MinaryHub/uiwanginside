@@ -11,7 +11,7 @@ import type {
 } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import { CATEGORY_MAP } from "@/lib/uiwang";
-import { UIWANG_BOUNDARY } from "@/lib/uiwang-boundary";
+import { UIWANG_BBOX, UIWANG_BOUNDARY } from "@/lib/uiwang-boundary";
 import { DONG_BOUNDARIES } from "@/lib/dong-boundaries";
 import { DONG_POPULATION, density as calcDensity } from "@/lib/population";
 import { dongFor } from "@/lib/geo";
@@ -705,7 +705,23 @@ export default function Map3D(props: Map3DProps) {
         if (cancelled || !containerRef.current) return;
 
         const initSpec = resolveQuality(latestRef.current.quality);
+        const initialCenter = latestRef.current.center;
         const initialZoom = kakaoLevelToZoom(latestRef.current.level);
+        const isCityOverview =
+          !latestRef.current.fitBounds &&
+          Math.abs(initialCenter.lat - 37.358) < 0.002 &&
+          Math.abs(initialCenter.lng - 126.988) < 0.002 &&
+          latestRef.current.level === 9;
+        const isDesktop = window.innerWidth >= 640;
+        const initSheet = latestRef.current.sheetOpen;
+        const initPadding = isDesktop
+          ? { top: 112, left: initSheet ? 384 : 32, right: 56, bottom: 44 }
+          : {
+              top: 138,
+              left: 16,
+              right: 16,
+              bottom: initSheet ? Math.round(window.innerHeight * 0.4) : 48,
+            };
 
         // Next.js Turbopack 번들링 환경에서 MapLibre v6 워커 경로가 깨지지 않도록
         // public/maplibre-gl-worker.mjs 정적 워커 URL 을 명시적으로 지정한다.
@@ -714,12 +730,25 @@ export default function Map3D(props: Map3DProps) {
         const mlMap = new maplibregl.Map({
           container: containerRef.current,
           style,
-          center: [latestRef.current.center.lng, latestRef.current.center.lat],
-          zoom: initialZoom,
-          pitch: 54,
-          bearing: -16,
+          ...(isCityOverview
+            ? {
+                bounds: [
+                  [UIWANG_BBOX.minLng, UIWANG_BBOX.minLat],
+                  [UIWANG_BBOX.maxLng, UIWANG_BBOX.maxLat],
+                ] as [[number, number], [number, number]],
+                fitBoundsOptions: {
+                  padding: initPadding,
+                  maxZoom: 13.0,
+                },
+              }
+            : {
+                center: [initialCenter.lng, initialCenter.lat] as [number, number],
+                zoom: initialZoom,
+              }),
+          pitch: 42,
+          bearing: -10,
           maxPitch: 64,
-          minZoom: 10.5,
+          minZoom: 10.2,
           maxZoom: 18.8,
           pixelRatio: Math.min(window.devicePixelRatio || 1, initSpec.maxPixelRatio),
           localIdeographFontFamily:
@@ -3667,12 +3696,20 @@ export default function Map3D(props: Map3DProps) {
   }, [mapReady, busPositions, busPaths, subway, activeLayers.transit]);
 
   // ── 5. 외부 카메라 이동 명령 동기화 (center / level / fitBounds / focusTarget / preset / angle) ──
-  const viewPadding = () => ({
-    top: 122,
-    left: sheetRef.current && window.innerWidth >= 640 ? 420 : 32,
-    right: 64,
-    bottom: sheetRef.current && window.innerWidth < 640 ? 280 : 120,
-  });
+  const viewPadding = () =>
+    window.innerWidth >= 640
+      ? {
+          top: 112,
+          left: sheetRef.current ? 384 : 32,
+          right: 56,
+          bottom: 44,
+        }
+      : {
+          top: 138,
+          left: 16,
+          right: 16,
+          bottom: sheetRef.current ? Math.round(window.innerHeight * 0.4) : 48,
+        };
 
   useEffect(() => {
     const map = mapRef.current;
@@ -3696,6 +3733,11 @@ export default function Map3D(props: Map3DProps) {
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !readyRef.current || !fitBounds) return;
+    const isFullCity =
+      Math.abs(fitBounds.minLat - UIWANG_BBOX.minLat) < 0.001 &&
+      Math.abs(fitBounds.maxLat - UIWANG_BBOX.maxLat) < 0.001 &&
+      Math.abs(fitBounds.minLng - UIWANG_BBOX.minLng) < 0.001 &&
+      Math.abs(fitBounds.maxLng - UIWANG_BBOX.maxLng) < 0.001;
     map.fitBounds(
       [
         [fitBounds.minLng, fitBounds.minLat],
@@ -3703,7 +3745,8 @@ export default function Map3D(props: Map3DProps) {
       ],
       {
         padding: viewPadding(),
-        maxZoom: 16.4,
+        maxZoom: isFullCity ? 13.0 : 16.4,
+        ...(isFullCity ? { pitch: 42, bearing: -10 } : {}),
         duration: 650,
       },
     );
@@ -3739,6 +3782,23 @@ export default function Map3D(props: Map3DProps) {
     const map = mapRef.current;
     if (!map || !readyRef.current || !cameraPreset) return;
     const { preset } = cameraPreset;
+    if (preset.id === "city") {
+      map.fitBounds(
+        [
+          [UIWANG_BBOX.minLng, UIWANG_BBOX.minLat],
+          [UIWANG_BBOX.maxLng, UIWANG_BBOX.maxLat],
+        ],
+        {
+          padding: viewPadding(),
+          pitch: preset.pitch,
+          bearing: preset.bearing,
+          maxZoom: 13.0,
+          duration: 1050,
+          essential: true,
+        },
+      );
+      return;
+    }
     map.flyTo({
       center: [preset.lng, preset.lat],
       zoom: preset.zoom,
