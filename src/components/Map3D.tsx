@@ -580,12 +580,20 @@ type CameraPad = { top: number; right: number; bottom: number; left: number };
 /** 뉴스 패널·상단 검색/필터 바를 제외한 가시 영역에 의왕시 경계가 꽉 차도록 여백을 최소화한다 */
 function cityFillPadding(sheetOpen: boolean): CameraPad {
   if (typeof window === "undefined") {
-    return { top: 106, left: sheetOpen ? 372 : 16, right: 20, bottom: 14 };
+    return { top: 40, left: sheetOpen ? 368 : 16, right: 24, bottom: 14 };
+  }
+  if (window.innerWidth >= 1280) {
+    return {
+      top: 38,
+      left: sheetOpen ? 368 : 16,
+      right: 24,
+      bottom: 14,
+    };
   }
   if (window.innerWidth >= 640) {
     return {
-      top: 106,
-      left: sheetOpen ? 372 : 16,
+      top: 76,
+      left: sheetOpen ? 368 : 16,
       right: 20,
       bottom: 14,
     };
@@ -846,7 +854,7 @@ export default function Map3D(props: Map3DProps) {
           center: [initialCenter.lng, initialCenter.lat],
           zoom: initialZoom,
           pitch: 42,
-          bearing: -10,
+          bearing: -16,
           maxPitch: 64,
           minZoom: 10.2,
           maxZoom: 18.8,
@@ -860,7 +868,7 @@ export default function Map3D(props: Map3DProps) {
             mlMap,
             cityFillPadding(initSheet),
             42,
-            -10,
+            -16,
             solvingCameraRef,
             true,
           );
@@ -3906,7 +3914,7 @@ export default function Map3D(props: Map3DProps) {
         map,
         cityFillPadding(sheetRef.current),
         42,
-        -10,
+        -16,
         solvingCameraRef,
         false,
       );

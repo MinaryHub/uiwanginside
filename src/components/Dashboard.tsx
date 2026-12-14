@@ -315,7 +315,7 @@ function DashboardInner({
     value?: number;
     seq: number;
   } | null>(null);
-  const [cameraPose, setCameraPose] = useState({ pitch: 42, bearing: -10, zoom: 12.1 });
+  const [cameraPose, setCameraPose] = useState({ pitch: 42, bearing: -16, zoom: 12.1 });
   const savedStops = useSavedStops();
   const homeDong = useHomeDong();
   const [tracked, setTracked] = useState<{ id: string; name: string } | null>(null);

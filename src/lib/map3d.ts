@@ -473,7 +473,7 @@ export const CAMERA_PRESETS: CameraPreset[] = [
     lng: 126.988,
     zoom: 12.1,
     pitch: 42,
-    bearing: -10,
+    bearing: -16,
   },
   {
     id: "baegun",
