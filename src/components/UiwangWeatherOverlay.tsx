@@ -3,6 +3,7 @@
 import { useEffect, useRef } from "react";
 import type { Map as MlMap } from "maplibre-gl";
 import { UIWANG_BBOX, UIWANG_BOUNDARY } from "@/lib/uiwang-boundary";
+import { beaufortFromMps } from "@/lib/wind";
 import type { ResolvedMood } from "@/lib/map3d";
 import type { WeatherNow } from "@/lib/types";
 
@@ -27,6 +28,17 @@ interface DropUnit {
   radius: number;
   phase: number;
   kind: "rain" | "snow";
+}
+
+interface WindStreamUnit {
+  lat: number;
+  lng: number;
+  age: number;
+  maxAge: number;
+  speedMul: number;
+  lenMul: number;
+  phase: number;
+  withArrow: boolean;
 }
 
 const PAD_LAT = 0.022;
@@ -88,6 +100,27 @@ function buildDrops(): DropUnit[] {
       radius: 1.4 + rand() * 2.1,
       phase: rand() * Math.PI * 2,
       kind: i % 2 === 0 ? "rain" : "snow",
+    });
+  }
+  return out;
+}
+
+function buildWindStreams(): WindStreamUnit[] {
+  const rand = seededRandom(420261215);
+  const out: WindStreamUnit[] = [];
+  const latSpan = UIWANG_BBOX.maxLat - UIWANG_BBOX.minLat + 0.012;
+  const lngSpan = UIWANG_BBOX.maxLng - UIWANG_BBOX.minLng + 0.014;
+  for (let i = 0; i < 76; i++) {
+    const maxAge = 2.6 + rand() * 2.4;
+    out.push({
+      lat: UIWANG_BBOX.minLat - 0.006 + rand() * latSpan,
+      lng: UIWANG_BBOX.minLng - 0.007 + rand() * lngSpan,
+      age: rand() * maxAge,
+      maxAge,
+      speedMul: 0.8 + rand() * 0.45,
+      lenMul: 0.75 + rand() * 0.65,
+      phase: rand() * Math.PI * 2,
+      withArrow: i % 3 === 0,
     });
   }
   return out;
@@ -250,6 +283,7 @@ export default function UiwangWeatherOverlay({
 
     const clouds = buildClouds();
     const drops = buildDrops();
+    const windStreams = buildWindStreams();
     let spriteBank: SpriteBank | null = null;
     let rafId: number | null = null;
     let lastTs = performance.now();
@@ -456,6 +490,125 @@ export default function UiwangWeatherOverlay({
         }
         ctx.globalAlpha = Math.min(0.88, cloudAlphaBase * c.alphaMul);
         ctx.drawImage(sprites.clouds[c.variant], drawX, drawY, cw, ch);
+      }
+
+      // 4-B) 의왕시 전용 실시간 풍향(VEC)·풍속(WSD) 유선(스트림라인) 흐름 시각화
+      {
+        const bf = beaufortFromMps(rawWind);
+        const wSpeedClamped = Math.max(0.4, Math.min(18, rawWind));
+        // 풍속에 따라 활성 스트림 수(38~76), 유선 길이, 흐름 속도를 직관적으로 스케일
+        const activeStreams = Math.min(
+          windStreams.length,
+          Math.round(38 + Math.min(1, wSpeedClamped / 8) * 38),
+        );
+        const cos37 = Math.cos((37.35 * Math.PI) / 180);
+        const dirLat = Math.cos(windToRad);
+        const dirLng = Math.sin(windToRad) / cos37;
+        // 풍속(m/s)에 비례하는 유선 이동 속도 (deg/sec)
+        const streamDegPerSec = 0.00115 + wSpeedClamped * 0.00058;
+        // 풍속에 비례하는 유선 꼬리 길이 (deg)
+        const baseTailDeg = 0.0024 + Math.min(12, wSpeedClamped) * 0.00044;
+        const windZoomFade =
+          zoom <= 13.5 ? 1 : zoom >= 17.0 ? 0.35 : 1 - ((zoom - 13.5) / 3.5) * 0.65;
+        const [wr, wg, wb] =
+          mood === "night"
+            ? [
+                Math.min(255, Math.round(bf.rgb[0] * 0.65 + 95)),
+                Math.min(255, Math.round(bf.rgb[1] * 0.65 + 95)),
+                Math.min(255, Math.round(bf.rgb[2] * 0.65 + 95)),
+              ]
+            : bf.rgb;
+        const latMinW = UIWANG_BBOX.minLat - 0.006;
+        const latMaxW = UIWANG_BBOX.maxLat + 0.006;
+        const lngMinW = UIWANG_BBOX.minLng - 0.007;
+        const lngMaxW = UIWANG_BBOX.maxLng + 0.007;
+        const latSpanW = latMaxW - latMinW;
+        const lngSpanW = lngMaxW - lngMinW;
+        const windAlphaMax =
+          (mood === "night" ? 0.68 : 0.72) *
+          (0.72 + Math.min(1, wSpeedClamped / 6) * 0.28) *
+          windZoomFade;
+
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+
+        for (let i = 0; i < activeStreams; i++) {
+          const s = windStreams[i];
+          if (stepMotion) {
+            s.age += dt;
+            s.lat += dirLat * streamDegPerSec * s.speedMul * dt;
+            s.lng += dirLng * streamDegPerSec * s.speedMul * dt;
+            if (s.age >= s.maxAge) {
+              s.age -= s.maxAge;
+            }
+            if (s.lat > latMaxW) s.lat -= latSpanW;
+            else if (s.lat < latMinW) s.lat += latSpanW;
+            if (s.lng > lngMaxW) s.lng -= lngSpanW;
+            else if (s.lng < lngMinW) s.lng += lngSpanW;
+          }
+
+          // 수명 페이드 인/아웃 (갑작스런 점멸 방지)
+          const life = s.age / s.maxAge;
+          const fade = life < 0.18 ? life / 0.18 : life > 0.78 ? (1 - life) / 0.22 : 1;
+          const alpha = Math.max(0, windAlphaMax * fade);
+          if (alpha < 0.03) continue;
+
+          const tailDeg = baseTailDeg * s.lenMul;
+          const headPt = map.project([s.lng, s.lat]);
+          const tailPt = map.project([s.lng - dirLng * tailDeg, s.lat - dirLat * tailDeg]);
+
+          const dx = headPt.x - tailPt.x;
+          const dy = headPt.y - tailPt.y;
+          const pxLen = Math.hypot(dx, dy);
+          if (pxLen < 8 || pxLen > 240) continue;
+          if (
+            Math.max(headPt.x, tailPt.x) < -20 ||
+            Math.min(headPt.x, tailPt.x) > cssW + 20 ||
+            Math.max(headPt.y, tailPt.y) < -20 ||
+            Math.min(headPt.y, tailPt.y) > cssH + 20
+          ) {
+            continue;
+          }
+
+          // 부드러운 층류 곡선 (수직 방향 미세 흔들림)
+          const nx = -dy / pxLen;
+          const ny = dx / pxLen;
+          const bend = Math.sin(elapsedTotal * 1.4 + s.phase) * Math.min(7, pxLen * 0.14);
+          const midX = (tailPt.x + headPt.x) * 0.5 + nx * bend;
+          const midY = (tailPt.y + headPt.y) * 0.5 + ny * bend;
+
+          const grad = ctx.createLinearGradient(tailPt.x, tailPt.y, headPt.x, headPt.y);
+          grad.addColorStop(0, `rgba(${wr},${wg},${wb},0)`);
+          grad.addColorStop(0.55, `rgba(${wr},${wg},${wb},${(alpha * 0.72).toFixed(3)})`);
+          grad.addColorStop(1, `rgba(${wr},${wg},${wb},${alpha.toFixed(3)})`);
+
+          ctx.globalAlpha = 1;
+          ctx.strokeStyle = grad;
+          ctx.lineWidth = wSpeedClamped >= 7 ? 2.4 : 1.9;
+          ctx.beginPath();
+          ctx.moveTo(tailPt.x, tailPt.y);
+          ctx.quadraticCurveTo(midX, midY, headPt.x, headPt.y);
+          ctx.stroke();
+
+          // 주요 스트림 선두에 심플한 풍향 화살촉 표시
+          if (s.withArrow && pxLen >= 18) {
+            const ang = Math.atan2(headPt.y - midY, headPt.x - midX);
+            const aLen = Math.min(6.8, Math.max(4.5, pxLen * 0.18));
+            ctx.strokeStyle = `rgba(${wr},${wg},${wb},${Math.min(0.95, alpha * 1.18).toFixed(3)})`;
+            ctx.lineWidth = wSpeedClamped >= 7 ? 2.1 : 1.65;
+            ctx.beginPath();
+            ctx.moveTo(
+              headPt.x - Math.cos(ang - 0.52) * aLen,
+              headPt.y - Math.sin(ang - 0.52) * aLen,
+            );
+            ctx.lineTo(headPt.x, headPt.y);
+            ctx.lineTo(
+              headPt.x - Math.cos(ang + 0.52) * aLen,
+              headPt.y - Math.sin(ang + 0.52) * aLen,
+            );
+            ctx.stroke();
+          }
+        }
       }
 
       // 5) 의왕시 전용 비·눈·진눈깨비 파티클

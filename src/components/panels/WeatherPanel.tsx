@@ -2,6 +2,7 @@
 
 import { Section, Skeleton, LiveDot, Unavailable, hhmm } from "@/components/ui";
 import { weatherIcon } from "@/lib/format";
+import { beaufortFromMps, windCardinal16Ko, windFlowToDeg } from "@/lib/wind";
 import type { WeatherPayload, ApiEnvelope } from "@/lib/types";
 
 export default function WeatherPanel({
@@ -15,6 +16,11 @@ export default function WeatherPanel({
 }) {
   const d = res?.data;
   const alerts = d?.alerts ?? [];
+  const windInfo = beaufortFromMps(d?.now?.windSpeed);
+  const windFlowDeg = windFlowToDeg(d?.now?.windDir);
+  const windDirKo = windCardinal16Ko(d?.now?.windDir);
+  const windKmh =
+    typeof d?.now?.windSpeed === "number" ? Math.round(d.now.windSpeed * 3.6) : null;
 
   return (
     <Section title="날씨" right={<LiveDot live={d?.source === "kma" && !!d?.now} />}>
@@ -61,24 +67,89 @@ export default function WeatherPanel({
           )}
 
           {d.now && (
-            <div className="mb-3 flex items-center gap-3">
-              <span aria-hidden className="text-4xl leading-none">
-                {weatherIcon(d.now.sky, d.now.precipitation)}
-              </span>
-              <div className="flex-1">
-                <div className="flex items-baseline gap-1.5">
-                  <span className="tnum text-3xl font-bold tracking-tight">
-                    {d.now.temp ?? "-"}
-                  </span>
-                  <span className="text-lg text-[var(--text-muted)]">°C</span>
-                  <span className="ml-1 text-[length:var(--text-xs)] text-[var(--text-muted)]">
-                    {d.now.precipitation !== "없음" ? d.now.precipitation : d.now.sky}
-                  </span>
+            <div className="mb-3 space-y-2.5">
+              <div className="flex items-center gap-3">
+                <span aria-hidden className="text-4xl leading-none">
+                  {weatherIcon(d.now.sky, d.now.precipitation)}
+                </span>
+                <div className="flex-1">
+                  <div className="flex items-baseline gap-1.5">
+                    <span className="tnum text-3xl font-bold tracking-tight">
+                      {d.now.temp ?? "-"}
+                    </span>
+                    <span className="text-lg text-[var(--text-muted)]">°C</span>
+                    <span className="ml-1 text-[length:var(--text-xs)] text-[var(--text-muted)]">
+                      {d.now.precipitation !== "없음" ? d.now.precipitation : d.now.sky}
+                    </span>
+                  </div>
+                  <div className="mt-0.5 flex flex-wrap gap-3 text-[length:var(--text-xs)] text-[var(--text-muted)]">
+                    <span>습도 {d.now.humidity ?? "-"}%</span>
+                    <span>강수 {d.now.rain1h ?? 0}mm</span>
+                  </div>
                 </div>
-                <div className="mt-0.5 flex flex-wrap gap-3 text-[length:var(--text-xs)] text-[var(--text-muted)]">
-                  <span>습도 {d.now.humidity ?? "-"}%</span>
-                  <span>바람 {d.now.windSpeed ?? "-"}m/s</span>
-                  <span>강수 {d.now.rain1h ?? 0}mm</span>
+              </div>
+
+              {/* 실시간 풍향·풍속 컴퍼스 시각화 카드 */}
+              <div className="flex items-center gap-3 rounded-[var(--radius)] border border-[var(--line)] bg-[var(--surface-2)] px-3 py-2">
+                <div className="relative h-12 w-12 shrink-0">
+                  <svg viewBox="0 0 48 48" className="h-full w-full" aria-hidden="true">
+                    <circle
+                      cx="24"
+                      cy="24"
+                      r="20"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeOpacity="0.16"
+                      strokeWidth="1.5"
+                    />
+                    <circle
+                      cx="24"
+                      cy="24"
+                      r="20"
+                      fill="none"
+                      stroke={windInfo.color}
+                      strokeOpacity="0.55"
+                      strokeWidth="2"
+                      strokeDasharray="4 4"
+                    />
+                    <text x="24" y="10" textAnchor="middle" fontSize="6.5" fontWeight="800" fill="currentColor" opacity="0.55">N</text>
+                    <text x="40" y="26.5" textAnchor="middle" fontSize="6" fontWeight="700" fill="currentColor" opacity="0.4">E</text>
+                    <text x="24" y="42.5" textAnchor="middle" fontSize="6" fontWeight="700" fill="currentColor" opacity="0.4">S</text>
+                    <text x="8" y="26.5" textAnchor="middle" fontSize="6" fontWeight="700" fill="currentColor" opacity="0.4">W</text>
+                    <g transform={`rotate(${windFlowDeg} 24 24)`}>
+                      <line
+                        x1="24"
+                        y1="34"
+                        x2="24"
+                        y2="14"
+                        stroke={windInfo.color}
+                        strokeWidth="2.4"
+                        strokeLinecap="round"
+                      />
+                      <path
+                        d="M24 10.5L28.8 18.8L24 16.5L19.2 18.8L24 10.5Z"
+                        fill={windInfo.color}
+                      />
+                    </g>
+                  </svg>
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[13px] font-extrabold text-[var(--text)]">
+                      {windDirKo}
+                    </span>
+                    <span
+                      className="rounded-full px-1.5 py-0.5 text-[10px] font-extrabold text-white"
+                      style={{ background: windInfo.color }}
+                    >
+                      {windInfo.label}
+                    </span>
+                  </div>
+                  <p className="tnum mt-0.5 text-[11.5px] font-semibold text-[var(--text-muted)]">
+                    풍속 {d.now.windSpeed ?? "-"} m/s
+                    {windKmh != null ? ` (${windKmh} km/h)` : ""}
+                    {d.now.windDir != null ? ` · ${Math.round(d.now.windDir)}°` : ""}
+                  </p>
                 </div>
               </div>
             </div>

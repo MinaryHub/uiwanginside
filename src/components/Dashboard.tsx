@@ -31,11 +31,14 @@ import {
 } from "@/lib/traffic";
 import { FACTORY_SUMMARY, industryGroup, summarizeFactories } from "@/lib/factories";
 import { formatDistance } from "@/lib/format";
+import { windCardinal16Ko } from "@/lib/wind";
 import type { Cctv, CctvPayload } from "@/lib/cctvTypes";
 import { timeAgo } from "@/components/ui";
 import type { LandmarkItem } from "@/components/KakaoMap";
 import type {
   ApiEnvelope,
+  Aircraft,
+  FlightsPayload,
   Place,
   BusStop,
   Incident,
@@ -382,6 +385,7 @@ function DashboardInner({
     | { kind: "library"; library: LibraryItem }
     | { kind: "currency"; merchant: LocalCurrencyMerchant }
     | { kind: "building"; building: PickedBuilding }
+    | { kind: "aircraft"; aircraft: Aircraft }
     | null
   >(null);
   const [activeDong, setActiveDong] = useState<string | null>(initial.dong);
@@ -587,6 +591,7 @@ function DashboardInner({
       buildings: layers3d.buildings,
       terrain: layers3d.terrain,
       weatherFx: layers3d.weatherFx,
+      flights: layers3d.flights,
       dong3d: dong3dOn,
       transit: activeFilters.includes("transit") || !!busAlert,
       traffic: activeFilters.includes("traffic"),
@@ -904,13 +909,31 @@ function DashboardInner({
     },
   );
 
-  // 모바일 화면 잠금 해제·백그라운드 탭 복귀 시 다음 폴링 타이머를 기다리지 않고 버스·1호선을 즉시 재동기화한다
+  // 의왕시 관내 상공 통과·진입 실시간 항공기 (ADS-B, 10초 주기 동기화)
+  const flights = useSWR<ApiEnvelope<FlightsPayload>>(
+    is3d && effectiveLayers.flights ? "/api/flights" : null,
+    swrFetcher,
+    {
+      ...LIVE_TRANSIT_SWR,
+      refreshInterval: 10_000,
+      focusThrottleInterval: 8_000,
+      dedupingInterval: 6_000,
+    },
+  );
+  const liveAircraft = useMemo(
+    () => (flights.data?.ok ? flights.data.data.aircraft : []),
+    [flights.data],
+  );
+
+  // 모바일 화면 잠금 해제·백그라운드 탭 복귀 시 다음 폴링 타이머를 기다리지 않고 버스·1호선·항공기를 즉시 재동기화한다
   const busMutateRef = useRef(busFleet.mutate);
   const subwayMutateRef = useRef(subway.mutate);
+  const flightsMutateRef = useRef(flights.mutate);
   useEffect(() => {
     busMutateRef.current = busFleet.mutate;
     subwayMutateRef.current = subway.mutate;
-  }, [busFleet.mutate, subway.mutate]);
+    flightsMutateRef.current = flights.mutate;
+  }, [busFleet.mutate, subway.mutate, flights.mutate]);
   useEffect(() => {
     let hiddenAt = 0;
     const onVisibility = () => {
@@ -922,6 +945,7 @@ function DashboardInner({
         hiddenAt = 0;
         void busMutateRef.current();
         void subwayMutateRef.current();
+        void flightsMutateRef.current();
       }
     };
     document.addEventListener("visibilitychange", onVisibility);
@@ -1280,6 +1304,28 @@ function DashboardInner({
     },
     [focus, revealMap],
   );
+
+  const selectAircraft = useCallback(
+    (a: Aircraft) => {
+      setSelectedPlaceId(null);
+      setMarker((cur) => {
+        if (cur?.kind === "aircraft" && cur.aircraft.icao === a.icao) return null;
+        focus(a.lat, a.lng, 1600);
+        revealMap();
+        return { kind: "aircraft", aircraft: a };
+      });
+    },
+    [focus, revealMap],
+  );
+
+  const focusClosestFlight = useCallback(() => {
+    const first = liveAircraft[0];
+    if (!first) return;
+    setSelectedPlaceId(null);
+    setMarker({ kind: "aircraft", aircraft: first });
+    focus(first.lat, first.lng, 2800);
+    revealMap();
+  }, [liveAircraft, focus, revealMap]);
 
   const focusSavedStop = useCallback(
     (st: SavedStop) => {
@@ -1940,8 +1986,10 @@ function DashboardInner({
       weather={weather.data}
       air={air.data}
       traffic={traffic.data}
+      flights={flights.data}
       openTab={openTab}
       onOpenInfo={openFromSummary}
+      onFocusFlight={focusClosestFlight}
     />
   );
 
@@ -1990,6 +2038,7 @@ function DashboardInner({
             airGrade={airGrade}
             weatherPrecip={weather.data?.ok ? (weather.data.data.now?.precipitation ?? null) : null}
             weatherNow={weather.data?.ok ? (weather.data.data.now ?? null) : null}
+            aircraft={liveAircraft}
             cameraPreset={cameraPreset}
             cameraCommand={cameraCommand}
             focusTarget={focusTarget}
@@ -2009,6 +2058,7 @@ function DashboardInner({
               setSheetOpen(true);
             }}
             onSelectBus={toggleBusTrack}
+            onSelectAircraft={selectAircraft}
             onClearTrack={clearTracked}
             onSelectStop={selectStop}
             onSelectIncident={selectIncident}
@@ -2860,6 +2910,70 @@ function DashboardInner({
           onClose={() => setMarker(null)}
         />
       )}
+
+      {marker?.kind === "aircraft" && (() => {
+        const a = liveAircraft.find((x) => x.icao === marker.aircraft.icao) ?? marker.aircraft;
+        const dirKo = windCardinal16Ko(a.heading).replace(/풍$/, "");
+        const vLabel =
+          a.verticalStatus === "climbing"
+            ? `상승 +${Math.abs(a.verticalRateFpm).toLocaleString("ko-KR")} ft/m`
+            : a.verticalStatus === "descending"
+              ? `하강 -${Math.abs(a.verticalRateFpm).toLocaleString("ko-KR")} ft/m`
+              : "수평 순항";
+        return (
+          <MapCard
+            key={a.icao}
+            accent={a.inUiwang ? "#0284c7" : "#0891b2"}
+            title={`${a.airline} · ${a.callsign}`}
+            subtitle={`${a.aircraftLabel}${a.registration ? ` · 등록 ${a.registration}` : ""}`}
+            headerExtra={
+              <span
+                className="rounded-full px-2 py-0.5 text-[10.5px] font-extrabold text-white"
+                style={{ background: a.inUiwang ? "#0284c7" : "#0891b2" }}
+              >
+                {a.inUiwang ? "의왕 상공 통과 중" : "의왕 상공 진입 항로"}
+              </span>
+            }
+            onClose={() => setMarker(null)}
+          >
+            <div className="grid grid-cols-3 gap-2 rounded-[var(--radius)] bg-[var(--surface-2)] p-2.5 text-center">
+              <div>
+                <p className="text-[10.5px] font-semibold text-[var(--text-muted)]">고도</p>
+                <p className="tnum text-[14px] font-extrabold text-[var(--text)]">
+                  {a.altM.toLocaleString("ko-KR")}m
+                </p>
+                <p className="tnum text-[10px] text-[var(--text-muted)]">
+                  {a.altFt.toLocaleString("ko-KR")} ft
+                </p>
+              </div>
+              <div>
+                <p className="text-[10.5px] font-semibold text-[var(--text-muted)]">속도</p>
+                <p className="tnum text-[14px] font-extrabold text-[var(--text)]">
+                  {a.speedKmh} km/h
+                </p>
+                <p className="tnum text-[10px] text-[var(--text-muted)]">{a.speedKt} kt</p>
+              </div>
+              <div>
+                <p className="text-[10.5px] font-semibold text-[var(--text-muted)]">비행 방향</p>
+                <p className="tnum text-[14px] font-extrabold text-[var(--text)]">
+                  {Math.round(a.heading)}°
+                </p>
+                <p className="text-[10px] text-[var(--text-muted)]">{dirKo} 방면</p>
+              </div>
+            </div>
+            <div className="mt-2 flex items-center justify-between text-[11.5px] font-semibold text-[var(--text-muted)]">
+              <span>{vLabel}</span>
+              <span>
+                {a.inUiwang
+                  ? "의왕시 관내 상공 비행 중"
+                  : a.etaToUiwangSec != null
+                    ? `약 ${a.etaToUiwangSec}초 내 상공 진입 예상`
+                    : "의왕 상공 인접"}
+              </span>
+            </div>
+          </MapCard>
+        );
+      })()}
 
       {selectedPlace && (
         <PlaceDetailCard

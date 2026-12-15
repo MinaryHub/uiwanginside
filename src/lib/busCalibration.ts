@@ -60,12 +60,12 @@ export function maxForwardDistanceM(
 ): number {
   const hasGap = typeof stopGapM === "number" && Number.isFinite(stopGapM) && stopGapM >= 35;
   if (category === "express" || category === "airport") {
-    return hasGap ? Math.max(45, Math.min(2_400, stopGapM * 0.9)) : 600;
+    return hasGap ? Math.max(45, Math.min(2_400, stopGapM * 0.95)) : 650;
   }
   if (category === "village") {
-    return hasGap ? Math.max(30, Math.min(550, stopGapM * 0.86)) : 240;
+    return hasGap ? Math.max(30, Math.min(600, stopGapM * 0.94)) : 280;
   }
-  return hasGap ? Math.max(35, Math.min(950, stopGapM * 0.88)) : 360;
+  return hasGap ? Math.max(35, Math.min(1_050, stopGapM * 0.95)) : 400;
 }
 
 /** GBIS 수집·전송 기본 지연 추정치 (초) */
@@ -196,6 +196,9 @@ export function sampleTrafficSpeedFactor(
 /**
  * 상류 관측 시각 이후 현재 시각(`nowWallMs`)까지 버스가 실제 도로를 따라
  * 전진했을 것으로 추정되는 거리(m)를 계산한다.
+ *
+ * `minForwardM`을 전달하면 동일 정류소 폴링(stallCount 증가) 시 목표 앵커가
+ * 이미 주행한 위치 뒤로 되감겨 급정지(멈춤)하는 현상을 구조적으로 방지한다.
  */
 export function estimateForwardDistanceM(params: {
   observedAtMs: number;
@@ -206,6 +209,7 @@ export function estimateForwardDistanceM(params: {
   stopGapM?: number | null;
   stallCount?: number;
   trafficFactor?: number;
+  minForwardM?: number;
 }): number {
   const {
     observedAtMs,
@@ -216,24 +220,26 @@ export function estimateForwardDistanceM(params: {
     stopGapM,
     stallCount = 0,
     trafficFactor = 1,
+    minForwardM = 0,
   } = params;
-  const rawAgeSec = Math.max(0, Math.min(115, (nowWallMs - observedAtMs) / 1000));
+  const rawAgeSec = Math.max(0, Math.min(130, (nowWallMs - observedAtMs) / 1000));
   const totalAgeSec = rawAgeSec + upstreamLagSec(stateCd);
-  // 정류소 도착(stateCd=1) 직후 약 8.5초 승하차 정차 반영
-  const runSec = stateCd === 1 ? Math.max(0, totalAgeSec - 8.5) : totalAgeSec;
-  if (runSec <= 0.4) return 0;
+  // 정류소 도착(stateCd=1) 직후 약 6.5초 승하차 정차 반영
+  const runSec = stateCd === 1 ? Math.max(0, totalAgeSec - 6.5) : totalAgeSec;
+  if (runSec <= 0.4) return Math.max(0, minForwardM);
 
-  // 같은 정류소에서 여러 번 연속 머무르면 정체/회차 대기로 판단해 전진 속도를 낮춤
-  const stallDecay = stallCount <= 0 ? 1 : Math.max(0.32, Math.pow(0.68, stallCount));
+  // 같은 정류소에서 여러 번 연속 머무르면 향후 전진 속도만 완만히 낮추고, 이미 도달한 위치는 되감지 않는다
+  const stallDecay = stallCount <= 0 ? 1 : Math.max(0.45, Math.pow(0.78, stallCount));
   const effSpeed = Math.min(
     maxPhysicalSpeedMps(category) * 0.92,
-    speedMps * stallDecay * Math.max(0.32, Math.min(1.2, trafficFactor)),
+    speedMps * stallDecay * Math.max(0.35, Math.min(1.2, trafficFactor)),
   );
   const rawForward = effSpeed * runSec;
   const maxForwardM = maxForwardDistanceM(stopGapM, category);
 
   // 초반에는 실속도 그대로(v * t) 선형 전진하고, 다음 정류소 직전(maxForwardM)에서 매끈하게 감속 수렴
-  return maxForwardM * (1 - Math.exp(-rawForward / maxForwardM));
+  const computed = maxForwardM * (1 - Math.exp(-rawForward / maxForwardM));
+  return Math.min(maxForwardM, Math.max(minForwardM, computed));
 }
 
 /**
@@ -252,12 +258,14 @@ export function computeCalibratedBusPos(params: {
   stopGapM?: number | null;
   stallCount?: number;
   trafficFactor?: number;
+  minForwardM?: number;
 }): {
   pos: LatLng;
   heading: number;
   anchor: PathAnchor;
   forwardM: number;
   saturated: boolean;
+  reachedEnd: boolean;
 } {
   const forwardM = estimateForwardDistanceM({
     observedAtMs: params.observedAtMs,
@@ -268,6 +276,7 @@ export function computeCalibratedBusPos(params: {
     stopGapM: params.stopGapM,
     stallCount: params.stallCount,
     trafficFactor: params.trafficFactor,
+    minForwardM: params.minForwardM,
   });
 
   const maxCap = maxForwardDistanceM(params.stopGapM, params.category);
@@ -279,6 +288,7 @@ export function computeCalibratedBusPos(params: {
       anchor: params.anchor,
       forwardM: 0,
       saturated: false,
+      reachedEnd: false,
     };
   }
 
@@ -290,16 +300,18 @@ export function computeCalibratedBusPos(params: {
       anchor: params.anchor,
       forwardM: 0,
       saturated: true,
+      reachedEnd: true,
     };
   }
   const actualMoved = distM(params.stopPos, adv.pos);
-  const saturated = adv.reachedEnd || forwardM >= maxCap * 0.96 || actualMoved < forwardM * 0.35;
+  const saturated = adv.reachedEnd || forwardM >= maxCap * 0.985 || actualMoved < forwardM * 0.35;
   return {
     pos: adv.pos,
     heading: adv.heading,
     anchor: adv.anchor,
     forwardM,
     saturated,
+    reachedEnd: adv.reachedEnd,
   };
 }
 
@@ -354,7 +366,7 @@ export function stepElasticBusPhysics(params: {
   const maxRoadSpeed = maxPhysicalSpeedMps(category);
   const baseCruise = Math.max(
     1.8,
-    Math.min(maxRoadSpeed * 0.85, cruiseSpeedMps * Math.max(0.32, Math.min(1.2, trafficFactor))),
+    Math.min(maxRoadSpeed * 0.85, cruiseSpeedMps * Math.max(0.35, Math.min(1.2, trafficFactor))),
   );
 
   const gapM = signedRoadDeltaM(segs, currentAnchor, targetAnchor);
@@ -382,9 +394,10 @@ export function stepElasticBusPhysics(params: {
       const targetCruise = targetSaturated ? Math.min(baseCruise, gapM / 3.5) : baseCruise;
       desiredSpeed = Math.min(maxRoadSpeed, targetCruise + catchupBoost);
     }
-  } else if (gapM >= -24 && !targetSaturated) {
-    // 직전 추정이 미세하게 앞선 경우 급정지·후진하지 않고 서행하며 실차 합류 대기
-    desiredSpeed = Math.min(1.4, baseCruise * 0.16);
+  } else if (gapM >= -65 && !targetSaturated) {
+    // 직전 추정이 다소 앞선 경우 도로 한가운데 급정지하지 않고 자연스럽게 서행하며 실차 합류 대기
+    const factor = Math.max(0.1, 0.22 * (1 + gapM / 75));
+    desiredSpeed = Math.min(1.8, baseCruise * factor);
   } else {
     // 크게 앞선 경우 자연 감속 정지 후 실차가 다가올 때까지 대기
     desiredSpeed = 0;
