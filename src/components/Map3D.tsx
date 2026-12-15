@@ -1182,7 +1182,22 @@ export default function Map3D(props: Map3DProps) {
           map.addSource("medical-open-src", { type: "geojson", data: emptyFC() });
           map.addSource("shelters-src", { type: "geojson", data: emptyFC() });
           map.addSource("libraries-src", { type: "geojson", data: emptyFC() });
-          map.addSource("places-src", { type: "geojson", data: emptyFC() });
+          // 장소(음식점·카페·병원 등 수백 곳)는 시 전체 뷰에서 점이 난무하지 않도록
+          // 카테고리 구성 비율을 담은 GPU 클러스터로 묶고, 확대할수록 점 → 아이콘 핀 → 이름표 순으로 드러낸다
+          map.addSource("places-src", {
+            type: "geojson",
+            data: emptyFC(),
+            cluster: true,
+            clusterMaxZoom: 14,
+            clusterRadius: 56,
+            clusterProperties: {
+              fd: ["+", ["case", ["==", ["get", "category"], "FD6"], 1, 0]],
+              ce: ["+", ["case", ["==", ["get", "category"], "CE7"], 1, 0]],
+              hp: ["+", ["case", ["in", ["get", "category"], ["literal", ["HP8", "PM9"]]], 1, 0]],
+            },
+          });
+          // 선택된 장소는 클러스터에 묻히지 않도록 별도 소스로 항상 핀 표시
+          map.addSource("places-sel-src", { type: "geojson", data: emptyFC() });
 
           // 밀집 레이어(전기차 충전소·제조업 공장·의왕사랑상품권)는 WebGL 클러스터로 60fps 유지
           map.addSource("ev-src", {
@@ -2049,17 +2064,18 @@ export default function Map3D(props: Map3DProps) {
                 ["linear"],
                 ["zoom"],
                 11.5,
-                2.6,
+                1.7,
                 13.5,
-                4.6,
+                3.8,
                 15.5,
                 7.2,
                 16.5,
                 8.8,
               ],
-              "circle-stroke-width": ["interpolate", ["linear"], ["zoom"], 11.5, 1.0, 14.5, 2.0],
+              // 시 전체 뷰에서는 정류소를 옅은 점으로만 남겨 장소 클러스터·버스와 시각적으로 경쟁하지 않게 한다
+              "circle-stroke-width": ["interpolate", ["linear"], ["zoom"], 12, 0, 13.5, 1.4, 14.5, 2.0],
               "circle-stroke-color": "#ffffff",
-              "circle-opacity": ["interpolate", ["linear"], ["zoom"], 11.5, 0.78, 13.5, 0.94],
+              "circle-opacity": ["interpolate", ["linear"], ["zoom"], 11.5, 0.42, 13.5, 0.9],
             },
           });
           map.addLayer({
@@ -2083,24 +2099,88 @@ export default function Map3D(props: Map3DProps) {
             },
           });
 
-          // ── 카테고리 장소 핀 (음식점·카페·병원·관공서·학교·마트: 3D 건물 위 고해상도 RGBA 심볼 핀) ──
+          // ── 카테고리 장소: 줌 단계별 점진 노출 (클러스터 → 컬러 점 → 아이콘 핀 → 이름표) ──
+          // 클러스터 테두리는 묶인 장소 중 가장 많은 카테고리 색 (음식점·카페·병원·기타)
+          const placeDominantColor: maplibregl.ExpressionSpecification = [
+            "let",
+            "ot",
+            ["-", ["get", "point_count"], ["+", ["get", "fd"], ["get", "ce"], ["get", "hp"]]],
+            [
+              "case",
+              [">=", ["get", "fd"], ["max", ["get", "ce"], ["get", "hp"], ["var", "ot"]]],
+              "#fb923c",
+              [">=", ["get", "ce"], ["max", ["get", "hp"], ["var", "ot"]]],
+              "#f59e0b",
+              [">=", ["get", "hp"], ["var", "ot"]],
+              "#fb7185",
+              "#38bdf8",
+            ],
+          ];
+          const PLACE_PIN_ZOOM = 16.2;
+          map.addLayer({
+            id: "places-cluster-glow",
+            type: "circle",
+            source: "places-src",
+            filter: ["has", "point_count"],
+            paint: {
+              "circle-color": placeDominantColor,
+              "circle-radius": ["step", ["get", "point_count"], 17, 15, 21, 45, 25, 110, 29],
+              "circle-blur": 0.9,
+              "circle-opacity": 0.32,
+              "circle-pitch-alignment": "viewport",
+            },
+          });
+          map.addLayer({
+            id: "places-clusters",
+            type: "circle",
+            source: "places-src",
+            filter: ["has", "point_count"],
+            paint: {
+              "circle-color": "rgba(15,23,42,0.86)",
+              "circle-radius": ["step", ["get", "point_count"], 11, 15, 13.5, 45, 16, 110, 18.5],
+              "circle-stroke-width": 2,
+              "circle-stroke-color": placeDominantColor,
+              "circle-pitch-alignment": "viewport",
+            },
+          });
+          map.addLayer({
+            id: "places-cluster-count",
+            type: "symbol",
+            source: "places-src",
+            filter: ["has", "point_count"],
+            layout: {
+              "text-field": ["get", "point_count_abbreviated"],
+              "text-size": ["step", ["get", "point_count"], 10.5, 45, 11.5, 110, 12.5],
+              "text-font": ["Noto Sans Regular"],
+              "text-allow-overlap": true,
+              "text-ignore-placement": true,
+              "text-pitch-alignment": "viewport",
+            },
+            paint: { "text-color": "#f8fafc" },
+          });
+          map.addLayer({
+            id: "places-dots",
+            type: "circle",
+            source: "places-src",
+            maxzoom: PLACE_PIN_ZOOM,
+            filter: ["!", ["has", "point_count"]],
+            paint: {
+              "circle-color": ["coalesce", ["get", "color"], "#0284c7"],
+              "circle-radius": ["interpolate", ["linear"], ["zoom"], 14, 3.6, 16, 5],
+              "circle-stroke-width": 1.4,
+              "circle-stroke-color": "rgba(255,255,255,0.92)",
+              "circle-pitch-alignment": "viewport",
+            },
+          });
           map.addLayer({
             id: "places-points",
             type: "symbol",
             source: "places-src",
+            minzoom: PLACE_PIN_ZOOM,
+            filter: ["!", ["has", "point_count"]],
             layout: {
               "icon-image": ["coalesce", ["get", "iconKey"], "pin-default"],
-              "icon-size": [
-                "interpolate",
-                ["linear"],
-                ["zoom"],
-                11.5,
-                ["case", ["get", "selected"], 1.15, 0.78],
-                14.5,
-                ["case", ["get", "selected"], 1.32, 0.98],
-                17,
-                ["case", ["get", "selected"], 1.48, 1.18],
-              ],
+              "icon-size": ["interpolate", ["linear"], ["zoom"], PLACE_PIN_ZOOM, 0.86, 18, 1.12],
               "icon-allow-overlap": true,
               "icon-ignore-placement": true,
             },
@@ -2109,18 +2189,47 @@ export default function Map3D(props: Map3DProps) {
             id: "places-labels",
             type: "symbol",
             source: "places-src",
-            minzoom: 12.2,
+            minzoom: PLACE_PIN_ZOOM + 0.4,
+            filter: ["!", ["has", "point_count"]],
             layout: {
               "text-field": ["get", "name"],
               "text-size": 11.5,
               "text-offset": [0, 1.3],
               "text-anchor": "top",
               "text-font": ["Noto Sans Regular"],
+              // 이름표끼리 겹치면 자동으로 숨겨 깔끔하게 유지
+              "text-allow-overlap": false,
+              "text-optional": true,
+              "text-padding": 4,
             },
             paint: {
               "text-color": "#0f172a",
               "text-halo-color": "rgba(255,255,255,0.96)",
               "text-halo-width": 2.1,
+            },
+          });
+          // 선택된 장소: 줌과 무관하게 강조 핀 + 이름표
+          map.addLayer({
+            id: "places-selected",
+            type: "symbol",
+            source: "places-sel-src",
+            layout: {
+              "icon-image": "pin-selected",
+              "icon-size": ["interpolate", ["linear"], ["zoom"], 11.5, 1.15, 14.5, 1.32, 17, 1.48],
+              "icon-allow-overlap": true,
+              "icon-ignore-placement": true,
+              "text-field": ["get", "name"],
+              "text-size": 12.5,
+              "text-offset": [0, 1.5],
+              "text-anchor": "top",
+              "text-font": ["Noto Sans Regular"],
+              "text-allow-overlap": true,
+              "text-ignore-placement": true,
+            },
+            paint: {
+              "text-color": "#0f172a",
+              "text-halo-color": "rgba(255,255,255,0.98)",
+              "text-halo-width": 2.4,
             },
           });
 
@@ -2355,7 +2464,9 @@ export default function Map3D(props: Map3DProps) {
           // 1순위 인터랙티브 피처를 여유 있는 터치 반경으로 먼저 검사한 뒤, 없을 때만 3D 건물을 판정한다.
           const priorityLayers = [
             "aircraft-icons",
+            "places-selected",
             "places-points",
+            "places-dots",
             "places-labels",
             "libraries-points",
             "libraries-labels",
@@ -2380,6 +2491,7 @@ export default function Map3D(props: Map3DProps) {
             "currency-clusters",
             "factories-points",
             "factories-clusters",
+            "places-clusters",
           ];
           const priorityRank = new Map<string, number>(
             priorityLayers.map((id, idx) => [id, idx]),
@@ -2600,8 +2712,28 @@ export default function Map3D(props: Map3DProps) {
                 subtitle: "클릭해 실시간 도착 버스 보기",
                 accent: "#0284c7",
               });
+            } else if (lid === "places-clusters") {
+              const n = Number(propsObj.point_count) || 0;
+              const fd = Number(propsObj.fd) || 0;
+              const ce = Number(propsObj.ce) || 0;
+              const hp = Number(propsObj.hp) || 0;
+              const parts = [
+                fd ? `음식점 ${fd}` : "",
+                ce ? `카페 ${ce}` : "",
+                hp ? `병원 ${hp}` : "",
+                n - fd - ce - hp > 0 ? `기타 ${n - fd - ce - hp}` : "",
+              ].filter(Boolean);
+              setHoverTip({
+                x,
+                y,
+                title: `장소 ${n}곳`,
+                subtitle: `${parts.join(" · ")} · 클릭해 확대`,
+                accent: "#38bdf8",
+              });
             } else if (
               lid === "places-points" ||
+              lid === "places-dots" ||
+              lid === "places-selected" ||
               lid === "places-labels" ||
               lid === "libraries-points" ||
               lid === "libraries-labels" ||
@@ -2719,7 +2851,12 @@ export default function Map3D(props: Map3DProps) {
             // 버스 이외의 다른 곳을 누르면 표시 중인 버스 노선 경로를 자동으로 닫는다
             p.onClearTrack?.();
 
-            if (lid === "places-points" || lid === "places-labels") {
+            if (
+              lid === "places-points" ||
+              lid === "places-dots" ||
+              lid === "places-selected" ||
+              lid === "places-labels"
+            ) {
               const found = p.places.find((x) => x.id === propsObj.id);
               if (found) p.onSelectPlace(found);
               return;
@@ -2800,13 +2937,20 @@ export default function Map3D(props: Map3DProps) {
             }
 
             // 클러스터 클릭 시 해당 클러스터로 부드럽게 확대
-            if (lid === "ev-clusters" || lid === "factories-clusters" || lid === "currency-clusters") {
+            if (
+              lid === "ev-clusters" ||
+              lid === "factories-clusters" ||
+              lid === "currency-clusters" ||
+              lid === "places-clusters"
+            ) {
               const srcId =
                 lid === "ev-clusters"
                   ? "ev-src"
                   : lid === "factories-clusters"
                     ? "factories-src"
-                    : "currency-src";
+                    : lid === "places-clusters"
+                      ? "places-src"
+                      : "currency-src";
               const src = map.getSource(srcId) as GeoJSONSource | undefined;
               const clusterId = Number(propsObj.cluster_id);
               if (src && Number.isFinite(clusterId) && top.geometry.type === "Point") {
@@ -3571,24 +3715,24 @@ export default function Map3D(props: Map3DProps) {
 
     // 3-9) 카테고리 장소 (음식점·카페·병원·관공서·학교·마트 등)
     const KNOWN_PINS = new Set(["FD6", "CE7", "HP8", "PM9", "PO3", "SC4", "MT1"]);
+    const placeFeature = (pl: Place): GeoJSON.Feature => ({
+      type: "Feature",
+      properties: {
+        id: pl.id,
+        name: pl.name,
+        category: pl.category,
+        color: CATEGORY_MAP[pl.category]?.color ?? "#0284c7",
+        iconKey: KNOWN_PINS.has(pl.category) ? `pin-${pl.category}` : "pin-default",
+      },
+      geometry: { type: "Point", coordinates: [pl.lng, pl.lat] },
+    });
     setSrc("places-src", {
       type: "FeatureCollection",
-      features: p.places.map((pl) => ({
-        type: "Feature",
-        properties: {
-          id: pl.id,
-          name: pl.name,
-          color: CATEGORY_MAP[pl.category]?.color ?? "#0284c7",
-          iconKey:
-            p.selectedPlaceId === pl.id
-              ? "pin-selected"
-              : KNOWN_PINS.has(pl.category)
-                ? `pin-${pl.category}`
-                : "pin-default",
-          selected: p.selectedPlaceId === pl.id,
-        },
-        geometry: { type: "Point", coordinates: [pl.lng, pl.lat] },
-      })),
+      features: p.places.filter((pl) => pl.id !== p.selectedPlaceId).map(placeFeature),
+    });
+    setSrc("places-sel-src", {
+      type: "FeatureCollection",
+      features: p.places.filter((pl) => pl.id === p.selectedPlaceId).map(placeFeature),
     });
 
     // 3-10) 의왕역 1호선 실시간 마커
@@ -4366,7 +4510,8 @@ export default function Map3D(props: Map3DProps) {
         rafId = null;
         return;
       }
-      const dt = lastMs > 0 ? Math.max(0.004, Math.min(0.05, (now - lastMs) / 1000)) : 0.016;
+      // 무거운 3D 장면에서 프레임이 떨어져도(10fps 등) 이동 속도가 줄지 않도록 dt 상한을 넉넉히 둔다
+      const dt = lastMs > 0 ? Math.max(0.004, Math.min(0.12, (now - lastMs) / 1000)) : 0.016;
       lastMs = now;
 
       let ix = 0;
@@ -4432,23 +4577,47 @@ export default function Map3D(props: Map3DProps) {
       }
     };
 
+    // e.code 가 비어 있거나(일부 원격·가상 키보드) 한글 IME 가 켜진 상태여도 동작하도록 e.key 로 보정
+    const KEY_FALLBACK: Record<string, string> = {
+      w: "KeyW", ㅈ: "KeyW",
+      a: "KeyA", ㅁ: "KeyA",
+      s: "KeyS", ㄴ: "KeyS",
+      d: "KeyD", ㅇ: "KeyD",
+      q: "KeyQ", ㅂ: "KeyQ",
+      e: "KeyE", ㄷ: "KeyE",
+      shift: "ShiftLeft",
+    };
+    const normalizeCode = (e: KeyboardEvent): string | null => {
+      if (NAV_CODES.has(e.code)) return e.code;
+      const k = (e.key || "").toLowerCase();
+      return KEY_FALLBACK[k] ?? null;
+    };
+
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
-      if (!NAV_CODES.has(e.code)) return;
+      const code = normalizeCode(e);
+      if (!code) return;
       if (isEditableTarget(e.target)) return;
 
-      const isMoveKey = e.code !== "ShiftLeft" && e.code !== "ShiftRight";
+      const isMoveKey = code !== "ShiftLeft" && code !== "ShiftRight";
       if (isMoveKey) {
-        // 스크롤·버튼 기본 동작 간섭 없이 지도를 부드럽게 이동
+        // 스크롤·버튼 기본 동작 및 MapLibre 기본 방향키 핸들러와 겹치지 않게 지도를 부드럽게 이동
         e.preventDefault();
-        mapRef.current?.stop();
+        e.stopPropagation();
+        if (!pressed.has(code)) mapRef.current?.stop();
       }
-      pressed.add(e.code);
+      pressed.add(code);
       if (isMoveKey) startLoop();
     };
 
     const onKeyUp = (e: KeyboardEvent) => {
+      const code = normalizeCode(e);
+      if (code) pressed.delete(code);
       pressed.delete(e.code);
+      if (e.key === "Shift") {
+        pressed.delete("ShiftLeft");
+        pressed.delete("ShiftRight");
+      }
     };
 
     const resetKeys = () => {
@@ -4459,15 +4628,16 @@ export default function Map3D(props: Map3DProps) {
       if (document.hidden) pressed.clear();
     };
 
-    window.addEventListener("keydown", onKeyDown);
-    window.addEventListener("keyup", onKeyUp);
+    // 캡처 단계에서 받아 패널·버튼 등 하위 요소가 이벤트를 소비해도 네비게이션이 끊기지 않게 한다
+    window.addEventListener("keydown", onKeyDown, { capture: true });
+    window.addEventListener("keyup", onKeyUp, { capture: true });
     window.addEventListener("blur", resetKeys);
     document.addEventListener("visibilitychange", onVisibility);
 
     return () => {
       if (rafId != null) cancelAnimationFrame(rafId);
-      window.removeEventListener("keydown", onKeyDown);
-      window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("keydown", onKeyDown, { capture: true });
+      window.removeEventListener("keyup", onKeyUp, { capture: true });
       window.removeEventListener("blur", resetKeys);
       document.removeEventListener("visibilitychange", onVisibility);
     };
