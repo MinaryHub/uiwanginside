@@ -85,6 +85,7 @@ import type { Cctv } from "@/lib/cctvTypes";
 import type { LandmarkItem } from "@/components/KakaoMap";
 import UiwangWeatherOverlay from "@/components/UiwangWeatherOverlay";
 import type {
+  Aircraft,
   AirGrade,
   BusPositionsPayload,
   BusStop,
@@ -611,6 +612,7 @@ export interface Map3DProps {
   airGrade: AirGrade | null;
   weatherPrecip: string | null;
   weatherNow?: WeatherNow | null;
+  aircraft?: Aircraft[];
   cameraPreset: { preset: CameraPreset; seq: number } | null;
   cameraCommand: { kind: "pitch" | "resetNorth"; value?: number; seq: number } | null;
   focusTarget: FocusTarget3D | null;
@@ -627,6 +629,7 @@ export interface Map3DProps {
   onSelectDong?: (dongName: string) => void;
   onSelectSubway?: () => void;
   onSelectBus?: (routeId: string, routeName: string) => void;
+  onSelectAircraft?: (a: Aircraft) => void;
   onClearTrack?: () => void;
   onSelectStop: (s: BusStop) => void;
   onSelectIncident: (i: Incident) => void;
@@ -795,6 +798,7 @@ export default function Map3D(props: Map3DProps) {
     airGrade,
     weatherPrecip,
     weatherNow,
+    aircraft,
     cameraPreset,
     cameraCommand,
     focusTarget,
@@ -854,6 +858,16 @@ export default function Map3D(props: Map3DProps) {
         lastPollObsMs: number;
         /** 동일 정류소 연속 정체 횟수 */
         stallCount: number;
+        /** 현재 정류소 기준 이미 달성한 최대 전진 거리(m) — stallCount 증가 시 목표 되감기 방지 */
+        maxForwardM: number;
+        /** 마지막으로 실제 정류소/좌표 이동이 확인된 벽시계 시각 (장기 정차 고스트 버스 정리용) */
+        lastMovedWallMs: number;
+        /** 이동 없이 동일 정류소가 반복 관측된 신규 폴링 횟수 */
+        consecutiveSamePolls: number;
+        /** 일시적 1회 폴링 누락 시 부드러운 관성 주행을 위한 유예 시작 시각 */
+        missedSinceWallMs: number | null;
+        /** 노선 의왕 구간 말단(경계 이탈) 도달 시각 */
+        reachedEndWallMs: number | null;
         /** GBIS 차량 상태 코드 (0=통과, 1=도착, 2=출발) */
         stateCd: number | null;
         /** 다음 정류소까지 간격 (m) */
@@ -1048,6 +1062,81 @@ export default function Map3D(props: Map3DProps) {
             }
           }
 
+          // 의왕 상공 실시간 항공기(제트기 실루엣 + 고도 그림자) 2x 고해상도 스프라이트 등록
+          if (!map.hasImage("aircraft-jet")) {
+            const sz = 64;
+            const drawPlane = (shadow: boolean) => {
+              const c = document.createElement("canvas");
+              c.width = sz;
+              c.height = sz;
+              const cx = c.getContext("2d");
+              if (!cx) return null;
+              cx.save();
+              cx.translate(sz / 2, sz / 2);
+              // 북쪽(0°)을 향하는 세련된 여객기 실루엣
+              cx.beginPath();
+              cx.moveTo(0, -24); // 기수
+              cx.quadraticCurveTo(3.4, -18, 3.4, -7);
+              cx.lineTo(24, 5); // 우측 주익 앞전
+              cx.lineTo(24, 9.5);
+              cx.lineTo(3.6, 4.5); // 우측 동체 합류
+              cx.lineTo(3.0, 15);
+              cx.lineTo(10.5, 20.5); // 우측 수평미익
+              cx.lineTo(10.5, 23.5);
+              cx.lineTo(2.2, 20.5);
+              cx.lineTo(0, 23.5); // 꼬리 끝
+              cx.lineTo(-2.2, 20.5);
+              cx.lineTo(-10.5, 23.5); // 좌측 수평미익
+              cx.lineTo(-10.5, 20.5);
+              cx.lineTo(-3.0, 15);
+              cx.lineTo(-3.6, 4.5);
+              cx.lineTo(-24, 9.5); // 좌측 주익
+              cx.lineTo(-24, 5);
+              cx.lineTo(-3.4, -7);
+              cx.quadraticCurveTo(-3.4, -18, 0, -24);
+              cx.closePath();
+
+              if (shadow) {
+                cx.fillStyle = "rgba(15, 23, 42, 0.34)";
+                cx.fill();
+              } else {
+                const grad = cx.createLinearGradient(0, -24, 0, 24);
+                grad.addColorStop(0, "#ffffff");
+                grad.addColorStop(0.55, "#e0f2fe");
+                grad.addColorStop(1, "#bae6fd");
+                cx.fillStyle = grad;
+                cx.fill();
+                cx.lineWidth = 2.2;
+                cx.strokeStyle = "#0369a1";
+                cx.lineJoin = "round";
+                cx.stroke();
+                // 조종석 콕핏 글래스 포인트
+                cx.beginPath();
+                cx.arc(0, -14.5, 1.8, 0, Math.PI * 2);
+                cx.fillStyle = "#0284c7";
+                cx.fill();
+              }
+              cx.restore();
+              return cx.getImageData(0, 0, sz, sz);
+            };
+            const jetImg = drawPlane(false);
+            if (jetImg) {
+              map.addImage(
+                "aircraft-jet",
+                { width: sz, height: sz, data: new Uint8Array(jetImg.data.buffer) },
+                { pixelRatio: 2 },
+              );
+            }
+            const shImg = drawPlane(true);
+            if (shImg) {
+              map.addImage(
+                "aircraft-shadow",
+                { width: sz, height: sz, data: new Uint8Array(shImg.data.buffer) },
+                { pixelRatio: 2 },
+              );
+            }
+          }
+
           // 쿨 데이라이트 방향광으로 3D 건물 벽면·지붕 명암 강조
           map.setLight({
             anchor: "viewport",
@@ -1083,6 +1172,9 @@ export default function Map3D(props: Map3DProps) {
           map.addSource("vehicles-shadow-src", { type: "geojson", data: emptyFC() });
           map.addSource("vehicles-3d-src", { type: "geojson", data: emptyFC() });
           map.addSource("vehicles-labels-src", { type: "geojson", data: emptyFC() });
+          map.addSource("aircraft-trail-src", { type: "geojson", data: emptyFC() });
+          map.addSource("aircraft-shadow-src", { type: "geojson", data: emptyFC() });
+          map.addSource("aircraft-icon-src", { type: "geojson", data: emptyFC() });
           map.addSource("data-pillars-3d-src", { type: "geojson", data: emptyFC() });
           map.addSource("stops-src", { type: "geojson", data: emptyFC() });
           map.addSource("incidents-src", { type: "geojson", data: emptyFC() });
@@ -2188,10 +2280,81 @@ export default function Map3D(props: Map3DProps) {
             },
           });
 
-          // ── 통합 클릭·호버 우선순위 레이어 (1순위: 장소·라벨·차량·공공핀 → 2순위: 3D 건물·행정동) ──
+          // ── 의왕시 관내 상공 실시간 항공기 (비행운 항적 · 지면 그림자 · 고도 입체 아이콘 · 편명/고도 라벨) ──
+          map.addLayer({
+            id: "aircraft-trail",
+            type: "line",
+            source: "aircraft-trail-src",
+            layout: { "line-cap": "round", "line-join": "round" },
+            paint: {
+              "line-color": [
+                "case",
+                ["==", ["get", "segKind"], "future"],
+                "#38bdf8",
+                "#e0f2fe",
+              ],
+              "line-width": [
+                "case",
+                ["==", ["get", "segKind"], "future"],
+                1.6,
+                ["interpolate", ["linear"], ["zoom"], 11, 2.2, 15, 3.6],
+              ],
+              "line-opacity": [
+                "case",
+                ["==", ["get", "segKind"], "future"],
+                0.42,
+                0.72,
+              ],
+              "line-dasharray": [2.2, 2.0],
+            },
+          });
+          map.addLayer({
+            id: "aircraft-shadow",
+            type: "symbol",
+            source: "aircraft-shadow-src",
+            layout: {
+              "icon-image": "aircraft-shadow",
+              "icon-size": ["interpolate", ["linear"], ["zoom"], 10.5, 0.52, 14.5, 0.85],
+              "icon-rotate": ["get", "heading"],
+              "icon-rotation-alignment": "map",
+              "icon-allow-overlap": true,
+              "icon-ignore-placement": true,
+            },
+            paint: {
+              "icon-opacity": 0.58,
+            },
+          });
+          map.addLayer({
+            id: "aircraft-icons",
+            type: "symbol",
+            source: "aircraft-icon-src",
+            layout: {
+              "icon-image": "aircraft-jet",
+              "icon-size": ["interpolate", ["linear"], ["zoom"], 10.5, 0.72, 14.5, 1.1],
+              "icon-rotate": ["get", "heading"],
+              "icon-rotation-alignment": "map",
+              "icon-allow-overlap": true,
+              "icon-ignore-placement": true,
+              "text-field": ["get", "label"],
+              "text-font": ["Noto Sans Regular"],
+              "text-size": ["interpolate", ["linear"], ["zoom"], 11, 10, 14.5, 11.5],
+              "text-offset": [0, 1.65],
+              "text-anchor": "top",
+              "text-allow-overlap": true,
+              "text-optional": true,
+            },
+            paint: {
+              "text-color": "#f0f9ff",
+              "text-halo-color": "#0c4a6e",
+              "text-halo-width": 2.2,
+            },
+          });
+
+          // ── 통합 클릭·호버 우선순위 레이어 (1순위: 항공기·장소·라벨·차량·공공핀 → 2순위: 3D 건물·행정동) ──
           // 음식점·카페 등 장소 핀이나 이름표를 클릭할 때 뒤쪽 3D 건물이 먼저 잡히지 않도록
           // 1순위 인터랙티브 피처를 여유 있는 터치 반경으로 먼저 검사한 뒤, 없을 때만 3D 건물을 판정한다.
           const priorityLayers = [
+            "aircraft-icons",
             "places-points",
             "places-labels",
             "libraries-points",
@@ -2387,6 +2550,19 @@ export default function Map3D(props: Map3DProps) {
                 subtitle: propsObj.subtitle ? String(propsObj.subtitle) : undefined,
                 accent: typeof propsObj.accent === "string" ? propsObj.accent : undefined,
               });
+            } else if (lid === "aircraft-icons") {
+              const airline = String(propsObj.airline ?? "");
+              const cs = String(propsObj.callsign ?? "");
+              const altM = Number(propsObj.altM ?? 0);
+              const spd = Number(propsObj.speedKmh ?? 0);
+              const inCity = Boolean(propsObj.inUiwang);
+              setHoverTip({
+                x,
+                y,
+                title: `✈ ${airline ? `${airline} ` : ""}${cs}`,
+                subtitle: `${inCity ? "의왕 상공 통과 중" : "의왕 상공 진입 항로"} · 고도 ${altM.toLocaleString("ko-KR")}m · ${spd}km/h`,
+                accent: "#0284c7",
+              });
             } else if (lid === "vehicles-3d" || lid === "vehicles-labels") {
               if (propsObj.kind === "bus") {
                 const nodeName = typeof propsObj.nodeName === "string" ? propsObj.nodeName : "";
@@ -2522,6 +2698,13 @@ export default function Map3D(props: Map3DProps) {
 
             const lid = top.layer.id;
             const propsObj = (top.properties ?? {}) as Record<string, unknown>;
+
+            if (lid === "aircraft-icons") {
+              p.onClearTrack?.();
+              const found = (p.aircraft ?? []).find((a) => a.icao === propsObj.icao);
+              if (found) p.onSelectAircraft?.(found);
+              return;
+            }
 
             if (lid === "vehicles-3d" || lid === "vehicles-labels") {
               if (propsObj.kind === "bus" && typeof propsObj.routeId === "string") {
@@ -3502,7 +3685,7 @@ export default function Map3D(props: Map3DProps) {
     }
   };
 
-  // ── 4. 실시간 3D 버스 · 6량 1호선 전동차 실경로 주행·지연보정 엔진 ────────
+  // ── 4. 실시간 3D 버스 · 6량 1호선 전동차 · 의왕 상공 항공기 동기화 엔진 ────────
   const syncTransit3D = () => {
     const map = mapRef.current;
     if (!map || !readyRef.current) return;
@@ -3523,6 +3706,11 @@ export default function Map3D(props: Map3DProps) {
       if (map.getLayer(lid)) map.setLayoutProperty(lid, "visibility", transitVis);
     }
 
+    const flightsVis = p.activeLayers.flights ? "visible" : "none";
+    for (const lid of ["aircraft-trail", "aircraft-shadow", "aircraft-icons"]) {
+      if (map.getLayer(lid)) map.setLayoutProperty(lid, "visibility", flightsVis);
+    }
+
     const setSrc = (id: string, data: GeoJSON.FeatureCollection) => {
       const src = map.getSource(id) as GeoJSONSource | undefined;
       if (src) src.setData(data);
@@ -3532,6 +3720,14 @@ export default function Map3D(props: Map3DProps) {
     // 기본 화면에서는 그리지 않고, 버스를 눌러 특정 노선을 추적할 때(tracked-route-src)만
     // 중앙선 보정된 단일 경로선으로 선명하게 표시한다. (실제 3D 버스 주행에는 busPaths 전체를 그대로 사용)
     setSrc("bus-routes-src", emptyFC());
+
+    /** 1회 폴링 누락(허브 간 공백 등) 시 급작스러운 점멸을 막는 관성 유예 (ms) */
+    const GRACE_COAST_MS = 24_000;
+    /** 기점·종점 장기 정차/고스트 단말 판정 기준 (신규 폴링 4회 연속 정지 & 140초 이상) */
+    const GHOST_PARKED_POLLS = 4;
+    const GHOST_PARKED_MS = 140_000;
+    /** 의왕 경계 이탈(폴리라인 말단 도달) 후 정리 대기 (ms) */
+    const BORDER_EXIT_EVICT_MS = 26_000;
 
     if (p.activeLayers.transit) {
       for (const route of p.busPositions) {
@@ -3592,6 +3788,11 @@ export default function Map3D(props: Map3DProps) {
               observedAtMs: routeObsMs,
               lastPollObsMs: routeObsMs,
               stallCount: 0,
+              maxForwardM: cal?.forwardM ?? 0,
+              lastMovedWallMs: nowWallMs,
+              consecutiveSamePolls: 0,
+              missedSinceWallMs: null,
+              reachedEndWallMs: cal?.reachedEnd ? nowWallMs : null,
               stateCd,
               stopGapM,
               speedMps: initSpeed,
@@ -3614,6 +3815,7 @@ export default function Map3D(props: Map3DProps) {
             prev.nodeOrder = nextNodeOrder ?? prev.nodeOrder;
             prev.stateCd = stateCd;
             prev.stopGapM = stopGapM ?? prev.stopGapM;
+            prev.missedSinceWallMs = null;
             if (prefHeading != null) prev.preferredHeading = prefHeading;
 
             if (moved) {
@@ -3652,6 +3854,10 @@ export default function Map3D(props: Map3DProps) {
               prev.observedAtMs = routeObsMs;
               prev.lastPollObsMs = routeObsMs;
               prev.stallCount = 0;
+              prev.maxForwardM = 0;
+              prev.lastMovedWallMs = nowWallMs;
+              prev.consecutiveSamePolls = 0;
+              prev.reachedEndWallMs = null;
               prev.snappedToRoad = Boolean(snapped);
 
               // 아직 도로 앵커가 없던 경우(폴리라인 지연 로드)만 현재 위치를 도로에 안착시킨다.
@@ -3675,13 +3881,25 @@ export default function Map3D(props: Map3DProps) {
                 prev.shown = cal.pos;
                 prev.heading = cal.heading;
                 prev.anchor = cal.anchor;
+                prev.maxForwardM = cal.forwardM;
                 prev.lastFrameMs = now;
               }
             } else {
-              // 동일 정류소 유지: 새 상류 폴링에서도 이동이 없으면 정체/정차 카운트 증가(전진 감속)
+              // 동일 정류소 유지: 신규 상류 폴링에서도 이동이 없으면 정체 카운트만 완만히 올리고
+              // 이미 도달한 maxForwardM 뒤로 되감지 않아 도로 위 급정지(멈춤) 현상을 차단한다.
               if (routeObsMs > prev.lastPollObsMs + 5_000) {
                 prev.lastPollObsMs = routeObsMs;
                 prev.stallCount = Math.min(6, prev.stallCount + 1);
+                prev.consecutiveSamePolls += 1;
+              }
+              // 차고지·종점 장기 정차 또는 멈춘 고스트 단말 차량은 한참 뒤 갑자기 사라지지 않도록 조기 정리
+              if (
+                prev.consecutiveSamePolls >= GHOST_PARKED_POLLS &&
+                nowWallMs - prev.lastMovedWallMs >= GHOST_PARKED_MS
+              ) {
+                marks.delete(key);
+                keep.delete(key);
+                continue;
               }
               if (hasSegs && !prev.snappedToRoad) {
                 // 노선 폴리라인이 버스 위치보다 늦게 도착한 경우 즉시 도로 차선과 지연 보정 좌표에 안착
@@ -3701,6 +3919,7 @@ export default function Map3D(props: Map3DProps) {
                     stopGapM: prev.stopGapM,
                     stallCount: prev.stallCount,
                     trafficFactor,
+                    minForwardM: prev.maxForwardM,
                   });
                   prev.stopPos = snapped.pos;
                   prev.stopAnchor = snapped.anchor;
@@ -3708,6 +3927,7 @@ export default function Map3D(props: Map3DProps) {
                   prev.shown = cal.pos;
                   prev.heading = cal.heading;
                   prev.anchor = cal.anchor;
+                  prev.maxForwardM = Math.max(prev.maxForwardM, cal.forwardM);
                   prev.snappedToRoad = true;
                   prev.lastFrameMs = now;
                 }
@@ -3718,9 +3938,21 @@ export default function Map3D(props: Map3DProps) {
       }
     }
 
-    for (const k of marks.keys()) {
-      if (!keep.has(k)) {
+    for (const [k, item] of marks.entries()) {
+      if (!p.activeLayers.transit) {
         marks.delete(k);
+        continue;
+      }
+      if (!keep.has(k)) {
+        // 경계 말단에 도달했거나 정차 중이던 버스는 즉시 제거하고,
+        // 시내 정상 주행 중 일시 누락된 차량만 최대 24초(1폴링 유예) 부드럽게 관성 주행한다.
+        if (item.reachedEndWallMs != null || item.consecutiveSamePolls >= 2) {
+          marks.delete(k);
+        } else if (item.missedSinceWallMs == null) {
+          item.missedSinceWallMs = nowWallMs;
+        } else if (nowWallMs - item.missedSinceWallMs >= GRACE_COAST_MS) {
+          marks.delete(k);
+        }
       }
     }
 
@@ -3737,8 +3969,15 @@ export default function Map3D(props: Map3DProps) {
         const zoomScale = Math.max(0.95, Math.min(3.6, Math.pow(2, 15.6 - z) * 0.95));
         const compactFleet = marks.size > 35 && z < 15.2;
         const trafficGrid = trafficGridRef.current;
+        const toEvict: string[] = [];
 
         for (const [key, item] of marks.entries()) {
+          // 1회 폴링 누락 유예 만료 시 깔끔히 제거
+          if (item.missedSinceWallMs != null && frameWallMs - item.missedSinceWallMs >= GRACE_COAST_MS) {
+            toEvict.push(key);
+            continue;
+          }
+
           const segs = cur.busPaths[item.routeId];
           const hasSegs = Boolean(segs && segs.length > 0);
           const dtSec = Math.max(0.016, Math.min(0.45, (perfNow - item.lastFrameMs) / 1000));
@@ -3747,7 +3986,7 @@ export default function Map3D(props: Map3DProps) {
           const trafficFactor = sampleTrafficSpeedFactor(item.shown, trafficGrid);
 
           if (hasSegs && item.stopAnchor && item.anchor) {
-            // 단일 연속 탄성 속도 제어: 목표 지연보정 위치까지 실제 도로 속도·가감속 상한 내에서만 자연 추종
+            // 단일 연속 탄성 속도 제어: maxForwardM 하한으로 목표 되감기(급정지 멈춤)를 원천 차단
             const cal = computeCalibratedBusPos({
               segs: segs!,
               stopPos: item.stopPos,
@@ -3761,7 +4000,22 @@ export default function Map3D(props: Map3DProps) {
               stopGapM: item.stopGapM,
               stallCount: item.stallCount,
               trafficFactor,
+              minForwardM: item.maxForwardM,
             });
+            item.maxForwardM = Math.max(item.maxForwardM, cal.forwardM);
+
+            // 노선 의왕 구간 말단(시 경계)에 도달한 채 26초 이상 새 정류소가 없으면 시외 이탈로 정리
+            if (cal.reachedEnd) {
+              if (item.reachedEndWallMs == null) {
+                item.reachedEndWallMs = frameWallMs;
+              } else if (frameWallMs - item.reachedEndWallMs >= BORDER_EXIT_EVICT_MS) {
+                toEvict.push(key);
+                continue;
+              }
+            } else {
+              item.reachedEndWallMs = null;
+            }
+
             const step = stepElasticBusPhysics({
               segs: segs!,
               currentAnchor: item.anchor,
@@ -3783,7 +4037,9 @@ export default function Map3D(props: Map3DProps) {
               : stepAngleDeg(item.heading, step.heading, 200 * dtSec);
             item.anchor = step.anchor;
             item.curSpeedMps = step.speedMps;
-            if (step.moving) {
+            // 정류소 승하차 체류(stateCd=1) 중인 버스도 체류 종료 후 즉시 재출발하도록 루프 유지
+            const inDwell = item.stateCd === 1 && frameWallMs - item.observedAtMs < 10_000;
+            if (step.moving || inDwell) {
               anyBusMoving = true;
             }
           } else {
@@ -3831,6 +4087,8 @@ export default function Map3D(props: Map3DProps) {
           );
         }
 
+        for (const k of toEvict) marks.delete(k);
+
         if (!subwaySyncRef.current) subwaySyncRef.current = new SubwayTrackSync();
         const subNowMs = Date.now();
         appendSubwayTrains3D(batch, cur.subway, subNowMs, zoomScale, subwaySyncRef.current);
@@ -3858,7 +4116,107 @@ export default function Map3D(props: Map3DProps) {
       if (extrudeSrc) extrudeSrc.setData({ type: "FeatureCollection", features: batch.extrusions });
       if (labelSrc) labelSrc.setData({ type: "FeatureCollection", features: batch.labels });
 
-      return anyBusMoving;
+      // ── 의왕시 관내 상공 실시간 항공기 60fps 항적 보간 + 고도 그림자 시차 렌더 ──
+      const trailFeatures: GeoJSON.Feature[] = [];
+      const airShadowFeatures: GeoJSON.Feature[] = [];
+      const airIconFeatures: GeoJSON.Feature[] = [];
+      const liveFlights = cur.activeLayers.flights ? (cur.aircraft ?? []) : [];
+
+      if (liveFlights.length > 0) {
+        const pitchRatio = Math.sin((m.getPitch() * Math.PI) / 180);
+        for (const a of liveFlights) {
+          const dtFlight = Math.max(0, Math.min(35, (frameWallMs - a.observedAt) / 1000));
+          const speedMps = (a.speedKmh * 1000) / 3600;
+          const rad = (a.heading * Math.PI) / 180;
+          const cosLat = Math.max(0.2, Math.cos((a.lat * Math.PI) / 180));
+          const curLat = a.lat + (Math.cos(rad) * speedMps * dtFlight) / 111_132;
+          const curLng = a.lng + (Math.sin(rad) * speedMps * dtFlight) / (111_320 * cosLat);
+
+          // 고도(altM)와 3D 기울기(pitch)에 따른 항공기-지면 그림자 시차 오프셋
+          const altNorm = Math.min(1, Math.max(0.12, a.altM / 9_000));
+          const shadowLat = curLat - 0.0022 * altNorm * (0.55 + pitchRatio);
+          const shadowLng = curLng + 0.0028 * altNorm;
+
+          // 뒤쪽 비행운 항적 (~1.6km)
+          const trailM = Math.min(2_200, Math.max(900, speedMps * 12));
+          const tailLat = curLat - (Math.cos(rad) * trailM) / 111_132;
+          const tailLng = curLng - (Math.sin(rad) * trailM) / (111_320 * cosLat);
+          trailFeatures.push({
+            type: "Feature",
+            geometry: {
+              type: "LineString",
+              coordinates: [
+                [tailLng, tailLat],
+                [curLng, curLat],
+              ],
+            },
+            properties: { icao: a.icao, segKind: "past" },
+          });
+
+          // 의왕 진입 예정 항공기는 전방 예상 항로도 점선으로 미리 표시
+          if (!a.inUiwang) {
+            const leadM = Math.min(3_200, Math.max(1_400, speedMps * 18));
+            const leadLat = curLat + (Math.cos(rad) * leadM) / 111_132;
+            const leadLng = curLng + (Math.sin(rad) * leadM) / (111_320 * cosLat);
+            trailFeatures.push({
+              type: "Feature",
+              geometry: {
+                type: "LineString",
+                coordinates: [
+                  [curLng, curLat],
+                  [leadLng, leadLat],
+                ],
+              },
+              properties: { icao: a.icao, segKind: "future" },
+            });
+          }
+
+          airShadowFeatures.push({
+            type: "Feature",
+            geometry: { type: "Point", coordinates: [shadowLng, shadowLat] },
+            properties: { icao: a.icao, heading: a.heading },
+          });
+
+          const vArrow =
+            a.verticalStatus === "climbing"
+              ? " ↗"
+              : a.verticalStatus === "descending"
+                ? " ↘"
+                : "";
+          const altKm = a.altM >= 1000 ? `${(a.altM / 1000).toFixed(1)}km` : `${a.altM}m`;
+          const shortAirline =
+            a.airline && a.airline !== "민간/국제 항공편" && a.airline !== "국내 등록 항공기"
+              ? a.airline.replace(/항공$/, "")
+              : "";
+          const label = shortAirline
+            ? `${shortAirline} ${a.callsign}\n${altKm}${vArrow}`
+            : `${a.callsign}\n${altKm}${vArrow}`;
+
+          airIconFeatures.push({
+            type: "Feature",
+            geometry: { type: "Point", coordinates: [curLng, curLat] },
+            properties: {
+              icao: a.icao,
+              callsign: a.callsign,
+              airline: a.airline,
+              altM: a.altM,
+              speedKmh: a.speedKmh,
+              inUiwang: a.inUiwang,
+              heading: a.heading,
+              label,
+            },
+          });
+        }
+      }
+
+      const trailSrc = m.getSource("aircraft-trail-src") as GeoJSONSource | undefined;
+      const airShSrc = m.getSource("aircraft-shadow-src") as GeoJSONSource | undefined;
+      const airIcSrc = m.getSource("aircraft-icon-src") as GeoJSONSource | undefined;
+      if (trailSrc) trailSrc.setData({ type: "FeatureCollection", features: trailFeatures });
+      if (airShSrc) airShSrc.setData({ type: "FeatureCollection", features: airShadowFeatures });
+      if (airIcSrc) airIcSrc.setData({ type: "FeatureCollection", features: airIconFeatures });
+
+      return anyBusMoving || liveFlights.length > 0;
     };
 
     renderVehiclesRef.current = () => {
@@ -3879,8 +4237,12 @@ export default function Map3D(props: Map3DProps) {
     const hasLiveSubway = Boolean(
       p.activeLayers.transit && (hasSubwayData(p.subway) || subwaySyncRef.current?.hasActive()),
     );
+    const hasLiveFlights = Boolean(p.activeLayers.flights && (p.aircraft?.length ?? 0) > 0);
 
-    if (!p.activeLayers.transit || (!initiallyMoving && !hasLiveSubway)) {
+    if (
+      (!p.activeLayers.transit && !hasLiveFlights) ||
+      (!initiallyMoving && !hasLiveSubway && !hasLiveFlights)
+    ) {
       if (busRafRef.current != null) {
         cancelAnimationFrame(busRafRef.current);
         busRafRef.current = null;
@@ -3888,16 +4250,18 @@ export default function Map3D(props: Map3DProps) {
       return;
     }
 
-    // 이동 중인 3D 버스 또는 실시간 1호선 전동차가 있으면 차량 수에 맞춘 GPU 애니메이션 루프 가동
+    // 이동 중인 3D 버스 · 1호선 전동차 · 의왕 상공 항공기가 있으면 GPU 애니메이션 루프 가동
     if (busRafRef.current == null) {
       const tick = (t: number) => {
         const cur = latestRef.current;
-        if (!cur.activeLayers.transit || !readyRef.current) {
+        const flightsActive = Boolean(cur.activeLayers.flights && (cur.aircraft?.length ?? 0) > 0);
+        if ((!cur.activeLayers.transit && !flightsActive) || !readyRef.current) {
           busRafRef.current = null;
           return;
         }
         const subwayActive = Boolean(
-          hasSubwayData(cur.subway) || subwaySyncRef.current?.hasActive(),
+          cur.activeLayers.transit &&
+            (hasSubwayData(cur.subway) || subwaySyncRef.current?.hasActive()),
         );
         const minInterval = busMarksRef.current.size > 40 ? 95 : 55;
         if (t - lastVehicleDrawRef.current < minInterval) {
@@ -3906,7 +4270,8 @@ export default function Map3D(props: Map3DProps) {
         }
         lastVehicleDrawRef.current = t;
         const stillMoving = renderVehiclesFrame(t);
-        busRafRef.current = stillMoving || subwayActive ? requestAnimationFrame(tick) : null;
+        busRafRef.current =
+          stillMoving || subwayActive || flightsActive ? requestAnimationFrame(tick) : null;
       };
       busRafRef.current = requestAnimationFrame(tick);
     }
@@ -3958,11 +4323,11 @@ export default function Map3D(props: Map3DProps) {
     pickedBuilding,
   ]);
 
-  // 실시간 3D 버스 · 1호선 전동차 위치·경로 갱신 반영
+  // 실시간 3D 버스 · 1호선 전동차 · 의왕 상공 항공기 위치·경로 갱신 반영
   useEffect(() => {
     if (!mapReady) return;
     syncTransit3D();
-  }, [mapReady, busPositions, busPaths, subway, activeLayers.transit]);
+  }, [mapReady, busPositions, busPaths, subway, aircraft, activeLayers.transit, activeLayers.flights]);
 
   // WASD 키보드 네비게이션 (한글 IME 무관하게 물리 키코드 KeyW/A/S/D 지원, Q/E 시점 회전, Shift 고속 이동)
   useEffect(() => {

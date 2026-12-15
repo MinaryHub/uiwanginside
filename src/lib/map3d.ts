@@ -273,6 +273,7 @@ export type PublicLayerId =
   | "buildings"
   | "terrain"
   | "weatherFx"
+  | "flights"
   | "dong3d"
   | "traffic"
   | "cctv"
@@ -316,12 +317,21 @@ export const PUBLIC_LAYERS: PublicLayerMeta[] = [
   },
   {
     id: "weatherFx",
-    label: "구름·날씨",
-    shortLabel: "구름·날씨",
-    emoji: "⛅",
+    label: "구름·바람·날씨",
+    shortLabel: "구름·바람",
+    emoji: "🌬️",
     color: "#0284c7",
     source: "기상청 실시간",
-    desc: "의왕시 경계 내부 실시간 구름·바람·비·눈 동기화",
+    desc: "의왕시 경계 내부 실시간 구름·풍향/풍속 흐름·비·눈 동기화",
+  },
+  {
+    id: "flights",
+    label: "상공 항공기",
+    shortLabel: "항공기",
+    emoji: "✈️",
+    color: "#0284c7",
+    source: "실시간 ADS-B",
+    desc: "의왕시 관내 상공 통과·진입 실시간 항공기 항적·고도·속도",
   },
   {
     id: "dong3d",
@@ -410,6 +420,7 @@ export const DEFAULT_LAYERS_3D: PublicLayerState = {
   buildings: true,
   terrain: true,
   weatherFx: true,
+  flights: true,
   dong3d: false,
   traffic: false,
   cctv: false,

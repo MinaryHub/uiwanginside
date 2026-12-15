@@ -531,6 +531,45 @@ export interface LocalCurrencyPayload {
   updatedAt: string;
 }
 
+/** 의왕시 관내 상공·진입 항로를 비행 중인 실시간 항공기 1편 (ADS-B) */
+export interface Aircraft {
+  icao: string;
+  callsign: string;
+  airline: string;
+  registration: string;
+  aircraftType: string;
+  aircraftLabel: string;
+  lat: number;
+  lng: number;
+  /** 기압고도 (ft) */
+  altFt: number;
+  /** 기압고도 (m) */
+  altM: number;
+  /** 대지속도 (kt) */
+  speedKt: number;
+  /** 대지속도 (km/h) */
+  speedKmh: number;
+  /** 비행 방위각 (도, 0=북·시계방향) */
+  heading: number;
+  /** 상승/하강률 (ft/min) */
+  verticalRateFpm: number;
+  verticalStatus: "climbing" | "descending" | "level";
+  /** 현재 의왕시 행정경계 상공 내부 여부 */
+  inUiwang: boolean;
+  /** 의왕시 상공 진입까지 예상 시간(초, 이미 상공 내부면 0) */
+  etaToUiwangSec: number | null;
+  /** 관측 시각 (Unix ms) */
+  observedAt: number;
+}
+
+export interface FlightsPayload {
+  aircraft: Aircraft[];
+  overheadCount: number;
+  source: "adsb.lol" | "adsb.fi";
+  observedAt: number;
+  updatedAt: string;
+}
+
 export interface ApiEnvelope<T> {
   /** false = 데이터를 가져오지 못했다. 이때 data 는 비어 있다. */
   ok: boolean;

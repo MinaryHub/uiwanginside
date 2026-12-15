@@ -37,6 +37,9 @@ const PATHS: Record<string, ReactNode> = {
   plus: <path d="M12 5.5v13M5.5 12h13" />,
   minus: <path d="M5.5 12h13" />,
   close: <path d="M6.5 6.5l11 11M17.5 6.5l-11 11" />,
+  plane: (
+    <path d="M21 15.5v-1.8l-7.5-4.7V4a1.5 1.5 0 0 0-3 0v5L3 13.7v1.8l7.5-2.2V18l-2 1.4V21l3.5-1 3.5 1v-1.6l-2-1.4v-4.7L21 15.5Z" />
+  ),
   sliders: (
     <>
       <path d="M4 7h16M4 12h16M4 17h16" />
@@ -280,6 +283,7 @@ export const LAYER_ICON: Record<PublicLayerId, IconName> = {
   buildings: "building",
   terrain: "mountain",
   weatherFx: "cloudSun",
+  flights: "plane",
   dong3d: "layers",
   traffic: "car",
   cctv: "cctv",

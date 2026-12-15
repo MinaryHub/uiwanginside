@@ -133,7 +133,7 @@ const HUB_STATION_IDS: readonly string[] = (() => {
 
   const covered = new Set<string>();
   const hubs: string[] = [];
-  const MAX_HUBS = 18;
+  const MAX_HUBS = 22;
   while (hubs.length < MAX_HUBS) {
     let bestSid = "";
     let bestGain = 0;
@@ -348,7 +348,7 @@ export async function fetchFleetViaGbisArrivals(
   const seen = new Map<string, ReconstructedBus>();
   let quotaExceeded = false;
 
-  await mapWithConcurrency(HUB_STATION_IDS, 5, async (hub) => {
+  await mapWithConcurrency(HUB_STATION_IDS, 6, async (hub) => {
     if (quotaExceeded) return;
     const res = await fetchStopArrivals(dataKey, hub);
     if (res.quotaExceeded) {

@@ -1,16 +1,18 @@
 "use client";
 
 import { overallGrade } from "@/lib/air";
+import { beaufortFromMps, windCardinal8Short, windFlowToDeg } from "@/lib/wind";
 import Icon, { weatherIconName } from "@/components/Icon";
 import type {
   ApiEnvelope,
   WeatherPayload,
   AirPayload,
   TrafficPayload,
+  FlightsPayload,
   AirGrade,
 } from "@/lib/types";
 
-/** 요약줄 칸. 필터 바와 겹치지 않는 기상·대기·긴급 사고만 간결하게 표시한다 */
+/** 요약줄 칸. 필터 바와 겹치지 않는 기상·풍향·항공기·대기·긴급 사고만 간결하게 표시한다 */
 export type InfoTab = "news" | "weather" | "air" | "traffic" | "medical";
 
 const GRADE_COLOR: Record<AirGrade, string> = {
@@ -52,28 +54,44 @@ function VitalButton({
  * 우상단 초간결 실시간 도시 상태 캡슐.
  *
  * 필터 바(버스·교통·의료·충전·공공)와 중복되던 카운터를 모두 제거하고,
- * 지도에 직접 표시되지 않는 날씨·미세먼지와 긴급 돌발사고(발생 시)만 남겼다.
+ * 지도에 직접 표시되지 않는 날씨·풍향/풍속·의왕 상공 항공기·미세먼지·긴급 사고만 남겼다.
  */
 export default function SummaryStrip({
   weather,
   air,
   traffic,
+  flights,
   openTab,
   onOpenInfo,
+  onFocusFlight,
 }: {
   weather?: ApiEnvelope<WeatherPayload>;
   air?: ApiEnvelope<AirPayload>;
   traffic?: ApiEnvelope<TrafficPayload>;
+  flights?: ApiEnvelope<FlightsPayload>;
   openTab: InfoTab | null;
   onOpenInfo: (tab: InfoTab) => void;
+  onFocusFlight?: () => void;
 }) {
   const now = weather?.data.now;
   const grade = overallGrade(air?.data.stations ?? []);
   const accidents = traffic?.data.incidents.filter((i) => i.kind === "accident").length ?? 0;
   const alerts = weather?.data.alerts ?? [];
   const wIcon = weatherIconName(now?.sky ?? "", now?.precipitation ?? "없음");
+  const hasWind = now?.windSpeed != null;
+  const windFlowDeg = windFlowToDeg(now?.windDir);
+  const windShort = windCardinal8Short(now?.windDir);
+  const windInfo = beaufortFromMps(now?.windSpeed);
+  const flightList = flights?.ok ? flights.data.aircraft : [];
+  const overheadFlights = flights?.ok ? flights.data.overheadCount : 0;
 
-  if (alerts.length === 0 && now?.temp == null && !grade && accidents === 0) {
+  if (
+    alerts.length === 0 &&
+    now?.temp == null &&
+    !grade &&
+    accidents === 0 &&
+    flightList.length === 0
+  ) {
     return null;
   }
 
@@ -100,10 +118,71 @@ export default function SummaryStrip({
         <VitalButton
           active={openTab === "weather"}
           onClick={() => onOpenInfo("weather")}
-          title="날씨 상세 보기"
+          title={
+            hasWind
+              ? `날씨·바람 상세 보기 (${windShort}풍 ${now.windSpeed}m/s · ${windInfo.label})`
+              : "날씨 상세 보기"
+          }
         >
           <Icon name={wIcon} size={15} strokeWidth={1.75} />
           <span>{now.temp}°</span>
+          {hasWind && (
+            <span className="ml-0.5 inline-flex items-center gap-1 border-l border-[var(--line)] pl-1.5 text-[11.5px] font-bold">
+              <svg
+                width="13"
+                height="13"
+                viewBox="0 0 16 16"
+                aria-hidden="true"
+                className="shrink-0 transition-transform duration-500"
+                style={{
+                  transform: `rotate(${windFlowDeg}deg)`,
+                  color: openTab === "weather" ? "currentColor" : windInfo.color,
+                }}
+              >
+                <path
+                  d="M8 1.5L12.5 13.5L8 10.6L3.5 13.5L8 1.5Z"
+                  fill="currentColor"
+                />
+              </svg>
+              <span className={openTab === "weather" ? "opacity-90" : "text-[var(--text-muted)]"}>
+                {windShort}
+              </span>
+              <span>{now.windSpeed}m/s</span>
+            </span>
+          )}
+        </VitalButton>
+      )}
+
+      {flightList.length > 0 && onFocusFlight && (
+        <VitalButton
+          active={false}
+          onClick={onFocusFlight}
+          title={
+            overheadFlights > 0
+              ? `의왕시 상공 통과 중 ${overheadFlights}편 포함 총 ${flightList.length}편 보기`
+              : `의왕 상공 진입 항로 ${flightList.length}편 보기`
+          }
+        >
+          <span className="relative flex h-2 w-2 items-center justify-center">
+            {overheadFlights > 0 && (
+              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-sky-400 opacity-75" />
+            )}
+            <span
+              className="relative inline-flex h-2 w-2 rounded-full"
+              style={{ background: overheadFlights > 0 ? "#0284c7" : "#38bdf8" }}
+            />
+          </span>
+          <svg
+            width="13"
+            height="13"
+            viewBox="0 0 24 24"
+            fill="currentColor"
+            aria-hidden="true"
+            className="text-sky-600 dark:text-sky-400"
+          >
+            <path d="M21 16v-2l-8-5V3.5a1.5 1.5 0 0 0-3 0V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5l8 2.5Z" />
+          </svg>
+          <span>{flightList.length}</span>
         </VitalButton>
       )}
 
