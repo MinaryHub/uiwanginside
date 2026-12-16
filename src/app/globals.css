@@ -40,6 +40,12 @@
   --brand-soft: #e0f2fe;
   --on-brand: #ffffff;
 
+  /* 차트 — 계열 1·2 는 검증된 기본 팔레트(파랑·주황), 격자·축은 표면에서 한 단계 */
+  --viz-1: #257de0;
+  --viz-2: #f47230;
+  --viz-grid: #e3ebf3;
+  --viz-axis: #b8c6d6;
+
   --danger: #e11d48;
   --danger-soft: #ffe4e6;
   --warn: #d97706;
@@ -98,6 +104,11 @@
     --brand-2: #22d3ee;
     --brand-soft: #0c2c47;
     --on-brand: #041626;
+
+    --viz-1: #338ced;
+    --viz-2: #e76624;
+    --viz-grid: #1a2a47;
+    --viz-axis: #33476b;
 
     --danger: #fb7185;
     --danger-soft: #3b1322;
