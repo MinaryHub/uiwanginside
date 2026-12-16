@@ -232,16 +232,16 @@ export function buildArchitecturalColorExpr(mood: ResolvedMood): ExpressionSpeci
       "match",
       ["get", "c"],
       "a",
-      ["interpolate", ["linear"], ["get", "h"], 15, "#233c63", 45, "#366199", 80, "#518cd1"],
+      ["interpolate", ["linear"], ["get", "h"], 15, "#324d78", 45, "#4572ab", 80, "#619ee0"],
       "r",
-      ["interpolate", ["linear"], ["get", "h"], 4, "#1b2c47", 18, "#263f63"],
+      ["interpolate", ["linear"], ["get", "h"], 4, "#293c5c", 18, "#355078"],
       "c",
-      ["interpolate", ["linear"], ["get", "h"], 8, "#1b4d6e", 35, "#2878a8", 70, "#41aee3"],
+      ["interpolate", ["linear"], ["get", "h"], 8, "#295e82", 35, "#368abb", 70, "#52bff0"],
       "s",
-      ["interpolate", ["linear"], ["get", "h"], 6, "#1f4754", 24, "#2d6878"],
+      ["interpolate", ["linear"], ["get", "h"], 6, "#2d5866", 24, "#3b7a8a"],
       "i",
-      ["interpolate", ["linear"], ["get", "h"], 5, "#192638", 20, "#243750"],
-      ["interpolate", ["linear"], ["get", "h"], 4, "#1b2e4a", 22, "#2d4c78", 60, "#4a7db8"],
+      ["interpolate", ["linear"], ["get", "h"], 5, "#26354c", 20, "#324865"],
+      ["interpolate", ["linear"], ["get", "h"], 4, "#293f5f", 22, "#3b5e8c", 60, "#5a8fca"],
     ];
   }
 
@@ -290,7 +290,7 @@ export function buildRoofColorExpr(mood: ResolvedMood): ExpressionSpecification 
   }
   if (mood === "night") {
     // 옥탑(계단실·기계실)은 밤에 어둡다 — 밝은 하늘색 상자로 튀지 않게 옥상 판보다 한 톤 밝게만
-    return ["match", ["get", "c"], "c", "#263048", "a", "#222b40", "#1f283b"];
+    return ["match", ["get", "c"], "c", "#36435f", "a", "#313d57", "#2d3851"];
   }
   if (mood === "sunset") {
     return [
