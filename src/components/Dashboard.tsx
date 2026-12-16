@@ -103,6 +103,7 @@ import CctvPanel from "@/components/panels/CctvPanel";
 import NewsPanel from "@/components/panels/NewsPanel";
 import WastePanel from "@/components/panels/WastePanel";
 import PopulationPanel from "@/components/panels/PopulationPanel";
+import HistoryPanel from "@/components/panels/HistoryPanel";
 import IndustryPanel from "@/components/panels/IndustryPanel";
 import EvChargersPanel from "@/components/panels/EvChargersPanel";
 import ShelterPanel from "@/components/panels/ShelterPanel";
@@ -1926,6 +1927,8 @@ function DashboardInner({
             onToggleHomeDong={handleToggleHomeDong}
           />
         );
+      case "history":
+        return <HistoryPanel key={id} activeDong={activeDong} onSelectDong={toggleDong} />;
       case "notices":
         return (
           <NoticesPanel

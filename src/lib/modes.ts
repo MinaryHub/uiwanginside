@@ -44,6 +44,7 @@ export type CardId =
   | "libraries"
   | "waste"
   | "population"
+  | "history"
   | "notices"
   | "news";
 
@@ -149,11 +150,11 @@ export const MODES: ModeDef[] = [
     label: "의왕 정보",
     icon: "🏘️",
     tint: "#e5effc",
-    hint: "인구 · 6개 행정동 현황 · 생활 인프라 · 산업",
+    hint: "인구 · 연도별 변화 · 6개 행정동 현황 · 산업",
     categories: ["MFG"],
     list: false,
     layers: NO_LAYERS,
-    cards: ["population", "compare", "industry"],
+    cards: ["population", "history", "compare", "industry"],
   },
   {
     id: "news",

@@ -12,7 +12,8 @@
     "cctv:fetch": "node scripts/fetch-cctv.mjs",
     "hours:fetch": "node scripts/fetch-hours.mjs",
     "facilities:fetch": "node scripts/fetch-facilities.mjs",
-    "factories:fetch": "node scripts/fetch-factories.mjs"
+    "factories:fetch": "node scripts/fetch-factories.mjs",
+    "history:fetch": "node scripts/fetch-history.mjs"
   },
   "dependencies": {
     "@neondatabase/serverless": "^1.1.0",
