@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 
 /**
- * 화면 맨 아래 가운데의 아주 작은 표시 — 방문자 수와 빌드 버전.
+ * 화면 맨 아래 가운데의 아주 작은 표시 — 빌드 버전과 그 오른쪽의 방문자 수.
  *
  * 지도를 가리면 안 되므로 글자만, 흐리게, 누르지 못하게 띄운다.
  * 버전을 누르면(길게 보면) 빌드 시각이 툴팁으로 나온다.
@@ -62,18 +62,18 @@ export default function BuildBadge({ className = "" }: { className?: string }) {
     <div
       className={`pointer-events-none select-none whitespace-nowrap rounded-[var(--radius-full)] bg-[color-mix(in_srgb,var(--surface)_62%,transparent)] px-2 py-[3px] text-[10px] font-medium leading-none tracking-tight text-[var(--text-muted)] tabular-nums backdrop-blur-sm ${className}`}
     >
-      {count && (
-        <span aria-label={`오늘 방문자 ${count.today}명, 누적 방문자 ${count.total}명`}>
-          오늘 {fmt(count.today)} · 누적 {fmt(count.total)}
-          <span className="mx-1.5 opacity-50">|</span>
-        </span>
-      )}
       <span
         className="pointer-events-auto cursor-default"
         title={built ? `빌드 ${built} (KST)` : undefined}
       >
         v{VERSION} · {SHA}
       </span>
+      {count && (
+        <span aria-label={`오늘 방문자 ${count.today}명, 누적 방문자 ${count.total}명`}>
+          <span className="mx-1.5 opacity-50">|</span>
+          오늘 {fmt(count.today)} · 누적 {fmt(count.total)}
+        </span>
+      )}
     </div>
   );
 }
