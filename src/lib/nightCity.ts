@@ -14,37 +14,52 @@ import type { ExpressionSpecification, Map as MlMap } from "maplibre-gl";
  * 레이어는 모두 처음부터 만들어 두고 야경일 때만 보이게 한다.
  */
 
-/** 창 무늬 한 장 — 무늬는 건물 벽을 따라 바둑판처럼 반복된다 */
+/**
+ * 창 무늬 한 장 — 무늬는 건물 벽을 따라 바둑판처럼 반복된다.
+ *
+ * 무늬 한 칸이 실제 한 층(약 3m)이 되게 줌마다 크기가 다른 무늬를 쓴다.
+ * MapLibre 의 벽 무늬는 화면 픽셀 크기가 고정이라, 무늬 하나로는 줌을 당길수록
+ * 층이 커지거나(멀리) 잘아진다(가까이). 줌 단계마다 두 배 큰 무늬로 바꾸면
+ * 어느 줌에서든 한 칸이 2~4m, 대략 한 층으로 보인다.
+ */
 interface WindowStyle {
   id: string;
-  /** 켜진 창의 비율 */
+  /** 한 세대(창 두 칸)에 불이 켜져 있을 확률 */
   lit: number;
   /** 켜진 창 색 후보 (앞쪽일수록 자주) */
   colors: string[];
   /** 벽 바탕 */
   wall: string;
-  /** 꺼진 창 */
+  /** 꺼진 창 — 하늘빛이 비친 유리 */
   dark: string;
   seed: number;
 }
 
 const WINDOW_STYLES: WindowStyle[] = [
-  // 아파트 — 전구색 위주, 가끔 TV 빛
-  { id: "win-res-a", lit: 0.58, colors: ["#ffd08a", "#ffc46e", "#ffe2b0", "#bcd7ff"], wall: "#16223a", dark: "#22324f", seed: 11 },
-  { id: "win-res-b", lit: 0.4, colors: ["#ffc56f", "#ffdba0", "#ffcf88", "#a9c8ff"], wall: "#141f35", dark: "#1f2e4a", seed: 29 },
-  // 상업·오피스 — 밝은 흰빛, 켜진 창이 많다
-  { id: "win-com-a", lit: 0.78, colors: ["#eef5ff", "#d9e9ff", "#fff3d6", "#c9e2ff"], wall: "#13213a", dark: "#203352", seed: 47 },
-  { id: "win-com-b", lit: 0.62, colors: ["#fff1d0", "#e6f0ff", "#ffe2a8", "#d0e4ff"], wall: "#142139", dark: "#21324f", seed: 83 },
-  // 학교·공공·공장 — 드문드문
-  { id: "win-sparse", lit: 0.18, colors: ["#e6efff", "#ffe0a6"], wall: "#131d31", dark: "#1c2a44", seed: 101 },
+  // 아파트 — 전구색 위주, 가끔 주광색·TV 빛. 세대 단위로 켜진다
+  { id: "win-res-a", lit: 0.5, colors: ["#ffc978", "#ffd796", "#ffbf66", "#f3ecdc", "#9fbfff"], wall: "#0f1626", dark: "#1a2438", seed: 11 },
+  { id: "win-res-b", lit: 0.34, colors: ["#ffc470", "#ffdca6", "#ffd08a", "#eef0f5", "#8fb4ff"], wall: "#0e1524", dark: "#182235", seed: 29 },
+  // 상업·오피스 — 흰 형광빛, 층 전체가 켜진 곳이 많다
+  { id: "win-com-a", lit: 0.72, colors: ["#e8f0ff", "#f5f7ff", "#dbe7ff", "#fff0cf"], wall: "#0f1728", dark: "#1b2740", seed: 47 },
+  { id: "win-com-b", lit: 0.55, colors: ["#fff3d6", "#e9f1ff", "#ffe6b3", "#dce8ff"], wall: "#0f1626", dark: "#1a253c", seed: 83 },
+  // 학교·공공·공장 — 야간에는 드문드문
+  { id: "win-sparse", lit: 0.12, colors: ["#e4ecfb", "#ffe0a6"], wall: "#0e1422", dark: "#172033", seed: 101 },
   // 그 밖
-  { id: "win-mix", lit: 0.46, colors: ["#ffd796", "#eaf2ff", "#ffc673", "#bcd6ff"], wall: "#151f35", dark: "#20304b", seed: 131 },
+  { id: "win-mix", lit: 0.4, colors: ["#ffd08a", "#eef3ff", "#ffc673", "#a9c4ff"], wall: "#0f1626", dark: "#19233a", seed: 131 },
 ];
 
-/** 무늬 크기(물리 픽셀). pixelRatio 2 라 화면에서는 절반 */
-const TILE = 96;
-const COLS = 4;
-const ROWS = 6;
+/** 무늬 한 장의 창 칸 수 (가로·세로) — 8층·8칸마다 반복 */
+const GRID = 8;
+/**
+ * 줌 단계별 무늬 크기(물리 픽셀, pixelRatio 2).
+ * 줌 z 에서 벽 1m ≈ 2^z / 65536 화면 픽셀이므로, 한 칸(= 크기/2/GRID 화면 픽셀)은
+ *   L0 32px  줌 15~16 → 4~2m
+ *   L1 64px  줌 16~17 → 4~2m
+ *   L2 128px 줌 17~18 → 4~2m
+ *   L3 256px 줌 18~   → 4~2m
+ */
+const LEVEL_SIZES = [32, 64, 128, 256];
+const LEVEL_ZOOMS = [16, 17, 18];
 
 /** 시드가 같으면 늘 같은 창 배치 — 새로고침마다 불이 바뀌지 않게 */
 function rng(seed: number) {
@@ -55,52 +70,93 @@ function rng(seed: number) {
   };
 }
 
-function drawWindows(style: WindowStyle): ImageData | null {
-  const c = document.createElement("canvas");
-  c.width = TILE;
-  c.height = TILE;
-  const ctx = c.getContext("2d");
-  if (!ctx) return null;
+/** 칸마다 켜짐·색·밝기를 정한다 — 모든 크기의 무늬가 같은 배치를 쓴다 */
+interface Cell {
+  on: boolean;
+  color: string;
+  /** 0.7~1 밝기 */
+  level: number;
+  /** 커튼을 반쯤 친 창 */
+  curtain: boolean;
+}
+
+function layout(style: WindowStyle): Cell[][] {
   const rand = rng(style.seed);
-  ctx.fillStyle = style.wall;
-  ctx.fillRect(0, 0, TILE, TILE);
-  const cw = TILE / COLS;
-  const ch = TILE / ROWS;
-  const ww = Math.round(cw * 0.56);
-  const wh = Math.round(ch * 0.5);
-  for (let r = 0; r < ROWS; r++) {
-    for (let col = 0; col < COLS; col++) {
-      const x = Math.round(col * cw + (cw - ww) / 2);
-      const y = Math.round(r * ch + (ch - wh) / 2);
-      if (rand() < style.lit) {
-        const pick = rand();
-        // 앞쪽 색일수록 자주 고른다
-        const idx = Math.min(style.colors.length - 1, Math.floor(pick * pick * style.colors.length));
-        ctx.fillStyle = style.colors[idx];
-        ctx.fillRect(x, y, ww, wh);
-        // 창 가장자리 번짐 — 빛이 벽에 살짝 묻어난다
-        ctx.globalAlpha = 0.22;
-        ctx.fillRect(x - 1, y - 1, ww + 2, wh + 2);
-        ctx.globalAlpha = 1;
-      } else {
-        ctx.fillStyle = style.dark;
-        ctx.fillRect(x, y, ww, wh);
+  const pickColor = () => {
+    const t = rand();
+    return style.colors[Math.min(style.colors.length - 1, Math.floor(t * t * style.colors.length))];
+  };
+  const rows: Cell[][] = [];
+  for (let r = 0; r < GRID; r++) {
+    const row: Cell[] = [];
+    // 창 두 칸이 한 세대 — 같은 집은 같은 색으로 함께 켜진다
+    for (let u = 0; u < GRID / 2; u++) {
+      const home = rand() < style.lit;
+      const color = pickColor();
+      const level = 0.72 + rand() * 0.28;
+      for (let k = 0; k < 2; k++) {
+        // 켜진 집도 방 하나는 꺼져 있을 수 있고, 꺼진 집도 가끔 작은 불 하나
+        const on = home ? rand() < 0.82 : rand() < 0.06;
+        row.push({ on, color, level, curtain: rand() < 0.25 });
       }
     }
+    rows.push(row);
   }
-  return ctx.getImageData(0, 0, TILE, TILE);
+  return rows;
+}
+
+function drawWindows(style: WindowStyle, cells: Cell[][], size: number): ImageData | null {
+  const c = document.createElement("canvas");
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext("2d");
+  if (!ctx) return null;
+  ctx.fillStyle = style.wall;
+  ctx.fillRect(0, 0, size, size);
+  const cell = size / GRID;
+  // 한 칸 안의 창: 가로 60%, 세로 45% (층고 3m 에 창 높이 약 1.4m)
+  const ww = Math.max(1, Math.round(cell * 0.6));
+  const wh = Math.max(1, Math.round(cell * 0.45));
+  const detail = cell >= 8;
+  for (let r = 0; r < GRID; r++) {
+    for (let col = 0; col < GRID; col++) {
+      const { on, color, level, curtain } = cells[r][col];
+      const x = Math.round(col * cell + (cell - ww) / 2);
+      const y = Math.round(r * cell + (cell - wh) * 0.4);
+      if (!on) {
+        ctx.fillStyle = style.dark;
+        ctx.fillRect(x, y, ww, wh);
+        continue;
+      }
+      ctx.globalAlpha = level;
+      ctx.fillStyle = color;
+      ctx.fillRect(x, y, ww, wh);
+      if (detail) {
+        // 큰 무늬에서만: 창틀 가운데 살, 반쯤 친 커튼
+        ctx.globalAlpha = 0.35;
+        ctx.fillStyle = style.wall;
+        ctx.fillRect(x + Math.floor(ww / 2), y, Math.max(1, Math.round(cell / 16)), wh);
+        if (curtain) {
+          ctx.globalAlpha = 0.45;
+          ctx.fillRect(x, y, ww, Math.round(wh * 0.45));
+        }
+      }
+      ctx.globalAlpha = 1;
+    }
+  }
+  return ctx.getImageData(0, 0, size, size);
 }
 
 export function registerWindowPatterns(map: MlMap): void {
   for (const st of WINDOW_STYLES) {
-    if (map.hasImage(st.id)) continue;
-    const img = drawWindows(st);
-    if (!img) continue;
-    map.addImage(
-      st.id,
-      { width: TILE, height: TILE, data: new Uint8Array(img.data.buffer) },
-      { pixelRatio: 2 },
-    );
+    const cells = layout(st);
+    LEVEL_SIZES.forEach((size, lv) => {
+      const id = `${st.id}-${lv}`;
+      if (map.hasImage(id)) return;
+      const img = drawWindows(st, cells, size);
+      if (!img) return;
+      map.addImage(id, { width: size, height: size, data: new Uint8Array(img.data.buffer) }, { pixelRatio: 2 });
+    });
   }
 }
 
@@ -111,8 +167,8 @@ const ALT: ExpressionSpecification = [
   2,
 ];
 
-/** 건물 용도(c)별 창 무늬 */
-export const NIGHT_WINDOW_PATTERN: ExpressionSpecification = [
+/** 건물 용도(c)별 창 무늬 이름 (크기 접미사 없이) */
+const STYLE_BY_USE: ExpressionSpecification = [
   "match",
   ["get", "c"],
   ["a", "r"],
@@ -122,6 +178,25 @@ export const NIGHT_WINDOW_PATTERN: ExpressionSpecification = [
   ["s", "i"],
   "win-sparse",
   ["match", ALT, 0, "win-mix", "win-res-b"],
+];
+
+/** 용도별 무늬 × 줌 단계별 크기 */
+export const NIGHT_WINDOW_PATTERN: ExpressionSpecification = [
+  "step",
+  ["zoom"],
+  ["concat", STYLE_BY_USE, "-0"],
+  ...LEVEL_ZOOMS.flatMap((z, i) => [z, ["concat", STYLE_BY_USE, `-${i + 1}`] as ExpressionSpecification]),
+] as unknown as ExpressionSpecification;
+
+/** 야경 옥상 색 — 옥상에는 창이 없다. 어두운 슬래브에 용도별로 아주 약한 차이만 */
+export const NIGHT_ROOF_COLOR: ExpressionSpecification = [
+  "match",
+  ["get", "c"],
+  "c",
+  "#1c2436",
+  "a",
+  "#181f30",
+  "#161d2c",
 ];
 
 /** 야경에서 보이는 레이어 */
