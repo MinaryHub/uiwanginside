@@ -20,6 +20,12 @@ import { LEVEL_COLOR, type TrafficSegment } from "@/lib/traffic";
 import { fadeSegments } from "@/lib/edgeFade";
 import { TRAFFIC_FADE_PROTOCOL, registerTrafficFadeProtocol } from "@/lib/trafficTileFade";
 import {
+  NIGHT_WINDOW_PATTERN,
+  addNightLightLayers,
+  registerWindowPatterns,
+  setNightLightsVisible,
+} from "@/lib/nightCity";
+import {
   bearingDeg,
   collapseCenterlineForDisplay,
   distM,
@@ -1230,6 +1236,66 @@ export default function Map3D(props: Map3DProps) {
           registerPinSprite("pin-LIB", "#2563eb"); // 도서관
           registerPinSprite("pin-default", "#0284c7");
           registerPinSprite("pin-selected", "#0284c7", "#38bdf8");
+          // 야경 창문 불빛 무늬
+          registerWindowPatterns(map);
+
+          // 버스 정류소 표지 — 장소 핀(둥근 점)과 모양부터 다르게: 둥근 사각 표지판 안에 버스
+          if (!map.hasImage("stop-bus")) {
+            const sz = 48;
+            const c = document.createElement("canvas");
+            c.width = sz;
+            c.height = sz;
+            const ctx = c.getContext("2d");
+            if (ctx) {
+              const rr = (x: number, y: number, w: number, h: number, r: number) => {
+                ctx.beginPath();
+                ctx.moveTo(x + r, y);
+                ctx.arcTo(x + w, y, x + w, y + h, r);
+                ctx.arcTo(x + w, y + h, x, y + h, r);
+                ctx.arcTo(x, y + h, x, y, r);
+                ctx.arcTo(x, y, x + w, y, r);
+                ctx.closePath();
+              };
+              // 흰 테 + 그림자
+              ctx.save();
+              ctx.shadowColor = "rgba(15, 23, 42, 0.34)";
+              ctx.shadowBlur = 5;
+              ctx.shadowOffsetY = 2;
+              rr(6, 5, 36, 36, 10);
+              ctx.fillStyle = "#ffffff";
+              ctx.fill();
+              ctx.restore();
+              // 표지판 바탕
+              rr(9, 8, 30, 30, 8);
+              ctx.fillStyle = "#0369a1";
+              ctx.fill();
+              // 버스 몸체
+              rr(16, 13, 16, 18, 3.5);
+              ctx.fillStyle = "#ffffff";
+              ctx.fill();
+              // 앞유리
+              rr(18, 15.5, 12, 7, 1.5);
+              ctx.fillStyle = "#0369a1";
+              ctx.fill();
+              // 전조등
+              ctx.fillStyle = "#0369a1";
+              for (const hx of [19.6, 28.4]) {
+                ctx.beginPath();
+                ctx.arc(hx, 27, 1.4, 0, Math.PI * 2);
+                ctx.fill();
+              }
+              // 바퀴
+              ctx.fillStyle = "#ffffff";
+              ctx.fillRect(17, 30, 3.2, 3.6);
+              ctx.fillRect(27.8, 30, 3.2, 3.6);
+              const img = ctx.getImageData(0, 0, sz, sz);
+              map.addImage(
+                "stop-bus",
+                { width: sz, height: sz, data: new Uint8Array(img.data.buffer) },
+                { pixelRatio: 2 },
+              );
+            }
+          }
 
           // 버스 노선 경로 진행 방향 화살표 스프라이트 (은은하고 심플한 얇은 셰브론)
           if (!map.hasImage("route-dir-arrow")) {
@@ -1808,6 +1874,9 @@ export default function Map3D(props: Map3DProps) {
 
           // ── 실시간 도로 정체·소통 래스터 타일 (경기도교통정보센터 GITS) ──
           // 3D 건물(uiwang-buildings-3d) 아래에 삽입해 정체선이 도로 위에 선명하게 깔리면서도 건물을 가리지 않는다
+          // 야경 가로등·도시 광채 — 교통 소통선보다 아래, 건물보다 아래
+          addNightLightLayers(map, NEIGHBOR_POLYGON, beforeBuildings);
+
           registerTrafficFadeProtocol();
           map.addSource("gits-traffic-raster", {
             type: "raster",
@@ -2295,39 +2364,30 @@ export default function Map3D(props: Map3DProps) {
           // ── 의왕시 전체 버스 정류소 422곳 (줌 단계별 밀도 조절로 시내 전역 표시) ──
           map.addLayer({
             id: "stops-points",
-            type: "circle",
+            type: "symbol",
             source: "stops-src",
+            // 멀리서는 정류소가 필요 없다 — 동네 줌부터 표지 아이콘으로 나타난다
+            minzoom: 14,
+            layout: {
+              "icon-image": "stop-bus",
+              "icon-size": ["interpolate", ["linear"], ["zoom"], 14, 0.74, 15.5, 0.92, 17, 1.08],
+              // 길 양쪽 정류소처럼 겹치면 하나만 — 가까이 가면 둘 다 보인다
+              "icon-allow-overlap": false,
+              "icon-padding": 1,
+            },
             paint: {
-              "circle-color": "#0284c7",
-              "circle-radius": [
-                "interpolate",
-                ["linear"],
-                ["zoom"],
-                11.5,
-                2.4,
-                13.5,
-                4.6,
-                15.5,
-                7.2,
-                16.5,
-                8.8,
-              ],
-              // 멀리서는 흰 테 없이 작은 점만 — 정류소들이 이어져 버스망의 윤곽으로 읽힌다.
-              // 동네 줌부터 흰 테를 두른 정류소 표시가 된다.
-              "circle-stroke-width": ["interpolate", ["linear"], ["zoom"], 12.8, 0, 14.5, 2.0],
-              "circle-stroke-color": "#ffffff",
-              "circle-opacity": ["interpolate", ["linear"], ["zoom"], 11.5, 0.72, 13.5, 0.94],
+              "icon-opacity": ["interpolate", ["linear"], ["zoom"], 14, 0, 14.5, 1],
             },
           });
           map.addLayer({
             id: "stops-labels",
             type: "symbol",
             source: "stops-src",
-            minzoom: 13.8,
+            minzoom: 15.3,
             layout: {
               "text-field": ["get", "name"],
-              "text-size": ["interpolate", ["linear"], ["zoom"], 13.8, 10, 16, 11.5],
-              "text-offset": [0, 1.2],
+              "text-size": ["interpolate", ["linear"], ["zoom"], 15.3, 10, 17, 11.5],
+              "text-offset": [0, 1.35],
               "text-anchor": "top",
               "text-padding": 3,
               "text-allow-overlap": false,
@@ -3411,6 +3471,12 @@ export default function Map3D(props: Map3DProps) {
         "fill-extrusion-color",
         buildArchitecturalColorExpr(moodSpec.id),
       );
+      // 야경: 벽에 창문 불빛 무늬 (무늬가 있으면 색 대신 무늬로 칠한다)
+      map.setPaintProperty(
+        "uiwang-overture-buildings-3d",
+        "fill-extrusion-pattern",
+        moodSpec.id === "night" ? NIGHT_WINDOW_PATTERN : undefined,
+      );
       // 트윈은 살짝 비치는 유리 매스로
       map.setPaintProperty(
         "uiwang-overture-buildings-3d",
@@ -3495,6 +3561,7 @@ export default function Map3D(props: Map3DProps) {
     if (map.getLayer("traffic-flow")) {
       map.setLayoutProperty("traffic-flow", "visibility", moodSpec.twin ? "visible" : "none");
     }
+    setNightLightsVisible(map, moodSpec.id === "night");
     if (map.getLayer("twin-road-flow")) {
       map.setLayoutProperty("twin-road-flow", "visibility", moodSpec.twin ? "visible" : "none");
     }

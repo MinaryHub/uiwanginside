@@ -203,7 +203,8 @@ export const MOOD_SPECS: Record<ResolvedMood, MoodSpec> = {
     id: "night",
     label: "야경",
     emoji: "🌙",
-    lightColor: "#9bd2ff",
+    // 푸른 달빛을 세게 주면 창문의 전구색까지 파랗게 물든다 — 중성에 가까운 흰빛으로
+    lightColor: "#e3e6ee",
     lightIntensity: 0.5,
     lightPosition: [1.3, 165, 44],
     skyColor: "#060e1f",
