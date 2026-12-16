@@ -309,6 +309,7 @@ export const MOOD_ICON: Record<LightingMood, IconName> = {
   day: "sun",
   sunset: "sunset",
   night: "moon",
+  twin: "cube",
 };
 
 export function weatherIconName(sky: string, precipitation: string): IconName {

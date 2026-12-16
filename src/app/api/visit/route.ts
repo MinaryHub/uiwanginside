@@ -40,6 +40,54 @@ function redactStatsPath(rawPath: string | null): string | null {
 
 const NO_CONTENT = { status: 204, headers: { "Cache-Control": "no-store" } } as const;
 
+/**
+ * 화면 구석에 보여 줄 방문자 수 (오늘·누적, 서로 다른 방문자 기준).
+ *
+ * 누구나 부를 수 있는 공개 값이라 개수만 내보낸다. 매 요청 DB 를 세면
+ * 표가 커질수록 느려지므로 인스턴스마다 1분 묶어 둔다.
+ */
+type VisitorCount = { today: number; total: number };
+const COUNT_TTL_MS = 60_000;
+let countCache: { at: number; value: VisitorCount } | null = null;
+let counting: Promise<VisitorCount | null> | null = null;
+
+async function countVisitors(): Promise<VisitorCount | null> {
+  try {
+    await ensureSchema();
+    const sql = getSql();
+    // '오늘' 은 한국 시각 자정부터 센다
+    const rows = (await sql`
+      SELECT
+        COUNT(DISTINCT visitor_id) FILTER (
+          WHERE at >= (date_trunc('day', now() AT TIME ZONE 'Asia/Seoul') AT TIME ZONE 'Asia/Seoul')
+        )::int AS today,
+        COUNT(DISTINCT visitor_id)::int AS total
+      FROM visits
+    `) as { today: number; total: number }[];
+    const r = rows[0];
+    return { today: Number(r?.today ?? 0), total: Number(r?.total ?? 0) };
+  } catch (e) {
+    console.error("[visit:count]", e);
+    return null;
+  }
+}
+
+export async function GET() {
+  const headers = { "Cache-Control": "public, max-age=60, stale-while-revalidate=300" };
+  if (!hasDb()) return Response.json(null, { headers });
+
+  if (countCache && Date.now() - countCache.at < COUNT_TTL_MS) {
+    return Response.json(countCache.value, { headers });
+  }
+  // 동시에 몰린 요청이 같은 집계를 겹쳐 돌리지 않게 한다
+  counting ??= countVisitors().finally(() => {
+    counting = null;
+  });
+  const value = await counting;
+  if (value) countCache = { at: Date.now(), value };
+  return Response.json(value ?? countCache?.value ?? null, { headers });
+}
+
 export async function POST(req: Request) {
   // 통계 때문에 사용자 화면이 멈추면 안 된다. 어떤 실패도 조용히 넘긴다.
   if (!hasDb()) return new Response(null, NO_CONTENT);

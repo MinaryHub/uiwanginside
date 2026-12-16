@@ -10,7 +10,7 @@ import type {
   StyleSpecification,
 } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
-import { CATEGORY_MAP } from "@/lib/uiwang";
+import { CATEGORY_MAP, NEIGHBOR_BBOX, NEIGHBOR_POLYGON, clampToNeighbor } from "@/lib/uiwang";
 import { UIWANG_BBOX, UIWANG_BOUNDARY } from "@/lib/uiwang-boundary";
 import { DONG_BOUNDARIES } from "@/lib/dong-boundaries";
 import { DONG_POPULATION, density as calcDensity } from "@/lib/population";
@@ -61,6 +61,8 @@ import {
   type PickedBuilding,
   type PublicLayerState,
   type QualityTier,
+  type BasePalette,
+  type ResolvedMood,
 } from "@/lib/map3d";
 import {
   BUILDING_CAT_LABEL,
@@ -132,8 +134,151 @@ function writeCachedStyle(style: StyleSpecification) {
   }
 }
 
+/** 배경 지도에서 아예 빼는 레이어 — 도로 번호판·일방통행 화살표·잡다한 POI·빗금 무늬 */
+const BASE_DROP_LAYERS = new Set([
+  "natural_earth",
+  "road_area_pattern",
+  "road_one_way_arrow",
+  "road_one_way_arrow_opposite",
+  "highway-shield-non-us",
+  "highway-shield-us-interstate",
+  "road_shield_us",
+  "poi_r20",
+  "poi_r7",
+  "poi_transit",
+]);
+
+/** 의왕 안에서만 보이는 글자 */
+const UIWANG_ONLY_LABELS = new Set([
+  "highway-name-path",
+  "highway-name-minor",
+  "highway-name-major",
+  "label_other",
+  "label_village",
+  "water_name_point_label",
+  "water_name_line_label",
+  "waterway_line_label",
+  "poi_r1",
+]);
+
+/** 인접 시 범위 안에서만 보이는 글자 (서울·인천 같은 먼 지명은 지운다) */
+const NEIGHBOR_ONLY_LABELS = new Set([
+  "label_town",
+  "label_city",
+  "label_city_capital",
+  "label_state",
+  "label_country_1",
+  "label_country_2",
+  "label_country_3",
+  "airport",
+]);
+
+/**
+ * 기존 필터에 within 조건을 덧붙인다.
+ * 옛 문법(["==", "class", "x"])은 표현식과 섞을 수 없으므로 건드리지 않는다(null).
+ */
+function andWithin(
+  filter: unknown,
+  poly: GeoJSON.Feature<GeoJSON.Polygon>,
+): ExpressionSpecification | null {
+  const within = ["within", poly] as ExpressionSpecification;
+  if (filter == null) return within;
+  const text = JSON.stringify(filter);
+  const isExpression = text.includes('["get"') || text.includes("geometry-type") || text.includes('["has"');
+  if (!isExpression) return null;
+  return ["all", filter as ExpressionSpecification, within] as ExpressionSpecification;
+}
+
+const ROAD_MAJOR = [
+  "road_motorway", "road_motorway_link", "bridge_motorway", "bridge_motorway_link",
+  "tunnel_motorway", "tunnel_motorway_link", "road_trunk_primary", "bridge_trunk_primary",
+  "tunnel_trunk_primary",
+];
+const ROAD_MID = [
+  "road_secondary_tertiary", "bridge_secondary_tertiary", "tunnel_secondary_tertiary",
+  "road_link", "bridge_link", "tunnel_link", "aeroway_runway", "aeroway_taxiway",
+];
+const ROAD_MINOR = [
+  "road_minor", "bridge_street", "tunnel_minor", "road_service_track", "bridge_service_track",
+  "tunnel_service_track",
+];
+const ROAD_PATH = ["road_path_pedestrian", "bridge_path_pedestrian", "tunnel_path_pedestrian"];
+const RAIL = [
+  "road_major_rail", "road_transit_rail", "bridge_major_rail", "bridge_transit_rail",
+  "tunnel_major_rail", "tunnel_transit_rail",
+];
+const LAND_MISC = [
+  "landuse_school", "landuse_hospital", "landuse_pitch", "landuse_track", "landuse_cemetery",
+  "landcover_sand", "landcover_wetland", "landcover_ice", "aeroway_fill",
+];
+const LABELS_PLACE = [
+  "label_town", "label_city", "label_city_capital", "label_state",
+  "label_country_1", "label_country_2", "label_country_3",
+];
+const LABELS_WATER = ["water_name_point_label", "water_name_line_label", "waterway_line_label"];
+const LABELS_PLAIN = [
+  "highway-name-path", "highway-name-minor", "highway-name-major", "label_other",
+  "label_village", "poi_r1", "airport",
+];
+
+/**
+ * 배경 지도 레이어 하나의 색. 스타일 JSON 을 처음 다듬을 때와 조명 모드를
+ * 바꿀 때 똑같이 쓴다 — 첫 화면부터 모드 색으로 떠서 노란 도로가 번쩍이지 않는다.
+ */
+function basePaintFor(id: string, pal: BasePalette): Record<string, unknown> | null {
+  if (id === "background") return { "background-color": pal.background };
+  if (id === "landuse_residential") return { "fill-color": pal.residential };
+  if (LAND_MISC.includes(id)) return { "fill-color": pal.landMisc };
+  if (id === "landcover_wood") return { "fill-color": pal.wood, "fill-opacity": 0.9 };
+  if (id === "landcover_grass") return { "fill-color": pal.grass, "fill-opacity": 0.85 };
+  if (id === "park") return { "fill-color": pal.park, "fill-opacity": 0.9 };
+  if (id === "park_outline") return { "line-color": pal.park, "line-opacity": 0 };
+  if (id === "water") return { "fill-color": pal.water, "fill-outline-color": pal.water };
+  if (id.startsWith("waterway_") && !id.endsWith("_label")) return { "line-color": pal.waterLine };
+  if (id.endsWith("_casing")) {
+    const core = id.replace(/_casing$/, "");
+    if (ROAD_MAJOR.includes(core)) return { "line-color": pal.roadMajorCasing };
+    if (ROAD_MID.includes(core)) return { "line-color": pal.roadMidCasing };
+    if (ROAD_MINOR.includes(core) || ROAD_PATH.includes(core)) {
+      return { "line-color": pal.roadMinorCasing };
+    }
+    return null;
+  }
+  if (ROAD_MAJOR.includes(id)) return { "line-color": pal.roadMajor };
+  if (ROAD_MID.includes(id)) return { "line-color": pal.roadMid };
+  if (ROAD_MINOR.includes(id)) return { "line-color": pal.roadMinor };
+  if (ROAD_PATH.includes(id)) return { "line-color": pal.path };
+  if (RAIL.includes(id)) return { "line-color": pal.rail };
+  if (id.startsWith("boundary_")) return { "line-color": pal.boundary };
+  if (LABELS_PLACE.includes(id)) {
+    return { "text-color": pal.placeText, "text-halo-color": pal.labelHalo, "text-halo-width": 1.2 };
+  }
+  if (LABELS_WATER.includes(id)) {
+    return { "text-color": pal.waterLabel, "text-halo-color": pal.labelHalo };
+  }
+  if (LABELS_PLAIN.includes(id)) {
+    return { "text-color": pal.labelText, "text-halo-color": pal.labelHalo };
+  }
+  return null;
+}
+
+/** 지금 지도에 배경 팔레트를 다시 칠한다 */
+function applyBasePalette(map: MlMap, pal: BasePalette) {
+  for (const layer of map.getStyle().layers) {
+    const paint = basePaintFor(layer.id, pal);
+    if (!paint) continue;
+    for (const [prop, value] of Object.entries(paint)) {
+      map.setPaintProperty(
+        layer.id,
+        prop as Parameters<MlMap["setPaintProperty"]>[1],
+        value as Parameters<MlMap["setPaintProperty"]>[2],
+      );
+    }
+  }
+}
+
 /** OpenFreeMap Liberty 스타일을 localStorage(24h)로 즉시 복원해 리프레쉬 시 0ms 로 3D 지도를 띄운다 */
-async function loadBaseStyle(): Promise<StyleSpecification> {
+async function loadBaseStyle(mood: ResolvedMood): Promise<StyleSpecification> {
   if (!cachedStylePromise) {
     const stored = readCachedStyle();
     if (stored) {
@@ -166,9 +311,18 @@ async function loadBaseStyle(): Promise<StyleSpecification> {
   const raw = await cachedStylePromise;
   const cloned = structuredClone(raw);
 
-  // 모든 심볼 레이어가 한글(name:ko / name:nonlatin)을 우선 표시하도록 정리하고
-  // OpenFreeMap 기본 스타일을 의왕시 전용 에디토리얼 3D 카토그래피 팔레트로 세밀하게 다듬는다.
+  // 지도를 깨끗하게: 의왕 데이터와 겹치거나 잡음만 되는 기본 레이어를 걷어낸다
+  cloned.layers = cloned.layers.filter((l) => !BASE_DROP_LAYERS.has(l.id) && !l.id.endsWith("_hatching"));
+
+  const uiwangPoly: GeoJSON.Feature<GeoJSON.Polygon> = {
+    type: "Feature",
+    properties: {},
+    geometry: { type: "Polygon", coordinates: [ringToLngLat(UIWANG_BOUNDARY)] },
+  };
+  const palette = MOOD_SPECS[mood].base;
+
   for (const layer of cloned.layers) {
+    // 모든 글자는 한글(name:ko / name:nonlatin)을 먼저 쓴다
     if (layer.type === "symbol" && layer.layout && "text-field" in layer.layout) {
       const tf = (layer.layout as Record<string, unknown>)["text-field"];
       if (tf && JSON.stringify(tf).includes("name")) {
@@ -182,97 +336,26 @@ async function loadBaseStyle(): Promise<StyleSpecification> {
       }
     }
 
-    const paint = (layer.paint ?? {}) as Record<string, unknown>;
-    switch (layer.id) {
-      case "background":
-        paint["background-color"] = "#eef3f8";
-        break;
-      case "landcover_wood":
-        paint["fill-color"] = "#bce2cf";
-        paint["fill-opacity"] = 0.82;
-        break;
-      case "park":
-        paint["fill-color"] = "#cde9da";
-        paint["fill-opacity"] = 0.86;
-        break;
-      case "park_outline":
-        paint["line-color"] = "#5eb59a";
-        paint["line-opacity"] = 0.55;
-        break;
-      case "landcover_grass":
-        paint["fill-color"] = "#d8efe3";
-        paint["fill-opacity"] = 0.72;
-        break;
-      case "landuse_residential":
-        paint["fill-color"] = "#e6edf5";
-        break;
-      case "landuse_school":
-        paint["fill-color"] = "#e4f2f7";
-        break;
-      case "landuse_hospital":
-        paint["fill-color"] = "#fceef2";
-        break;
-      case "water":
-        paint["fill-color"] = "#60c2f0";
-        paint["fill-outline-color"] = "#2ea7e0";
-        break;
-      case "waterway_river":
-      case "waterway_other":
-        paint["line-color"] = "#4ab5eb";
-        break;
-      case "road_motorway":
-      case "bridge_motorway":
-      case "road_motorway_link":
-      case "bridge_motorway_link":
-        paint["line-color"] = "#d8e5f2";
-        break;
-      case "road_motorway_casing":
-      case "bridge_motorway_casing":
-      case "road_motorway_link_casing":
-      case "bridge_motorway_link_casing":
-        paint["line-color"] = "#9cb4cc";
-        break;
-      case "road_trunk_primary":
-      case "bridge_trunk_primary":
-        paint["line-color"] = "#ffffff";
-        break;
-      case "road_trunk_primary_casing":
-      case "bridge_trunk_primary_casing":
-        paint["line-color"] = "#bdcfe0";
-        break;
-      case "road_secondary_tertiary":
-      case "bridge_secondary_tertiary":
-        paint["line-color"] = "#fafcff";
-        break;
-      case "road_secondary_tertiary_casing":
-      case "bridge_secondary_tertiary_casing":
-        paint["line-color"] = "#cddbe8";
-        break;
-      case "road_minor":
-      case "bridge_street":
-        paint["line-color"] = "#ffffff";
-        break;
-      case "road_minor_casing":
-      case "bridge_street_casing":
-        paint["line-color"] = "#dae4ef";
-        break;
-      case "poi_r20":
-      case "poi_r7":
-      case "poi_transit":
-        // 과도한 기본 OSM 아이콘 노이즈를 고배율로 미뤄 의왕 3D 건축·공공데이터 시인성을 높인다
-        layer.minzoom = 15.4;
-        paint["text-opacity"] = 0.78;
-        paint["icon-opacity"] = 0.72;
-        break;
-      case "poi_r1":
-        layer.minzoom = 14.5;
-        paint["text-opacity"] = 0.82;
-        break;
-      default:
-        break;
+    // 도로명·동네 이름·물 이름은 의왕 안에서만, 시·군 이름은 인접 시 범위 안에서만 쓴다
+    if (layer.type === "symbol") {
+      const scope = UIWANG_ONLY_LABELS.has(layer.id)
+        ? uiwangPoly
+        : NEIGHBOR_ONLY_LABELS.has(layer.id)
+          ? NEIGHBOR_POLYGON
+          : null;
+      if (scope) {
+        const merged = andWithin(layer.filter, scope);
+        if (merged) layer.filter = merged;
+      }
     }
-    if (Object.keys(paint).length > 0) {
-      layer.paint = paint as typeof layer.paint;
+    if (layer.id === "poi_r1") {
+      // 기본 POI 는 아주 가까이에서만 — 앱의 카테고리 핀과 겹치지 않게
+      layer.minzoom = 16;
+    }
+
+    const paint = basePaintFor(layer.id, palette);
+    if (paint) {
+      layer.paint = { ...(layer.paint ?? {}), ...paint } as typeof layer.paint;
     }
   }
 
@@ -374,7 +457,7 @@ async function loadBaseStyle(): Promise<StyleSpecification> {
     source: "openmaptiles",
     "source-layer": "building",
     minzoom: 12.0,
-    filter: ["all", ["!", ["has", "hide_3d"]], initialOutsideFilter],
+    filter: ["all", ["!", ["has", "hide_3d"]], NEIGHBOR_3D_FILTER, initialOutsideFilter],
     paint: {
       // 의왕시 경계 밖은 저채도 슬레이트 톤 + 낮은 불투명도로 억제해 의왕시 내부 3D 건축물이 또렷하게 부각되게 한다
       "fill-extrusion-color": [
@@ -422,6 +505,47 @@ async function loadBaseStyle(): Promise<StyleSpecification> {
   }
 
   return cloned;
+}
+
+/**
+ * 3D 건물은 의왕과 맞닿은 시까지만 세운다 (NEIGHBOR_BBOX).
+ * 그 바깥은 평면 풋프린트만 남아 지평선 쪽이 깨끗하게 비워진다.
+ */
+const NEIGHBOR_3D_FILTER = ["within", NEIGHBOR_POLYGON] as ExpressionSpecification;
+/** 소통선 등 선 데이터도 인접 시 범위 안쪽만 */
+const NEIGHBOR_ONLY_FILTER = ["within", NEIGHBOR_POLYGON] as ExpressionSpecification;
+
+/**
+ * 빛줄기 대시 애니메이션 프레임. [선, 빈칸, 선, ...] 의 시작점을 조금씩 밀어
+ * 선이 진행 방향으로 흐르는 것처럼 보이게 한다 (MapLibre 에는 dash offset 이 없다).
+ */
+function buildDashFrames(dash: number, gap: number, step: number): number[][] {
+  const frames: number[][] = [];
+  for (let t = 0; t <= dash + 1e-9; t += step) frames.push([t, gap, dash - t]);
+  for (let t = step; t < gap - 1e-9; t += step) frames.push([0, t, dash, gap - t]);
+  return frames;
+}
+const FLOW_DASH_FRAMES = buildDashFrames(2.5, 7.5, 0.5);
+const FLOW_FRAME_MS = 70;
+
+/** 지도 축소 한계. 이보다 멀어지면 인접 시 바깥이 화면 대부분을 차지한다 */
+const MAP_MIN_ZOOM = 11.6;
+const MAP_MAX_ZOOM = 18.8;
+
+/**
+ * 카메라 중심을 인접 시 범위(NEIGHBOR_BBOX) 안에 묶는다.
+ *
+ * maxBounds 를 쓰지 않는 이유: maxBounds 는 "화면 전체"가 범위 안에 들도록
+ * 확대를 강제한다. 넓은 데스크톱 화면에서는 의왕 전경(줌 ~13)조차 범위를
+ * 넘어 강제로 확대돼 버린다. 중심만 묶으면 전경은 그대로 두고, 끌어서
+ * 인접 시 밖으로 나가는 것만 막는다.
+ */
+function constrainToNeighbor(lngLat: maplibregl.LngLat, zoom: number) {
+  const c = clampToNeighbor(lngLat.lat, lngLat.lng);
+  return {
+    center: new maplibregl.LngLat(c.lng, c.lat),
+    zoom: Math.min(MAP_MAX_ZOOM, Math.max(MAP_MIN_ZOOM, zoom)),
+  };
 }
 
 function emptyFC(): GeoJSON.FeatureCollection {
@@ -475,6 +599,38 @@ function buildCityBorderGeoJSON(): GeoJSON.FeatureCollection {
         },
       },
     ],
+  };
+}
+
+/**
+ * 인접 시 범위 바깥을 단계적으로 덮는 고리들 (원경 안개).
+ * 범위 끝에서 바깥으로 갈수록 진해져, 지도가 칼로 자른 듯 끝나지 않고
+ * 안개 속으로 스며들듯 사라진다. 각 고리의 불투명도는 o 속성에 둔다.
+ */
+function buildFarFadeGeoJSON(): GeoJSON.FeatureCollection {
+  const { minX, maxX, minY, maxY } = NEIGHBOR_BBOX;
+  const rect = (d: number): [number, number][] => [
+    [minX - d, minY - d],
+    [maxX + d, minY - d],
+    [maxX + d, maxY + d],
+    [minX - d, maxY + d],
+    [minX - d, minY - d],
+  ];
+  // 바깥 고리에서 안쪽 구멍 방향은 반대로 돌린다
+  const hole = (d: number) => rect(d).slice().reverse();
+  const steps: { from: number; to: number; o: number }[] = [
+    { from: 0, to: 0.01, o: 0.3 },
+    { from: 0.01, to: 0.022, o: 0.55 },
+    { from: 0.022, to: 0.04, o: 0.78 },
+    { from: 0.04, to: 3, o: 0.94 },
+  ];
+  return {
+    type: "FeatureCollection",
+    features: steps.map(({ from, to, o }) => ({
+      type: "Feature",
+      properties: { o },
+      geometry: { type: "Polygon", coordinates: [rect(to), hole(from)] },
+    })),
   };
 }
 
@@ -730,7 +886,7 @@ function solveTightUiwangCamera(
       const curCx = (minX + maxX) / 2;
       const curCy = (minY + maxY) / 2;
       const scale = Math.min(targetW / curW, targetH / curH);
-      const nextZoom = Math.max(10.5, Math.min(14.8, map.getZoom() + Math.log2(scale)));
+      const nextZoom = Math.max(MAP_MIN_ZOOM, Math.min(14.8, map.getZoom() + Math.log2(scale)));
       const curCenterPx = map.project(map.getCenter());
       const shifted = map.unproject([
         curCenterPx.x + (curCx - targetCx),
@@ -807,6 +963,8 @@ export default function Map3D(props: Map3DProps) {
 
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MlMap | null>(null);
+  /** 배경 지도를 마지막으로 어느 모드 색으로 칠했는지 — 같은 모드면 다시 칠하지 않는다 */
+  const appliedBaseMoodRef = useRef<ResolvedMood | null>(null);
   const [mapInstance, setMapInstance] = useState<MlMap | null>(null);
   const readyRef = useRef(false);
   const ownViewRef = useRef<{ lat: number; lng: number; level: number } | null>(null);
@@ -920,7 +1078,7 @@ export default function Map3D(props: Map3DProps) {
           console.warn("[Map3D] Overture 3D 건물 데이터 로드 생략(기본 OSM 유지):", err);
           return null;
         });
-        const style = await loadBaseStyle();
+        const style = await loadBaseStyle(resolveLightingMood(latestRef.current.lightingMood));
         if (cancelled || !containerRef.current) return;
 
         const initSpec = resolveQuality(latestRef.current.quality);
@@ -945,8 +1103,9 @@ export default function Map3D(props: Map3DProps) {
           pitch: 42,
           bearing: -16,
           maxPitch: 64,
-          minZoom: 10.2,
-          maxZoom: 18.8,
+          minZoom: MAP_MIN_ZOOM,
+          maxZoom: MAP_MAX_ZOOM,
+          transformConstrain: constrainToNeighbor,
           pixelRatio: Math.min(window.devicePixelRatio || 1, initSpec.maxPixelRatio),
           localIdeographFontFamily:
             'Pretendard, -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", sans-serif',
@@ -1263,7 +1422,23 @@ export default function Map3D(props: Map3DProps) {
             beforeBuildings,
           );
 
-          // 의왕시가 주변 시·군 위로 떠 있는 것처럼 보이게 하는 외곽 입체 그림자
+          // ── 원경 안개: 인접 시 범위 밖을 단계적으로 덮어 지도 끝을 부드럽게 지운다 ──
+          map.addSource("uiwang-far-fade-src", { type: "geojson", data: buildFarFadeGeoJSON() });
+          map.addLayer(
+            {
+              id: "uiwang-far-fade",
+              type: "fill",
+              source: "uiwang-far-fade-src",
+              paint: {
+                "fill-color": "#e8edf3",
+                "fill-opacity": ["get", "o"],
+                "fill-antialias": false,
+              },
+            },
+            beforeBuildings,
+          );
+
+          // 의왕시가 주변 시·군 위로 살짝 떠 보이게 하는 외곽 그림자 (은은하게)
           map.addLayer(
             {
               id: "uiwang-border-shadow",
@@ -1272,9 +1447,9 @@ export default function Map3D(props: Map3DProps) {
               layout: { "line-join": "round", "line-cap": "round" },
               paint: {
                 "line-color": "#040c1a",
-                "line-width": ["interpolate", ["linear"], ["zoom"], 10, 18, 14, 28, 17, 36],
+                "line-width": ["interpolate", ["linear"], ["zoom"], 10, 14, 14, 22, 17, 28],
                 "line-blur": 14,
-                "line-opacity": 0.58,
+                "line-opacity": 0.3,
               },
             },
             beforeBuildings,
@@ -1288,23 +1463,9 @@ export default function Map3D(props: Map3DProps) {
               layout: { "line-join": "round", "line-cap": "round" },
               paint: {
                 "line-color": "#38bdf8",
-                "line-width": ["interpolate", ["linear"], ["zoom"], 10, 12, 14, 21, 17, 27],
-                "line-blur": 8,
-                "line-opacity": 0.62,
-              },
-            },
-            beforeBuildings,
-          );
-          map.addLayer(
-            {
-              id: "uiwang-border-casing",
-              type: "line",
-              source: "uiwang-border-src",
-              layout: { "line-join": "round", "line-cap": "round" },
-              paint: {
-                "line-color": "#ffffff",
-                "line-width": ["interpolate", ["linear"], ["zoom"], 10, 7.5, 14, 11.5, 17, 14.5],
-                "line-opacity": 1,
+                "line-width": ["interpolate", ["linear"], ["zoom"], 10, 6, 14, 10, 17, 14],
+                "line-blur": 6,
+                "line-opacity": 0.38,
               },
             },
             beforeBuildings,
@@ -1316,25 +1477,9 @@ export default function Map3D(props: Map3DProps) {
               source: "uiwang-border-src",
               layout: { "line-join": "round", "line-cap": "round" },
               paint: {
-                "line-color": "#0284c7",
-                "line-width": ["interpolate", ["linear"], ["zoom"], 10, 4.2, 14, 6.6, 17, 8.2],
-                "line-opacity": 1,
-              },
-            },
-            beforeBuildings,
-          );
-
-          // 시 경계 상단 하이라이트 라인 (3D 건물 아래 지형 패스에 포함시켜 지형 RTT가 건물을 덮지 않도록 함)
-          map.addLayer(
-            {
-              id: "uiwang-border-top-accent",
-              type: "line",
-              source: "uiwang-border-src",
-              layout: { "line-join": "round", "line-cap": "round" },
-              paint: {
-                "line-color": "#7dd3fc",
-                "line-width": ["interpolate", ["linear"], ["zoom"], 10, 1.6, 15, 2.8],
-                "line-opacity": 0.92,
+                "line-color": "#0ea5e9",
+                "line-width": ["interpolate", ["linear"], ["zoom"], 10, 1.6, 14, 2.4, 17, 3.2],
+                "line-opacity": 0.95,
               },
             },
             beforeBuildings,
@@ -1427,6 +1572,23 @@ export default function Map3D(props: Map3DProps) {
             },
             beforeBuildings,
           );
+          // 디지털 트윈 전용: 건물 바닥 윤곽 주위의 시안 발광 (평소엔 꺼 둔다)
+          map.addLayer(
+            {
+              id: "uiwang-twin-edge-glow",
+              type: "line",
+              source: "uiwang-overture-buildings-src",
+              minzoom: 13,
+              layout: { visibility: "none", "line-join": "round" },
+              paint: {
+                "line-color": "#22d3ee",
+                "line-width": ["interpolate", ["linear"], ["zoom"], 13, 1.5, 16.5, 5],
+                "line-blur": ["interpolate", ["linear"], ["zoom"], 13, 1.2, 16.5, 4],
+                "line-opacity": 0.42,
+              },
+            },
+            beforeBuildings,
+          );
 
           // ── 의왕시 전역 Overture 3D 건축물 본체 & 고층 옥탑 코어 (LoD 1.5, 의왕 시내는 항상 100% 불투명) ──
           map.addLayer({
@@ -1486,7 +1648,11 @@ export default function Map3D(props: Map3DProps) {
               overtureFallbackActive = true;
               // Overture 데이터를 못 불러온 예외 상황에는 의왕 내부 건물이 비지 않도록 기본 OSM 건물을 불투명으로 복원
               if (map.getLayer("uiwang-buildings-3d")) {
-                map.setFilter("uiwang-buildings-3d", ["!", ["has", "hide_3d"]]);
+                map.setFilter("uiwang-buildings-3d", [
+                  "all",
+                  ["!", ["has", "hide_3d"]],
+                  NEIGHBOR_3D_FILTER,
+                ]);
                 map.setPaintProperty("uiwang-buildings-3d", "fill-extrusion-opacity", 1);
               }
               if (map.getLayer("uiwang-buildings-shadow")) {
@@ -1507,6 +1673,7 @@ export default function Map3D(props: Map3DProps) {
               map.setFilter("uiwang-buildings-3d", [
                 "all",
                 ["!", ["has", "hide_3d"]],
+                NEIGHBOR_3D_FILTER,
                 outsideClipFilter,
               ]);
             }
@@ -1630,6 +1797,7 @@ export default function Map3D(props: Map3DProps) {
               id: "traffic-casing",
               type: "line",
               source: "traffic-src",
+              filter: NEIGHBOR_ONLY_FILTER,
               layout: { "line-cap": "round", "line-join": "round" },
               paint: {
                 "line-color": "#23201c",
@@ -1660,6 +1828,7 @@ export default function Map3D(props: Map3DProps) {
               id: "traffic-line",
               type: "line",
               source: "traffic-src",
+              filter: NEIGHBOR_ONLY_FILTER,
               layout: { "line-cap": "round", "line-join": "round" },
               paint: {
                 "line-color": [
@@ -1689,6 +1858,59 @@ export default function Map3D(props: Map3DProps) {
                   0.85,
                   0.52,
                 ],
+              },
+            },
+            beforeBuildings,
+          );
+
+          // 디지털 트윈 전용: 소통선 위를 흐르는 빛줄기 (대시 무늬를 돌려 움직임을 만든다)
+          map.addLayer(
+            {
+              id: "traffic-flow",
+              type: "line",
+              source: "traffic-src",
+              filter: NEIGHBOR_ONLY_FILTER,
+              layout: { visibility: "none", "line-cap": "butt", "line-join": "round" },
+              paint: {
+                "line-color": [
+                  "match",
+                  ["get", "level"],
+                  "congested",
+                  "#fecaca",
+                  "slow",
+                  "#fef3c7",
+                  "#e0f7ff",
+                ],
+                "line-width": ["interpolate", ["linear"], ["zoom"], 11, 1.2, 15, 2.6, 18, 4],
+                "line-blur": 0.8,
+                "line-opacity": 0.95,
+                "line-dasharray": FLOW_DASH_FRAMES[0],
+              },
+            },
+            beforeBuildings,
+          );
+
+          // 디지털 트윈 전용: 인접 시 범위 간선도로망 위를 흐르는 시안 빛줄기.
+          // 실시간 소통 데이터가 비어 있어도 도시가 살아 움직이는 느낌을 준다.
+          map.addLayer(
+            {
+              id: "twin-road-flow",
+              type: "line",
+              source: "openmaptiles",
+              "source-layer": "transportation",
+              minzoom: 11,
+              filter: [
+                "all",
+                ["match", ["get", "class"], ["motorway", "trunk", "primary", "secondary"], true, false],
+                ["within", NEIGHBOR_POLYGON],
+              ],
+              layout: { visibility: "none", "line-cap": "butt", "line-join": "round" },
+              paint: {
+                "line-color": "#67e8f9",
+                "line-width": ["interpolate", ["linear"], ["zoom"], 11, 0.8, 14, 1.6, 17, 2.8],
+                "line-blur": 0.6,
+                "line-opacity": 0.7,
+                "line-dasharray": FLOW_DASH_FRAMES[0],
               },
             },
             beforeBuildings,
@@ -2984,13 +3206,19 @@ export default function Map3D(props: Map3DProps) {
       map.setPixelRatio(targetPr);
     }
 
-    // 2) 방향광 (낮·노을·야경 조명)
+    // 2) 방향광 (낮·노을·야경·트윈 조명)
     map.setLight({
       anchor: "viewport",
       color: moodSpec.lightColor,
       intensity: moodSpec.lightIntensity,
       position: moodSpec.lightPosition,
     });
+
+    // 2-1) 배경 지도를 모드 색으로 다시 칠한다 (모드가 바뀔 때만)
+    if (appliedBaseMoodRef.current !== moodSpec.id) {
+      applyBasePalette(map, moodSpec.base);
+      appliedBaseMoodRef.current = moodSpec.id;
+    }
 
     const terrainOn = p.activeLayers.terrain && spec.terrain;
     const terrainLiftM = terrainOn ? 3.5 : 0;
@@ -3098,6 +3326,12 @@ export default function Map3D(props: Map3DProps) {
         "fill-extrusion-color",
         buildArchitecturalColorExpr(moodSpec.id),
       );
+      // 트윈은 살짝 비치는 유리 매스로
+      map.setPaintProperty(
+        "uiwang-overture-buildings-3d",
+        "fill-extrusion-opacity",
+        moodSpec.twin ? 0.93 : 1,
+      );
     }
     if (map.getLayer("uiwang-overture-roofs-3d")) {
       const showRoofs = p.activeLayers.buildings && spec.id !== "low";
@@ -3158,6 +3392,54 @@ export default function Map3D(props: Map3DProps) {
         p.activeLayers.buildings && spec.id !== "low" ? "visible" : "none",
       );
       map.setPaintProperty("uiwang-overture-outline", "line-color", moodSpec.footprintOutline);
+      map.setPaintProperty(
+        "uiwang-overture-outline",
+        "line-width",
+        moodSpec.twin
+          ? ["interpolate", ["linear"], ["zoom"], 13.4, 0.9, 16.5, 1.8]
+          : ["interpolate", ["linear"], ["zoom"], 13.4, 0.6, 16.5, 1.3],
+      );
+    }
+    if (map.getLayer("uiwang-twin-edge-glow")) {
+      map.setLayoutProperty(
+        "uiwang-twin-edge-glow",
+        "visibility",
+        moodSpec.twin && p.activeLayers.buildings && spec.id !== "low" ? "visible" : "none",
+      );
+    }
+    if (map.getLayer("traffic-flow")) {
+      map.setLayoutProperty("traffic-flow", "visibility", moodSpec.twin ? "visible" : "none");
+    }
+    if (map.getLayer("twin-road-flow")) {
+      map.setLayoutProperty("twin-road-flow", "visibility", moodSpec.twin ? "visible" : "none");
+    }
+    if (map.getLayer("gits-traffic-layer")) {
+      map.setPaintProperty("gits-traffic-layer", "raster-opacity", moodSpec.twin ? 0.6 : 0.9);
+    }
+    if (map.getLayer("traffic-casing")) {
+      map.setLayoutProperty("traffic-casing", "visibility", moodSpec.twin ? "none" : "visible");
+    }
+    if (map.getLayer("traffic-line")) {
+      const k = moodSpec.twin ? 0.55 : 1;
+      map.setPaintProperty("traffic-line", "line-width", [
+        "match",
+        ["get", "level"],
+        "congested",
+        6.2 * k,
+        "slow",
+        5 * k,
+        3.6 * k,
+      ]);
+      // 트윈에서는 소통 색을 한 단계 눌러 위를 흐르는 빛줄기가 주인공이 되게 한다
+      map.setPaintProperty("traffic-line", "line-opacity", [
+        "match",
+        ["get", "level"],
+        "congested",
+        moodSpec.twin ? 0.7 : 0.92,
+        "slow",
+        moodSpec.twin ? 0.6 : 0.85,
+        moodSpec.twin ? 0.32 : 0.52,
+      ]);
     }
     if (map.getLayer("uiwang-building-hover")) {
       map.setPaintProperty(
@@ -3240,9 +3522,9 @@ export default function Map3D(props: Map3DProps) {
           "sky-color": rainy ? "#8fa1b3" : badAir ? "#c9b89c" : moodSpec.skyColor,
           "horizon-color": rainy ? "#cfd8e3" : badAir ? "#e8d6b9" : moodSpec.horizonColor,
           "fog-color": rainy ? "#d8e0e8" : badAir ? "#ede0cb" : moodSpec.fogColor,
-          "sky-horizon-blend": 0.62,
+          "sky-horizon-blend": moodSpec.twin ? 0.5 : 0.62,
           "horizon-fog-blend": 0.72,
-          "fog-ground-blend": moodSpec.id === "night" ? 0.55 : 0.85,
+          "fog-ground-blend": moodSpec.fogGroundBlend,
         });
       } else {
         map.setSky({ "atmosphere-blend": 0 });
@@ -3251,18 +3533,18 @@ export default function Map3D(props: Map3DProps) {
       /* 구형 WebGL 컨텍스트에서 스카이 미지원 시 무시 */
     }
 
-    // 6) 시간대 지면 베일 · 시 경계 스포트라이트 음영 · 4중 발광 경계선 동기화
+    // 6) 시간대 지면 베일 · 원경 안개 · 시 경계 스포트라이트 음영 · 경계선 동기화
     if (map.getLayer("uiwang-mood-veil")) {
       map.setPaintProperty(
         "uiwang-mood-veil",
         "fill-color",
         moodSpec.id === "sunset" ? "#d97742" : "#0b1324",
       );
-      map.setPaintProperty(
-        "uiwang-mood-veil",
-        "fill-opacity",
-        moodSpec.id === "night" ? 0.56 : moodSpec.id === "sunset" ? 0.05 : 0,
-      );
+      // 밤·트윈은 바탕을 직접 어둡게 칠하므로 베일이 필요 없다. 노을만 엷은 노을빛을 얹는다
+      map.setPaintProperty("uiwang-mood-veil", "fill-opacity", moodSpec.id === "sunset" ? 0.05 : 0);
+    }
+    if (map.getLayer("uiwang-far-fade")) {
+      map.setPaintProperty("uiwang-far-fade", "fill-color", moodSpec.farFadeColor);
     }
     if (map.getLayer("uiwang-mask-fill")) {
       map.setPaintProperty("uiwang-mask-fill", "fill-color", moodSpec.maskColor);
@@ -3275,14 +3557,8 @@ export default function Map3D(props: Map3DProps) {
     if (map.getLayer("uiwang-border-outer-glow")) {
       map.setPaintProperty("uiwang-border-outer-glow", "line-color", moodSpec.borderGlow);
     }
-    if (map.getLayer("uiwang-border-casing")) {
-      map.setPaintProperty("uiwang-border-casing", "line-color", moodSpec.borderCasing);
-    }
     if (map.getLayer("uiwang-border-line")) {
       map.setPaintProperty("uiwang-border-line", "line-color", moodSpec.borderCore);
-    }
-    if (map.getLayer("uiwang-border-top-accent")) {
-      map.setPaintProperty("uiwang-border-top-accent", "line-color", moodSpec.borderGlow);
     }
   };
 
@@ -4292,6 +4568,22 @@ export default function Map3D(props: Map3DProps) {
     dimOutside,
   ]);
 
+  // 디지털 트윈: 간선도로와 (켜져 있으면) 소통선 위로 빛줄기를 흘린다. 트윈일 때만 돈다
+  useEffect(() => {
+    if (!mapReady || lightingMood !== "twin") return;
+    const layers = activeLayers.traffic ? ["twin-road-flow", "traffic-flow"] : ["twin-road-flow"];
+    let frame = 0;
+    const timer = window.setInterval(() => {
+      const map = mapRef.current;
+      if (!map || document.hidden) return;
+      frame = (frame + 1) % FLOW_DASH_FRAMES.length;
+      for (const id of layers) {
+        if (map.getLayer(id)) map.setPaintProperty(id, "line-dasharray", FLOW_DASH_FRAMES[frame]);
+      }
+    }, FLOW_FRAME_MS);
+    return () => window.clearInterval(timer);
+  }, [mapReady, lightingMood, activeLayers.traffic]);
+
   // 공공데이터 소스 갱신 반영
   useEffect(() => {
     if (!mapReady) return;
@@ -4632,7 +4924,10 @@ export default function Map3D(props: Map3DProps) {
         map={mapInstance}
         enabled={activeLayers.weatherFx}
         weather={weatherNow ?? null}
-        resolvedMood={resolveLightingMood(lightingMood)}
+        resolvedMood={
+          // 날씨 연출은 트윈을 밤과 같이 그린다
+          resolveLightingMood(lightingMood) === "twin" ? "night" : resolveLightingMood(lightingMood)
+        }
       />
       {hoverTip && (
         <div

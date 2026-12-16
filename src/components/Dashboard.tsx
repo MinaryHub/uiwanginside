@@ -111,6 +111,7 @@ import NoticesPanel from "@/components/panels/NoticesPanel";
 import DongComparePanel from "@/components/panels/DongComparePanel";
 import SubwayPanel from "@/components/panels/SubwayPanel";
 import LocalCurrencyPanel from "@/components/panels/LocalCurrencyPanel";
+import BuildBadge from "@/components/BuildBadge";
 import {
   ALL_MAP_FILTER_IDS,
   CAMERA_PRESETS,
@@ -2315,6 +2316,9 @@ function DashboardInner({
           setLayerPanelOpen(false);
         }}
       />
+
+      {/* 맨 아래 가운데: 방문자 수 · 빌드 버전 (지도 조작을 막지 않는다) */}
+      <BuildBadge className="absolute bottom-[calc(env(safe-area-inset-bottom,0px)+3px)] left-1/2 z-10 -translate-x-1/2" />
 
       {/* 우하단 순수 카메라 조작 캡슐 (중복 조명 버튼 제거, 시점·정북·내 위치·확대/축소만 유지) */}
       <div

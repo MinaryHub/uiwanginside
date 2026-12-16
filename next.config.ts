@@ -1,6 +1,35 @@
 import type { NextConfig } from "next";
+import { execSync } from "node:child_process";
+import pkg from "./package.json";
+
+/**
+ * 화면 구석에 작게 찍을 빌드 버전.
+ *
+ * 커밋은 도커 빌드 인자(GIT_SHA) → Vercel(VERCEL_GIT_COMMIT_SHA) → 로컬 git
+ * 순으로 찾는다. 도커 빌드 컨텍스트에는 .git 이 없어(.dockerignore) git 을
+ * 부를 수 없으므로 인자가 먼저다.
+ */
+function buildSha(): string {
+  const fromEnv = process.env.GIT_SHA ?? process.env.VERCEL_GIT_COMMIT_SHA;
+  if (fromEnv && fromEnv !== "unknown") return fromEnv.slice(0, 7);
+  try {
+    return execSync("git rev-parse --short HEAD", { stdio: ["ignore", "pipe", "ignore"] })
+      .toString()
+      .trim();
+  } catch {
+    return "dev";
+  }
+}
 
 const nextConfig: NextConfig = {
+  // 클라이언트 번들에 빌드 시점 값으로 박힌다
+  env: {
+    NEXT_PUBLIC_APP_VERSION: pkg.version,
+    NEXT_PUBLIC_BUILD_SHA: buildSha(),
+    NEXT_PUBLIC_BUILT_AT: process.env.BUILT_AT && process.env.BUILT_AT !== "unknown"
+      ? process.env.BUILT_AT
+      : new Date().toISOString(),
+  },
   /**
    * 자체 호스팅(라즈베리파이)용 산출물.
    *

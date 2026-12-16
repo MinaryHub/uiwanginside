@@ -30,6 +30,8 @@ declare namespace kakao.maps {
       paddingLeft?: number,
     ): void;
     relayout(): void;
+    /** 가장 멀리 축소할 수 있는 level (클수록 멀다) */
+    setMaxLevel(level: number): void;
     addOverlayMapTypeId?(mapTypeId: number): void;
     removeOverlayMapTypeId?(mapTypeId: number): void;
   }

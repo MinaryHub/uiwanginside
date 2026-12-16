@@ -208,6 +208,25 @@ export function loadUiwangBuildings3D(): Promise<DecodedBuildings3D> {
  * 시간대별(낮·노을·야경) 고디테일 3D 건축 자재 팔레트 표현식.
  */
 export function buildArchitecturalColorExpr(mood: ResolvedMood): ExpressionSpecification {
+  if (mood === "twin") {
+    // 디지털 트윈: 짙은 유리 매스. 높을수록 시안이 차오른다. 용도 차이는 아주 약하게만 둔다
+    return [
+      "match",
+      ["get", "c"],
+      "a",
+      ["interpolate", ["linear"], ["get", "h"], 15, "#0b2236", 45, "#0f3a5a", 90, "#1a6b96"],
+      "r",
+      ["interpolate", ["linear"], ["get", "h"], 4, "#081a2a", 18, "#0c2638"],
+      "c",
+      ["interpolate", ["linear"], ["get", "h"], 8, "#0b2a40", 35, "#0f4c70", 70, "#1b86b8"],
+      "s",
+      ["interpolate", ["linear"], ["get", "h"], 6, "#0a2a33", 24, "#0e4250"],
+      "i",
+      ["interpolate", ["linear"], ["get", "h"], 5, "#091a26", 20, "#0d2534"],
+      ["interpolate", ["linear"], ["get", "h"], 4, "#0a1d2e", 22, "#0f3350", 60, "#1a5f8a"],
+    ];
+  }
+
   if (mood === "night") {
     return [
       "match",
@@ -244,31 +263,31 @@ export function buildArchitecturalColorExpr(mood: ResolvedMood): ExpressionSpeci
     ];
   }
 
-  // 낮(day): 미래형 스마트시티 건축 팔레트 (쿨 알라바스터 · 글래스 시안 · 에코 민트스톤)
+  // 낮(day): 화이트 건축 모형. 흰색 한 계열에 높이만큼 아이스블루가 스민다.
+  // 용도별 색 차이는 가까이 봐야 느껴질 만큼만 남긴다 — 색이 많으면 도시가 지저분해 보인다.
   return [
     "match",
     ["get", "c"],
-    // 아파트: 깔끔한 쿨 알라바스터~실버 콘크리트, 초고층일수록 글래스 블루
     "a",
-    ["interpolate", ["linear"], ["get", "h"], 15, "#edf2f7", 35, "#dce8f5", 65, "#b3d4f2"],
-    // 일반 주거·빌라·단독: 정제된 라이트 플래티넘 스톤
+    ["interpolate", ["linear"], ["get", "h"], 15, "#f7f9fc", 40, "#eaf1f8", 80, "#d3e3f3"],
     "r",
-    ["interpolate", ["linear"], ["get", "h"], 4, "#f1f4f8", 14, "#e6ecf3", 26, "#dae3ee"],
-    // 상업·오피스·테크노파크: 미래형 글래스 시안-코발트
+    ["interpolate", ["linear"], ["get", "h"], 4, "#fafbfd", 20, "#eff3f8"],
+    // 상업·오피스: 유리 느낌으로 조금 더 푸르게
     "c",
-    ["interpolate", ["linear"], ["get", "h"], 8, "#d4eaf8", 28, "#a2d2f2", 60, "#6ab7eb"],
-    // 학교·도서관·공공청사: 차분한 에코 민트-스톤
+    ["interpolate", ["linear"], ["get", "h"], 8, "#f1f6fb", 30, "#dcebf7", 70, "#bcd8f0"],
     "s",
-    ["interpolate", ["linear"], ["get", "h"], 6, "#e1f2ee", 24, "#c5e6de"],
-    // 산업·공장·물류창고: 매트 티타늄 슬레이트
+    ["interpolate", ["linear"], ["get", "h"], 6, "#f3f8f7", 24, "#e4efee"],
     "i",
-    ["interpolate", ["linear"], ["get", "h"], 5, "#d6dfe9", 20, "#bfcdda"],
-    // 기타 일반 건축물
-    ["interpolate", ["linear"], ["get", "h"], 4, "#eef3f8", 20, "#dfe9f4", 55, "#b5d3ef"],
+    ["interpolate", ["linear"], ["get", "h"], 5, "#eef1f5", 20, "#e1e6ec"],
+    ["interpolate", ["linear"], ["get", "h"], 4, "#f8fafc", 25, "#ecf1f7", 60, "#d6e4f2"],
   ];
 }
 
 export function buildRoofColorExpr(mood: ResolvedMood): ExpressionSpecification {
+  if (mood === "twin") {
+    // 옥탑은 발광 포인트 — 트윈 장면에서 도시의 높낮이를 빛점으로 읽게 한다
+    return ["match", ["get", "c"], "c", "#67e8f9", "a", "#38bdf8", "s", "#2dd4bf", "#22d3ee"];
+  }
   if (mood === "night") {
     return [
       "match",
@@ -293,15 +312,5 @@ export function buildRoofColorExpr(mood: ResolvedMood): ExpressionSpecification 
       "#dce0e8",
     ];
   }
-  return [
-    "match",
-    ["get", "c"],
-    "c",
-    "#7ec0eb",
-    "a",
-    "#c9dceb",
-    "s",
-    "#b0dbd1",
-    "#c6d6e6",
-  ];
+  return ["match", ["get", "c"], "c", "#d4e6f6", "a", "#ffffff", "s", "#eef6f4", "#f7f9fc"];
 }

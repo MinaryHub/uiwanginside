@@ -159,6 +159,9 @@ export function installKakaoShim(L: L): void {
         animate: false,
       });
     }
+    setMaxLevel(level: number) {
+      this.l.setMinZoom(toZoom(level));
+    }
     private trafficOverlay: Leaflet.TileLayer | null = null;
     relayout() {
       this.l.invalidateSize();

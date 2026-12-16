@@ -17,6 +17,47 @@ export const UIWANG = {
 } as const;
 
 /**
+ * 지도가 다룰 수 있는 범위 — 의왕시와 맞닿은 시(안양·군포·수원·과천·성남·용인 수지)까지.
+ *
+ * 지도 이동(3D·2D 모두)은 화면 중심이 이 사각형을 벗어나지 못하게 묶고,
+ * 3D 건물도 이 안쪽만 세운다. 멀리 서울·인천까지 건물을 세우면 GPU 만 쓰고
+ * 의왕이 묻힌다. 각 시 시가지의 바깥 끝을 기준으로 잡았다
+ * (서: 안양 석수·군포 산본, 동: 성남 분당·용인 수지, 남: 수원 권선, 북: 과천).
+ */
+export const NEIGHBOR_BBOX = {
+  minX: 126.86,
+  maxX: 127.14,
+  minY: 37.235,
+  maxY: 37.47,
+} as const;
+
+/** 좌표를 인접 시 범위 안으로 끌어 넣는다 */
+export function clampToNeighbor(lat: number, lng: number): { lat: number; lng: number } {
+  return {
+    lat: Math.min(NEIGHBOR_BBOX.maxY, Math.max(NEIGHBOR_BBOX.minY, lat)),
+    lng: Math.min(NEIGHBOR_BBOX.maxX, Math.max(NEIGHBOR_BBOX.minX, lng)),
+  };
+}
+
+/** 인접 시 범위 사각형 (GeoJSON, [경도, 위도]) — 3D 건물 within 필터용 */
+export const NEIGHBOR_POLYGON: GeoJSON.Feature<GeoJSON.Polygon> = {
+  type: "Feature",
+  properties: {},
+  geometry: {
+    type: "Polygon",
+    coordinates: [
+      [
+        [NEIGHBOR_BBOX.minX, NEIGHBOR_BBOX.minY],
+        [NEIGHBOR_BBOX.maxX, NEIGHBOR_BBOX.minY],
+        [NEIGHBOR_BBOX.maxX, NEIGHBOR_BBOX.maxY],
+        [NEIGHBOR_BBOX.minX, NEIGHBOR_BBOX.maxY],
+        [NEIGHBOR_BBOX.minX, NEIGHBOR_BBOX.minY],
+      ],
+    ],
+  },
+};
+
+/**
  * 의왕시 행정동.
  * 좌표·인구·면적의 단일 출처는 population.ts 의 DONG_POPULATION 이다.
  * 두 곳에 좌표를 두면 반드시 어긋나므로 여기서는 다시 내보내기만 한다.
