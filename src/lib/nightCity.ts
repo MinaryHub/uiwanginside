@@ -17,10 +17,11 @@ import type { ExpressionSpecification, Map as MlMap } from "maplibre-gl";
 /**
  * 창 무늬 한 장 — 무늬는 건물 벽을 따라 바둑판처럼 반복된다.
  *
- * 무늬 한 칸이 실제 한 층(약 3m)이 되게 줌마다 크기가 다른 무늬를 쓴다.
- * MapLibre 의 벽 무늬는 화면 픽셀 크기가 고정이라, 무늬 하나로는 줌을 당길수록
- * 층이 커지거나(멀리) 잘아진다(가까이). 줌 단계마다 두 배 큰 무늬로 바꾸면
- * 어느 줌에서든 한 칸이 2~4m, 대략 한 층으로 보인다.
+ * 무늬는 하나만 쓴다. MapLibre 의 벽 무늬는 화면 픽셀 크기가 고정이라 줌에 따라
+ * 한 칸이 나타내는 층 높이가 서서히 변하지만(줌 16 에서 6m, 17 에서 3m, 18 에서 1.5m),
+ * 끊김 없이 변해 눈에 거슬리지 않는다. 줌 단계마다 무늬를 바꿔 끼우면 층 높이는 맞출 수
+ * 있어도 바꿔 끼우는 순간 창이 한꺼번에 두 배로 튀어 더 부자연스러웠다.
+ * 많이 보는 동네 줌(17 안팎)에서 한 칸이 한 층이 되게 잡았다.
  */
 interface WindowStyle {
   id: string;
@@ -37,29 +38,24 @@ interface WindowStyle {
 
 const WINDOW_STYLES: WindowStyle[] = [
   // 아파트 — 전구색 위주, 가끔 주광색·TV 빛. 세대 단위로 켜진다
-  { id: "win-res-a", lit: 0.5, colors: ["#ffc978", "#ffd796", "#ffbf66", "#f3ecdc", "#9fbfff"], wall: "#0f1626", dark: "#1a2438", seed: 11 },
-  { id: "win-res-b", lit: 0.34, colors: ["#ffc470", "#ffdca6", "#ffd08a", "#eef0f5", "#8fb4ff"], wall: "#0e1524", dark: "#182235", seed: 29 },
+  { id: "win-res-a", lit: 0.64, colors: ["#ffd286", "#ffe0a8", "#ffca78", "#fbf3e2", "#b5ceff"], wall: "#1d2a44", dark: "#2c3a57", seed: 11 },
+  { id: "win-res-b", lit: 0.5, colors: ["#ffcd80", "#ffe4b4", "#ffd998", "#f4f5f8", "#a6c4ff"], wall: "#1b2842", dark: "#2a3854", seed: 29 },
   // 상업·오피스 — 흰 형광빛, 층 전체가 켜진 곳이 많다
-  { id: "win-com-a", lit: 0.72, colors: ["#e8f0ff", "#f5f7ff", "#dbe7ff", "#fff0cf"], wall: "#0f1728", dark: "#1b2740", seed: 47 },
-  { id: "win-com-b", lit: 0.55, colors: ["#fff3d6", "#e9f1ff", "#ffe6b3", "#dce8ff"], wall: "#0f1626", dark: "#1a253c", seed: 83 },
+  { id: "win-com-a", lit: 0.82, colors: ["#f2f6ff", "#ffffff", "#e6eeff", "#fff4da"], wall: "#1d2a45", dark: "#2d3b5a", seed: 47 },
+  { id: "win-com-b", lit: 0.68, colors: ["#fff6e0", "#f1f6ff", "#ffecc2", "#e6eeff"], wall: "#1c2943", dark: "#2b3a57", seed: 83 },
   // 학교·공공·공장 — 야간에는 드문드문
-  { id: "win-sparse", lit: 0.12, colors: ["#e4ecfb", "#ffe0a6"], wall: "#0e1422", dark: "#172033", seed: 101 },
+  { id: "win-sparse", lit: 0.22, colors: ["#edf2fd", "#ffe6b4"], wall: "#1b2740", dark: "#293652", seed: 101 },
   // 그 밖
-  { id: "win-mix", lit: 0.4, colors: ["#ffd08a", "#eef3ff", "#ffc673", "#a9c4ff"], wall: "#0f1626", dark: "#19233a", seed: 131 },
+  { id: "win-mix", lit: 0.54, colors: ["#ffd896", "#f4f7ff", "#ffcf84", "#b8cfff"], wall: "#1c2943", dark: "#2b3955", seed: 131 },
 ];
 
 /** 무늬 한 장의 창 칸 수 (가로·세로) — 8층·8칸마다 반복 */
 const GRID = 8;
 /**
- * 줌 단계별 무늬 크기(물리 픽셀, pixelRatio 2).
- * 줌 z 에서 벽 1m ≈ 2^z / 65536 화면 픽셀이므로, 한 칸(= 크기/2/GRID 화면 픽셀)은
- *   L0 32px  줌 15~16 → 4~2m
- *   L1 64px  줌 16~17 → 4~2m
- *   L2 128px 줌 17~18 → 4~2m
- *   L3 256px 줌 18~   → 4~2m
+ * 무늬 크기(물리 픽셀, pixelRatio 2 → 화면 48px, 한 칸 6px).
+ * 줌 z 에서 벽 1m ≈ 2^z / 65536 화면 픽셀 → 줌 17 에서 한 칸 ≈ 3m (한 층).
  */
-const LEVEL_SIZES = [32, 64, 128, 256];
-const LEVEL_ZOOMS = [16, 17, 18];
+const SIZE = 96;
 
 /** 시드가 같으면 늘 같은 창 배치 — 새로고침마다 불이 바뀌지 않게 */
 function rng(seed: number) {
@@ -93,10 +89,10 @@ function layout(style: WindowStyle): Cell[][] {
     for (let u = 0; u < GRID / 2; u++) {
       const home = rand() < style.lit;
       const color = pickColor();
-      const level = 0.72 + rand() * 0.28;
+      const level = 0.86 + rand() * 0.14;
       for (let k = 0; k < 2; k++) {
         // 켜진 집도 방 하나는 꺼져 있을 수 있고, 꺼진 집도 가끔 작은 불 하나
-        const on = home ? rand() < 0.82 : rand() < 0.06;
+        const on = home ? rand() < 0.86 : rand() < 0.08;
         row.push({ on, color, level, curtain: rand() < 0.25 });
       }
     }
@@ -149,14 +145,10 @@ function drawWindows(style: WindowStyle, cells: Cell[][], size: number): ImageDa
 
 export function registerWindowPatterns(map: MlMap): void {
   for (const st of WINDOW_STYLES) {
-    const cells = layout(st);
-    LEVEL_SIZES.forEach((size, lv) => {
-      const id = `${st.id}-${lv}`;
-      if (map.hasImage(id)) return;
-      const img = drawWindows(st, cells, size);
-      if (!img) return;
-      map.addImage(id, { width: size, height: size, data: new Uint8Array(img.data.buffer) }, { pixelRatio: 2 });
-    });
+    if (map.hasImage(st.id)) continue;
+    const img = drawWindows(st, layout(st), SIZE);
+    if (!img) continue;
+    map.addImage(st.id, { width: SIZE, height: SIZE, data: new Uint8Array(img.data.buffer) }, { pixelRatio: 2 });
   }
 }
 
@@ -167,8 +159,8 @@ const ALT: ExpressionSpecification = [
   2,
 ];
 
-/** 건물 용도(c)별 창 무늬 이름 (크기 접미사 없이) */
-const STYLE_BY_USE: ExpressionSpecification = [
+/** 건물 용도(c)별 창 무늬 */
+export const NIGHT_WINDOW_PATTERN: ExpressionSpecification = [
   "match",
   ["get", "c"],
   ["a", "r"],
@@ -180,23 +172,15 @@ const STYLE_BY_USE: ExpressionSpecification = [
   ["match", ALT, 0, "win-mix", "win-res-b"],
 ];
 
-/** 용도별 무늬 × 줌 단계별 크기 */
-export const NIGHT_WINDOW_PATTERN: ExpressionSpecification = [
-  "step",
-  ["zoom"],
-  ["concat", STYLE_BY_USE, "-0"],
-  ...LEVEL_ZOOMS.flatMap((z, i) => [z, ["concat", STYLE_BY_USE, `-${i + 1}`] as ExpressionSpecification]),
-] as unknown as ExpressionSpecification;
-
 /** 야경 옥상 색 — 옥상에는 창이 없다. 어두운 슬래브에 용도별로 아주 약한 차이만 */
 export const NIGHT_ROOF_COLOR: ExpressionSpecification = [
   "match",
   ["get", "c"],
   "c",
-  "#1c2436",
+  "#2c3854",
   "a",
-  "#181f30",
-  "#161d2c",
+  "#27324c",
+  "#243047",
 ];
 
 /** 야경에서 보이는 레이어 */
@@ -238,13 +222,13 @@ export function addNightLightLayers(
             0,
             "rgba(255,150,60,0)",
             0.15,
-            "rgba(255,140,60,0.08)",
+            "rgba(255,140,60,0.14)",
             0.4,
-            "rgba(255,165,85,0.2)",
+            "rgba(255,165,85,0.32)",
             0.7,
-            "rgba(255,190,120,0.32)",
+            "rgba(255,190,120,0.5)",
             1,
-            "rgba(255,215,160,0.42)",
+            "rgba(255,215,160,0.62)",
           ],
           // 가까이 갈수록 건물 불빛이 주인공 — 바닥 광채는 물러난다
           "heatmap-opacity": ["interpolate", ["linear"], ["zoom"], 11, 0.9, 14.5, 0.7, 17, 0.35],
@@ -305,7 +289,7 @@ export function addNightLightLayers(
             17,
             ["match", roadClass, MAJOR, 26, MID, 18, 10],
           ],
-          "line-opacity": ["match", roadClass, MAJOR, 0.34, MID, 0.26, 0.17],
+          "line-opacity": ["match", roadClass, MAJOR, 0.55, MID, 0.44, 0.3],
         },
       },
       beforeId,
@@ -335,7 +319,7 @@ export function addNightLightLayers(
             17,
             ["match", roadClass, MAJOR, 3, MID, 2.2, 1.4],
           ],
-          "line-opacity": ["match", roadClass, MAJOR, 0.8, MID, 0.62, 0.42],
+          "line-opacity": ["match", roadClass, MAJOR, 0.95, MID, 0.82, 0.62],
         },
       },
       beforeId,
