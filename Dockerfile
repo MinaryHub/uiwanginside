@@ -38,6 +38,13 @@ ENV NEXT_PUBLIC_KAKAO_JS_KEY=${NEXT_PUBLIC_KAKAO_JS_KEY}
 ARG NEXT_PUBLIC_MAP_TILES
 ENV NEXT_PUBLIC_MAP_TILES=${NEXT_PUBLIC_MAP_TILES}
 
+# 화면 구석의 빌드 버전 표시에 쓴다 (next.config.ts). 컨텍스트에 .git 이 없어
+# git 으로 알아낼 수 없으므로 인자로 받는다.
+ARG GIT_SHA=unknown
+ARG BUILT_AT=unknown
+ENV GIT_SHA=${GIT_SHA}
+ENV BUILT_AT=${BUILT_AT}
+
 ENV NEXT_TELEMETRY_DISABLED=1
 RUN npm run build
 

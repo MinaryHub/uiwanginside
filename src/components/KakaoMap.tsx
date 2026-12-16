@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { CATEGORY_MAP } from "@/lib/uiwang";
+import { CATEGORY_MAP, clampToNeighbor } from "@/lib/uiwang";
 import { UIWANG_BOUNDARY } from "@/lib/uiwang-boundary";
 import { DONG_BOUNDARIES } from "@/lib/dong-boundaries";
 import { LEVEL_COLOR, type TrafficLevel, type TrafficSegment } from "@/lib/traffic";
@@ -55,6 +55,8 @@ let sdkPromise: Promise<Engine> | null = null;
 
 /** 카카오맵이 이 안에 준비되지 않으면 포기하고 대체 지도로 간다 */
 const KAKAO_TIMEOUT_MS = 10_000;
+/** 2D 지도 최대 축소 level. 9 가 의왕 전경, 10 이면 인접 시까지 보인다 */
+const MAX_LEVEL_2D = 10;
 
 function loadKakao(appKey: string): Promise<void> {
   return new Promise<void>((resolve, reject) => {
@@ -617,8 +619,17 @@ export default function KakaoMap({
           level,
         });
         mapRef.current = map;
+        // 의왕과 맞닿은 시 밖으로는 나가지 않는다 (3D 지도와 같은 범위)
+        map.setMaxLevel(MAX_LEVEL_2D);
         const report = () => {
-          const c = map.getCenter();
+          const raw = map.getCenter();
+          const clamped = clampToNeighbor(raw.getLat(), raw.getLng());
+          if (clamped.lat !== raw.getLat() || clamped.lng !== raw.getLng()) {
+            // 되돌린 이동이 끝나면 idle 이 다시 불려 그때 보고한다
+            map.panTo(new window.kakao.maps.LatLng(clamped.lat, clamped.lng));
+            return;
+          }
+          const c = raw;
           const b = map.getBounds();
           const sw = b.getSouthWest();
           const ne = b.getNorthEast();
@@ -656,6 +667,23 @@ export default function KakaoMap({
     const t = setTimeout(() => mapRef.current?.relayout(), 220);
     return () => clearTimeout(t);
   }, [ready, sheetOpen]);
+
+  // 창 최대화·회전 등으로 컨테이너 크기가 바뀌어도 같다. 카카오 지도는 스스로
+  // 크기를 다시 재지 않아, 처음 크기로 그려진 채 나머지가 비어 보인다.
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!ready || !el || typeof ResizeObserver === "undefined") return;
+    let t: ReturnType<typeof setTimeout> | null = null;
+    const ro = new ResizeObserver(() => {
+      if (t) clearTimeout(t);
+      t = setTimeout(() => mapRef.current?.relayout(), 120);
+    });
+    ro.observe(el);
+    return () => {
+      ro.disconnect();
+      if (t) clearTimeout(t);
+    };
+  }, [ready]);
 
   /**
    * 범위 맞춤. 동 경계처럼 크기가 제각각인 영역을 화면에 담을 때 쓴다.

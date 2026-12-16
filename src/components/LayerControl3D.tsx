@@ -34,6 +34,7 @@ const MOOD_OPTIONS: { id: LightingMood; label: string }[] = [
   { id: "day", label: "낮" },
   { id: "sunset", label: "노을" },
   { id: "night", label: "야경" },
+  { id: "twin", label: "트윈" },
 ];
 
 const EXTRA_LAYER_IDS: PublicLayerId[] = ["buildings", "terrain", "weatherFx", "dong3d", "factories"];
@@ -165,7 +166,7 @@ export default function LayerControl3D({
                     : MOOD_SPECS[resolvedMood].label}
                 </span>
               </div>
-              <div className="grid grid-cols-4 gap-1 rounded-[var(--radius)] bg-[var(--surface-2)] p-1">
+              <div className="grid grid-cols-5 gap-1 rounded-[var(--radius)] bg-[var(--surface-2)] p-1">
                 {MOOD_OPTIONS.map((opt) => {
                   const active = mood === opt.id;
                   return (

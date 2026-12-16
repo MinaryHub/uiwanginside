@@ -11,8 +11,44 @@ export type MapEngineMode = "3d" | "2d";
 export type QualityTier = "auto" | "high" | "medium" | "low";
 export type ResolvedQuality = "high" | "medium" | "low";
 
-export type LightingMood = "auto" | "day" | "sunset" | "night";
-export type ResolvedMood = "day" | "sunset" | "night";
+export type LightingMood = "auto" | "day" | "sunset" | "night" | "twin";
+/** twin = 야간 디지털 트윈. 자동 판정에는 들어가지 않고 직접 골라야 켜진다 */
+export type ResolvedMood = "day" | "sunset" | "night" | "twin";
+
+/**
+ * 배경 지도(OpenFreeMap) 색. 조명 모드마다 지도를 통째로 다시 칠한다.
+ *
+ * 예전에는 낮 색으로 고정한 지도 위에 어두운 베일을 덮어 밤을 흉내 냈다.
+ * 그러면 흰 도로가 회색으로 비쳐 탁해진다. 바탕부터 다시 칠해야 깨끗하다.
+ */
+export interface BasePalette {
+  background: string;
+  residential: string;
+  /** 학교·병원·운동장·묘지·모래·비행장 등 기타 토지 */
+  landMisc: string;
+  wood: string;
+  grass: string;
+  park: string;
+  water: string;
+  waterLine: string;
+  /** 고속도로·간선 */
+  roadMajor: string;
+  roadMajorCasing: string;
+  /** 보조간선·연결로 */
+  roadMid: string;
+  roadMidCasing: string;
+  /** 이면도로·골목 */
+  roadMinor: string;
+  roadMinorCasing: string;
+  path: string;
+  rail: string;
+  boundary: string;
+  labelText: string;
+  labelHalo: string;
+  /** 시·군 이름 */
+  placeText: string;
+  waterLabel: string;
+}
 
 export interface MoodSpec {
   id: ResolvedMood;
@@ -43,8 +79,15 @@ export interface MoodSpec {
   maskOpacityDim: number;
   maskOpacitySoft: number;
   borderGlow: string;
-  borderCasing: string;
   borderCore: string;
+  /** 배경 지도 색 */
+  base: BasePalette;
+  /** 지형 위 안개가 시작되는 지점 (0 = 화면 중심, 1 = 지평선) */
+  fogGroundBlend: number;
+  /** 인접 시 바깥을 덮어 사라지게 하는 원경 색 */
+  farFadeColor: string;
+  /** 디지털 트윈 연출(건물 윤곽 발광·교통 빛줄기)을 켠다 */
+  twin: boolean;
 }
 
 export const MOOD_SPECS: Record<ResolvedMood, MoodSpec> = {
@@ -70,12 +113,37 @@ export const MOOD_SPECS: Record<ResolvedMood, MoodSpec> = {
     hillshadeHighlight: "#f8fcff",
     hillshadeShadow: "#354f6b",
     hillshadeAccent: "#506f8f",
-    maskColor: "#0a182c",
-    maskOpacityDim: 0.58,
-    maskOpacitySoft: 0.46,
+    maskColor: "#1b2a40",
+    maskOpacityDim: 0.5,
+    maskOpacitySoft: 0.34,
     borderGlow: "#38bdf8",
-    borderCasing: "#ffffff",
-    borderCore: "#0284c7",
+    borderCore: "#0ea5e9",
+    base: {
+      background: "#eef1f5",
+      residential: "#e9edf2",
+      landMisc: "#e6ebf0",
+      wood: "#dbe7e1",
+      grass: "#e3ece7",
+      park: "#dfeae4",
+      water: "#c3dcec",
+      waterLine: "#a9cde4",
+      roadMajor: "#ffffff",
+      roadMajorCasing: "#cfd8e2",
+      roadMid: "#ffffff",
+      roadMidCasing: "#dce3ea",
+      roadMinor: "#fbfcfd",
+      roadMinorCasing: "#e3e8ee",
+      path: "#d6dde5",
+      rail: "#c3ccd6",
+      boundary: "#b4bfcc",
+      labelText: "#5b6878",
+      labelHalo: "#f5f7fa",
+      placeText: "#334155",
+      waterLabel: "#5b88aa",
+    },
+    fogGroundBlend: 0.62,
+    farFadeColor: "#e8edf3",
+    twin: false,
   },
   sunset: {
     id: "sunset",
@@ -99,12 +167,37 @@ export const MOOD_SPECS: Record<ResolvedMood, MoodSpec> = {
     hillshadeHighlight: "#ffebd8",
     hillshadeShadow: "#43496b",
     hillshadeAccent: "#6e6b8a",
-    maskColor: "#0e1326",
-    maskOpacityDim: 0.62,
-    maskOpacitySoft: 0.5,
-    borderGlow: "#38bdf8",
-    borderCasing: "#ffffff",
-    borderCore: "#0ea5e9",
+    maskColor: "#1c1a33",
+    maskOpacityDim: 0.56,
+    maskOpacitySoft: 0.4,
+    borderGlow: "#7dd3fc",
+    borderCore: "#38bdf8",
+    base: {
+      background: "#ece6e4",
+      residential: "#e8e1e0",
+      landMisc: "#e5dfdf",
+      wood: "#d9ddd5",
+      grass: "#e0e2da",
+      park: "#dde0d8",
+      water: "#bccbe0",
+      waterLine: "#a7b9d6",
+      roadMajor: "#fbf6f2",
+      roadMajorCasing: "#d5c9c6",
+      roadMid: "#faf5f2",
+      roadMidCasing: "#ddd3d0",
+      roadMinor: "#f7f2ef",
+      roadMinorCasing: "#e2dad7",
+      path: "#d6cdca",
+      rail: "#c7bdbd",
+      boundary: "#b9aeb4",
+      labelText: "#6b5f68",
+      labelHalo: "#f3eeec",
+      placeText: "#3f3447",
+      waterLabel: "#66789c",
+    },
+    fogGroundBlend: 0.6,
+    farFadeColor: "#efe2db",
+    twin: false,
   },
   night: {
     id: "night",
@@ -129,11 +222,91 @@ export const MOOD_SPECS: Record<ResolvedMood, MoodSpec> = {
     hillshadeShadow: "#060c18",
     hillshadeAccent: "#12233d",
     maskColor: "#020612",
-    maskOpacityDim: 0.76,
-    maskOpacitySoft: 0.64,
+    maskOpacityDim: 0.6,
+    maskOpacitySoft: 0.46,
     borderGlow: "#22d3ee",
-    borderCasing: "#e0f2fe",
     borderCore: "#38bdf8",
+    base: {
+      background: "#0b1220",
+      residential: "#0e1627",
+      landMisc: "#0d1525",
+      wood: "#0b1a1f",
+      grass: "#0c1820",
+      park: "#0c1a21",
+      water: "#0a1b30",
+      waterLine: "#12304f",
+      roadMajor: "#2a3a52",
+      roadMajorCasing: "#0b1220",
+      roadMid: "#223047",
+      roadMidCasing: "#0b1220",
+      roadMinor: "#19243a",
+      roadMinorCasing: "#0b1220",
+      path: "#1a2538",
+      rail: "#26344a",
+      boundary: "#334155",
+      labelText: "#8a99b0",
+      labelHalo: "#0b1220",
+      placeText: "#cbd5e1",
+      waterLabel: "#5a87b5",
+    },
+    fogGroundBlend: 0.55,
+    farFadeColor: "#0b1a33",
+    twin: false,
+  },
+  twin: {
+    id: "twin",
+    label: "디지털 트윈",
+    emoji: "🌐",
+    lightColor: "#a5e9ff",
+    lightIntensity: 0.42,
+    lightPosition: [1.3, 200, 40],
+    skyColor: "#020617",
+    horizonColor: "#0b3a5c",
+    fogColor: "#030b18",
+    // 트윈 건물 팔레트는 buildings3d.ts 의 twin 분기가 정한다. 아래는 OSM 대체용
+    buildingColors: ["#0a1d2e", "#0d2940", "#0f3a5a", "#14527c", "#1b6c9e"],
+    outsideBuildingColors: ["#061322", "#08192b", "#0a2035", "#0c2840", "#0e304c"],
+    outsideBuildingOpacity: 0.32,
+    outsideFootprintFill: "#071425",
+    outsideFootprintOutline: "rgba(34, 211, 238, 0.10)",
+    footprintFill: "#071a2b",
+    footprintOutline: "rgba(103, 232, 249, 0.85)",
+    shadowTranslate: [2.0, 2.4],
+    shadowOpacity: 0.3,
+    hillshadeHighlight: "#0f2f47",
+    hillshadeShadow: "#000308",
+    hillshadeAccent: "#06182a",
+    maskColor: "#000208",
+    maskOpacityDim: 0.6,
+    maskOpacitySoft: 0.45,
+    borderGlow: "#22d3ee",
+    borderCore: "#67e8f9",
+    base: {
+      background: "#03070f",
+      residential: "#050b16",
+      landMisc: "#050b15",
+      wood: "#040d15",
+      grass: "#050e17",
+      park: "#050f19",
+      water: "#031424",
+      waterLine: "#0b4a70",
+      roadMajor: "#0e7490",
+      roadMajorCasing: "#03070f",
+      roadMid: "#0b4f69",
+      roadMidCasing: "#03070f",
+      roadMinor: "#0a2b40",
+      roadMinorCasing: "#03070f",
+      path: "#082233",
+      rail: "#155e75",
+      boundary: "#0e3a52",
+      labelText: "#67c7dd",
+      labelHalo: "#020617",
+      placeText: "#a5f3fc",
+      waterLabel: "#3fa3c9",
+    },
+    fogGroundBlend: 0.5,
+    farFadeColor: "#030b18",
+    twin: true,
   },
 };
 
