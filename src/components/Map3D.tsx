@@ -8,6 +8,7 @@ import type {
   Map as MlMap,
   Marker as MlMarker,
   StyleSpecification,
+  SymbolLayerSpecification,
 } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import { CATEGORY_MAP, NEIGHBOR_BBOX, NEIGHBOR_POLYGON, clampToNeighbor } from "@/lib/uiwang";
@@ -16,6 +17,8 @@ import { DONG_BOUNDARIES } from "@/lib/dong-boundaries";
 import { DONG_POPULATION, density as calcDensity } from "@/lib/population";
 import { dongFor, isInsideUiwang } from "@/lib/geo";
 import { LEVEL_COLOR, type TrafficSegment } from "@/lib/traffic";
+import { fadeSegments } from "@/lib/edgeFade";
+import { TRAFFIC_FADE_PROTOCOL, registerTrafficFadeProtocol } from "@/lib/trafficTileFade";
 import {
   bearingDeg,
   collapseCenterlineForDisplay,
@@ -512,8 +515,45 @@ async function loadBaseStyle(mood: ResolvedMood): Promise<StyleSpecification> {
  * 그 바깥은 평면 풋프린트만 남아 지평선 쪽이 깨끗하게 비워진다.
  */
 const NEIGHBOR_3D_FILTER = ["within", NEIGHBOR_POLYGON] as ExpressionSpecification;
-/** 소통선 등 선 데이터도 인접 시 범위 안쪽만 */
-const NEIGHBOR_ONLY_FILTER = ["within", NEIGHBOR_POLYGON] as ExpressionSpecification;
+/**
+ * 장소 우선순위 — 핀끼리 겹치면 낮은 숫자가 남고, 가려진 곳은 점으로 남는다.
+ *   0 길잡이가 되는 곳 (병원·공공기관·학교·지하철역)
+ *   1 생활 거점 (마트·약국·은행·문화시설·공원)
+ *   2 그 밖 (음식점·카페·편의점 …)
+ */
+const PLACE_RANK: Record<string, number> = {
+  HP8: 0,
+  PO3: 0,
+  SC4: 0,
+  SW8: 0,
+  MT1: 1,
+  PM9: 1,
+  BK9: 1,
+  CT1: 1,
+  PARK: 1,
+};
+/** 핀 이름표 — 핀과 함께 놓이고, 자리가 없으면 이름만 빠진다 */
+const PLACE_PIN_TEXT: SymbolLayerSpecification["layout"] = {
+  "text-field": ["step", ["zoom"], "", 15, ["get", "name"]],
+  "text-size": 11.5,
+  "text-offset": [0, 1.3],
+  "text-anchor": "top",
+  "text-font": ["Noto Sans Regular"],
+  "text-optional": true,
+};
+const PLACE_PIN_TEXT_PAINT: SymbolLayerSpecification["paint"] = {
+  "text-color": "#0f172a",
+  "text-halo-color": "rgba(255,255,255,0.96)",
+  "text-halo-width": 2.1,
+};
+
+/** 같은 대상을 다른 모양으로 그리는 레이어 — 클릭·호버는 원래 레이어처럼 다룬다 */
+const LAYER_ALIAS: Record<string, string> = {
+  "vehicles-dots": "vehicles-labels",
+  "places-selected": "places-points",
+  "places-points-key": "places-points",
+  "places-dots": "places-points",
+};
 
 /**
  * 빛줄기 대시 애니메이션 프레임. [선, 빈칸, 선, ...] 의 시작점을 조금씩 밀어
@@ -1342,6 +1382,8 @@ export default function Map3D(props: Map3DProps) {
           map.addSource("shelters-src", { type: "geojson", data: emptyFC() });
           map.addSource("libraries-src", { type: "geojson", data: emptyFC() });
           map.addSource("places-src", { type: "geojson", data: emptyFC() });
+          // 선택한 장소는 겹침 판정과 상관없이 늘 보이게 따로 둔다
+          map.addSource("places-selected-src", { type: "geojson", data: emptyFC() });
 
           // 밀집 레이어(전기차 충전소·제조업 공장·의왕사랑상품권)는 WebGL 클러스터로 60fps 유지
           map.addSource("ev-src", {
@@ -1766,9 +1808,11 @@ export default function Map3D(props: Map3DProps) {
 
           // ── 실시간 도로 정체·소통 래스터 타일 (경기도교통정보센터 GITS) ──
           // 3D 건물(uiwang-buildings-3d) 아래에 삽입해 정체선이 도로 위에 선명하게 깔리면서도 건물을 가리지 않는다
+          registerTrafficFadeProtocol();
           map.addSource("gits-traffic-raster", {
             type: "raster",
-            tiles: ["/api/traffic/tile/{z}/{x}/{y}"],
+            // 관외로 갈수록 옅어지게 받자마자 알파를 깎는다 (lib/trafficTileFade)
+            tiles: [`${TRAFFIC_FADE_PROTOCOL}://{z}/{x}/{y}`],
             tileSize: 256,
             minzoom: 11,
             maxzoom: 16,
@@ -1797,7 +1841,6 @@ export default function Map3D(props: Map3DProps) {
               id: "traffic-casing",
               type: "line",
               source: "traffic-src",
-              filter: NEIGHBOR_ONLY_FILTER,
               layout: { "line-cap": "round", "line-join": "round" },
               paint: {
                 "line-color": "#23201c",
@@ -1811,13 +1854,9 @@ export default function Map3D(props: Map3DProps) {
                   5.5,
                 ],
                 "line-opacity": [
-                  "match",
-                  ["get", "level"],
-                  "congested",
-                  0.6,
-                  "slow",
-                  0.45,
-                  0.2,
+                  "*",
+                  ["coalesce", ["get", "fade"], 1],
+                  ["match", ["get", "level"], "congested", 0.6, "slow", 0.45, 0.2],
                 ],
               },
             },
@@ -1828,7 +1867,6 @@ export default function Map3D(props: Map3DProps) {
               id: "traffic-line",
               type: "line",
               source: "traffic-src",
-              filter: NEIGHBOR_ONLY_FILTER,
               layout: { "line-cap": "round", "line-join": "round" },
               paint: {
                 "line-color": [
@@ -1850,13 +1888,9 @@ export default function Map3D(props: Map3DProps) {
                   3.6,
                 ],
                 "line-opacity": [
-                  "match",
-                  ["get", "level"],
-                  "congested",
-                  0.92,
-                  "slow",
-                  0.85,
-                  0.52,
+                  "*",
+                  ["coalesce", ["get", "fade"], 1],
+                  ["match", ["get", "level"], "congested", 0.92, "slow", 0.85, 0.52],
                 ],
               },
             },
@@ -1869,7 +1903,6 @@ export default function Map3D(props: Map3DProps) {
               id: "traffic-flow",
               type: "line",
               source: "traffic-src",
-              filter: NEIGHBOR_ONLY_FILTER,
               layout: { visibility: "none", "line-cap": "butt", "line-join": "round" },
               paint: {
                 "line-color": [
@@ -1883,7 +1916,7 @@ export default function Map3D(props: Map3DProps) {
                 ],
                 "line-width": ["interpolate", ["linear"], ["zoom"], 11, 1.2, 15, 2.6, 18, 4],
                 "line-blur": 0.8,
-                "line-opacity": 0.95,
+                "line-opacity": ["*", ["coalesce", ["get", "fade"], 1], 0.95],
                 "line-dasharray": FLOW_DASH_FRAMES[0],
               },
             },
@@ -2271,7 +2304,7 @@ export default function Map3D(props: Map3DProps) {
                 ["linear"],
                 ["zoom"],
                 11.5,
-                2.6,
+                2.4,
                 13.5,
                 4.6,
                 15.5,
@@ -2279,9 +2312,11 @@ export default function Map3D(props: Map3DProps) {
                 16.5,
                 8.8,
               ],
-              "circle-stroke-width": ["interpolate", ["linear"], ["zoom"], 11.5, 1.0, 14.5, 2.0],
+              // 멀리서는 흰 테 없이 작은 점만 — 정류소들이 이어져 버스망의 윤곽으로 읽힌다.
+              // 동네 줌부터 흰 테를 두른 정류소 표시가 된다.
+              "circle-stroke-width": ["interpolate", ["linear"], ["zoom"], 12.8, 0, 14.5, 2.0],
               "circle-stroke-color": "#ffffff",
-              "circle-opacity": ["interpolate", ["linear"], ["zoom"], 11.5, 0.78, 13.5, 0.94],
+              "circle-opacity": ["interpolate", ["linear"], ["zoom"], 11.5, 0.72, 13.5, 0.94],
             },
           });
           map.addLayer({
@@ -2306,38 +2341,68 @@ export default function Map3D(props: Map3DProps) {
           });
 
           // ── 카테고리 장소 핀 (음식점·카페·병원·관공서·학교·마트: 3D 건물 위 고해상도 RGBA 심볼 핀) ──
+          // 멀리서는 수백 개 핀이 지도를 덮는다. 장소는 하나도 빼지 않되 무게를 줌에 따라 나눈다.
+          //   ~13.5  업종 색의 작은 점 — 밤 도시의 불빛처럼 상권의 밀도만 읽힌다
+          //   13.5~  점에 얇은 흰 테
+          //   13.2~  길잡이·생활 거점 핀 (겹치면 중요한 곳이 남는다)
+          //   15~    나머지 핀과 이름. 자리가 없어 가려진 곳은 점으로 남는다
+          map.addLayer({
+            id: "places-dots",
+            type: "circle",
+            source: "places-src",
+            paint: {
+              "circle-color": ["get", "color"],
+              "circle-radius": ["interpolate", ["linear"], ["zoom"], 11.5, 1.7, 13.5, 2.6, 15, 3.6],
+              "circle-opacity": ["interpolate", ["linear"], ["zoom"], 11.5, 0.7, 13.5, 0.9],
+              "circle-stroke-color": "#ffffff",
+              "circle-stroke-width": ["interpolate", ["linear"], ["zoom"], 13, 0, 14.5, 1.2],
+            },
+          });
           map.addLayer({
             id: "places-points",
             type: "symbol",
             source: "places-src",
+            minzoom: 15,
+            filter: ["==", ["get", "rank"], 2],
             layout: {
               "icon-image": ["coalesce", ["get", "iconKey"], "pin-default"],
-              "icon-size": [
-                "interpolate",
-                ["linear"],
-                ["zoom"],
-                11.5,
-                ["case", ["get", "selected"], 1.15, 0.78],
-                14.5,
-                ["case", ["get", "selected"], 1.32, 0.98],
-                17,
-                ["case", ["get", "selected"], 1.48, 1.18],
-              ],
-              "icon-allow-overlap": true,
-              "icon-ignore-placement": true,
+              "icon-size": ["interpolate", ["linear"], ["zoom"], 15, 0.92, 17, 1.18],
+              "icon-padding": 1,
+              ...PLACE_PIN_TEXT,
             },
+            paint: PLACE_PIN_TEXT_PAINT,
           });
+          // 위 레이어가 먼저 자리를 잡는다 — 길잡이 핀이 음식점·카페 핀에 가리지 않는다
           map.addLayer({
-            id: "places-labels",
+            id: "places-points-key",
             type: "symbol",
             source: "places-src",
-            minzoom: 12.2,
+            minzoom: 13.2,
+            filter: ["<", ["get", "rank"], 2],
             layout: {
+              "icon-image": ["coalesce", ["get", "iconKey"], "pin-default"],
+              "icon-size": ["interpolate", ["linear"], ["zoom"], 13.2, 0.8, 15, 0.98, 17, 1.18],
+              "icon-padding": 1,
+              "symbol-sort-key": ["get", "rank"],
+              ...PLACE_PIN_TEXT,
+            },
+            paint: PLACE_PIN_TEXT_PAINT,
+          });
+          map.addLayer({
+            id: "places-selected",
+            type: "symbol",
+            source: "places-selected-src",
+            layout: {
+              "icon-image": "pin-selected",
+              "icon-size": ["interpolate", ["linear"], ["zoom"], 11.5, 1.15, 14.5, 1.32, 17, 1.48],
+              "icon-allow-overlap": true,
+              "icon-ignore-placement": true,
               "text-field": ["get", "name"],
-              "text-size": 11.5,
-              "text-offset": [0, 1.3],
+              "text-size": 12,
+              "text-offset": [0, 1.4],
               "text-anchor": "top",
               "text-font": ["Noto Sans Regular"],
+              "text-optional": true,
             },
             paint: {
               "text-color": "#0f172a",
@@ -2353,16 +2418,19 @@ export default function Map3D(props: Map3DProps) {
             source: "cctv-src",
             paint: {
               "circle-color": "#0f172a",
-              "circle-radius": ["interpolate", ["linear"], ["zoom"], 11, 4.5, 13.5, 7.5, 16, 10.5],
-              "circle-stroke-width": ["interpolate", ["linear"], ["zoom"], 11, 1.6, 14, 2.2],
+              // 고속도로를 따라 55곳이 줄지어 있어 멀리서는 점 사슬처럼 보인다 — 작고 옅게 두었다가 다가가면 커진다
+              "circle-radius": ["interpolate", ["linear"], ["zoom"], 11, 2.2, 13, 3.2, 14.5, 7.5, 16, 10.5],
+              "circle-stroke-width": ["interpolate", ["linear"], ["zoom"], 11, 0.8, 13, 1, 14.5, 2.2],
               "circle-stroke-color": "#38bdf8",
+              "circle-opacity": ["interpolate", ["linear"], ["zoom"], 12, 0.55, 14, 1],
+              "circle-stroke-opacity": ["interpolate", ["linear"], ["zoom"], 12, 0.55, 14, 1],
             },
           });
           map.addLayer({
             id: "cctv-labels",
             type: "symbol",
             source: "cctv-src",
-            minzoom: 13.0,
+            minzoom: 14.2,
             layout: {
               "text-field": ["concat", "CCTV · ", ["get", "name"]],
               "text-size": ["interpolate", ["linear"], ["zoom"], 13, 9.5, 16, 11],
@@ -2482,6 +2550,21 @@ export default function Map3D(props: Map3DProps) {
               "fill-extrusion-opacity": 0.98,
             },
           });
+          // 줌아웃하면 3D 버스는 몇 픽셀로 줄어 보이지 않는다 — 그 구간은 색 점으로 대신 보인다
+          map.addLayer({
+            id: "vehicles-dots",
+            type: "circle",
+            source: "vehicles-labels-src",
+            maxzoom: 15.2,
+            paint: {
+              "circle-color": ["coalesce", ["get", "bg"], "#1c7ed6"],
+              "circle-radius": ["interpolate", ["linear"], ["zoom"], 11.5, 4.8, 14, 5.6],
+              "circle-stroke-width": 2,
+              "circle-stroke-color": "#ffffff",
+              "circle-opacity": ["interpolate", ["linear"], ["zoom"], 14, 1, 15.2, 0],
+              "circle-stroke-opacity": ["interpolate", ["linear"], ["zoom"], 14, 1, 15.2, 0],
+            },
+          });
           map.addLayer({
             id: "vehicles-labels",
             type: "symbol",
@@ -2577,13 +2660,16 @@ export default function Map3D(props: Map3DProps) {
           // 1순위 인터랙티브 피처를 여유 있는 터치 반경으로 먼저 검사한 뒤, 없을 때만 3D 건물을 판정한다.
           const priorityLayers = [
             "aircraft-icons",
+            "places-selected",
+            "places-points-key",
             "places-points",
-            "places-labels",
+            "places-dots",
             "libraries-points",
             "libraries-labels",
             "medical-open-points",
             "medical-open-labels",
             "vehicles-3d",
+            "vehicles-dots",
             "vehicles-labels",
             "line1-stations-dots",
             "line1-stations-labels",
@@ -2760,7 +2846,7 @@ export default function Map3D(props: Map3DProps) {
               setHoverTip(null);
               return;
             }
-            const lid = top.layer.id;
+            const lid = LAYER_ALIAS[top.layer.id] ?? top.layer.id;
             const propsObj = (top.properties ?? {}) as Record<string, unknown>;
             const x = e.point.x;
             const y = e.point.y;
@@ -2824,7 +2910,6 @@ export default function Map3D(props: Map3DProps) {
               });
             } else if (
               lid === "places-points" ||
-              lid === "places-labels" ||
               lid === "libraries-points" ||
               lid === "libraries-labels" ||
               lid === "shelters-points" ||
@@ -2918,7 +3003,7 @@ export default function Map3D(props: Map3DProps) {
               return;
             }
 
-            const lid = top.layer.id;
+            const lid = LAYER_ALIAS[top.layer.id] ?? top.layer.id;
             const propsObj = (top.properties ?? {}) as Record<string, unknown>;
 
             if (lid === "aircraft-icons") {
@@ -2941,7 +3026,7 @@ export default function Map3D(props: Map3DProps) {
             // 버스 이외의 다른 곳을 누르면 표시 중인 버스 노선 경로를 자동으로 닫는다
             p.onClearTrack?.();
 
-            if (lid === "places-points" || lid === "places-labels") {
+            if (lid === "places-points") {
               const found = p.places.find((x) => x.id === propsObj.id);
               if (found) p.onSelectPlace(found);
               return;
@@ -3432,13 +3517,17 @@ export default function Map3D(props: Map3DProps) {
       ]);
       // 트윈에서는 소통 색을 한 단계 눌러 위를 흐르는 빛줄기가 주인공이 되게 한다
       map.setPaintProperty("traffic-line", "line-opacity", [
-        "match",
-        ["get", "level"],
-        "congested",
-        moodSpec.twin ? 0.7 : 0.92,
-        "slow",
-        moodSpec.twin ? 0.6 : 0.85,
-        moodSpec.twin ? 0.32 : 0.52,
+        "*",
+        ["coalesce", ["get", "fade"], 1],
+        [
+          "match",
+          ["get", "level"],
+          "congested",
+          moodSpec.twin ? 0.7 : 0.92,
+          "slow",
+          moodSpec.twin ? 0.6 : 0.85,
+          moodSpec.twin ? 0.32 : 0.52,
+        ],
       ]);
     }
     if (map.getLayer("uiwang-building-hover")) {
@@ -3669,14 +3758,14 @@ export default function Map3D(props: Map3DProps) {
       p.activeLayers.traffic
         ? {
             type: "FeatureCollection",
-            features: p.trafficSegments.map((seg) => ({
-              type: "Feature",
-              properties: { id: seg.key, level: seg.level, speed: seg.speed },
-              geometry: {
-                type: "LineString",
-                coordinates: seg.path.map(([lat, lng]) => [lng, lat]),
-              },
-            })),
+            // 관외 구간은 짧게 잘라 경계에서 멀수록 옅게 (fade 0..1)
+            features: p.trafficSegments.flatMap((seg) =>
+              fadeSegments(seg.path).map((part, i) => ({
+                type: "Feature" as const,
+                properties: { id: `${seg.key}:${i}`, level: seg.level, speed: seg.speed, fade: part.fade },
+                geometry: { type: "LineString" as const, coordinates: part.coords },
+              })),
+            ),
           }
         : emptyFC(),
     );
@@ -3847,21 +3936,29 @@ export default function Map3D(props: Map3DProps) {
 
     // 3-9) 카테고리 장소 (음식점·카페·병원·관공서·학교·마트 등)
     const KNOWN_PINS = new Set(["FD6", "CE7", "HP8", "PM9", "PO3", "SC4", "MT1"]);
+    const selectedPlace = p.places.find((pl) => pl.id === p.selectedPlaceId);
+    setSrc("places-selected-src", {
+      type: "FeatureCollection",
+      features: selectedPlace
+        ? [
+            {
+              type: "Feature",
+              properties: { id: selectedPlace.id, name: selectedPlace.name },
+              geometry: { type: "Point", coordinates: [selectedPlace.lng, selectedPlace.lat] },
+            },
+          ]
+        : [],
+    });
     setSrc("places-src", {
       type: "FeatureCollection",
-      features: p.places.map((pl) => ({
+      features: p.places.filter((pl) => pl.id !== p.selectedPlaceId).map((pl) => ({
         type: "Feature",
         properties: {
           id: pl.id,
           name: pl.name,
           color: CATEGORY_MAP[pl.category]?.color ?? "#0284c7",
-          iconKey:
-            p.selectedPlaceId === pl.id
-              ? "pin-selected"
-              : KNOWN_PINS.has(pl.category)
-                ? `pin-${pl.category}`
-                : "pin-default",
-          selected: p.selectedPlaceId === pl.id,
+          iconKey: KNOWN_PINS.has(pl.category) ? `pin-${pl.category}` : "pin-default",
+          rank: PLACE_RANK[pl.category] ?? 2,
         },
         geometry: { type: "Point", coordinates: [pl.lng, pl.lat] },
       })),
