@@ -208,9 +208,10 @@ export const MOOD_SPECS: Record<ResolvedMood, MoodSpec> = {
     lightIntensity: 0.72,
     lightPosition: [1.3, 165, 44],
     // 밤이라도 도시는 불빛에 둘러싸여 있다 — 하늘·바닥·도로를 예전의 두 배쯤 밝게 (2026-12)
+    // 지평선 가까이 도시 불빛이 하늘을 물들인다(빛 공해) — 멀리서 봐도 도시가 깨어 있게
     skyColor: "#0e1c38",
-    horizonColor: "#26407a",
-    fogColor: "#1a2d52",
+    horizonColor: "#5b4f80",
+    fogColor: "#2a2f55",
     buildingColors: ["#26395a", "#304b74", "#3c6396", "#4e84c0", "#6aaeee"],
     outsideBuildingColors: ["#1a2740", "#1f2e4a", "#243656", "#2a3e62", "#30476e"],
     outsideBuildingOpacity: 0.26,
