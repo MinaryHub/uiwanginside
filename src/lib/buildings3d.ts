@@ -289,17 +289,8 @@ export function buildRoofColorExpr(mood: ResolvedMood): ExpressionSpecification 
     return ["match", ["get", "c"], "c", "#67e8f9", "a", "#38bdf8", "s", "#2dd4bf", "#22d3ee"];
   }
   if (mood === "night") {
-    return [
-      "match",
-      ["get", "c"],
-      "c",
-      "#5cd4f7",
-      "a",
-      "#5588c7",
-      "s",
-      "#3ea6b5",
-      "#3e6596",
-    ];
+    // 옥탑(계단실·기계실)은 밤에 어둡다 — 밝은 하늘색 상자로 튀지 않게 옥상 판보다 한 톤 밝게만
+    return ["match", ["get", "c"], "c", "#263048", "a", "#222b40", "#1f283b"];
   }
   if (mood === "sunset") {
     return [

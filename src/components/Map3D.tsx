@@ -20,6 +20,7 @@ import { LEVEL_COLOR, type TrafficSegment } from "@/lib/traffic";
 import { fadeSegments } from "@/lib/edgeFade";
 import { TRAFFIC_FADE_PROTOCOL, registerTrafficFadeProtocol } from "@/lib/trafficTileFade";
 import {
+  NIGHT_ROOF_COLOR,
   NIGHT_WINDOW_PATTERN,
   addNightLightLayers,
   registerWindowPatterns,
@@ -1729,6 +1730,20 @@ export default function Map3D(props: Map3DProps) {
               ],
               "fill-extrusion-opacity": 1,
               "fill-extrusion-vertical-gradient": true,
+            },
+          });
+          // 야경 옥상 덮개 — 창 무늬는 옥상 면에도 칠해지므로, 지붕 바로 위에 얇은 어두운 판을
+          // 얹어 가린다. 판의 옆면(0.75m)은 옥상 난간처럼 보인다. 야경일 때만 보인다.
+          map.addLayer({
+            id: "uiwang-overture-roof-cap",
+            type: "fill-extrusion",
+            source: "uiwang-overture-buildings-src",
+            minzoom: initSpec.buildingMinZoom,
+            layout: { visibility: "none" },
+            paint: {
+              "fill-extrusion-color": NIGHT_ROOF_COLOR,
+              "fill-extrusion-opacity": 1,
+              "fill-extrusion-vertical-gradient": false,
             },
           });
           map.addLayer({
@@ -3472,11 +3487,32 @@ export default function Map3D(props: Map3DProps) {
         buildArchitecturalColorExpr(moodSpec.id),
       );
       // 야경: 벽에 창문 불빛 무늬 (무늬가 있으면 색 대신 무늬로 칠한다)
+      const nightWindows = moodSpec.id === "night";
       map.setPaintProperty(
         "uiwang-overture-buildings-3d",
         "fill-extrusion-pattern",
-        moodSpec.id === "night" ? NIGHT_WINDOW_PATTERN : undefined,
+        nightWindows ? NIGHT_WINDOW_PATTERN : undefined,
       );
+      if (map.getLayer("uiwang-overture-roof-cap")) {
+        map.setLayoutProperty(
+          "uiwang-overture-roof-cap",
+          "visibility",
+          nightWindows && p.activeLayers.buildings ? "visible" : "none",
+        );
+        map.setLayerZoomRange("uiwang-overture-roof-cap", spec.buildingMinZoom, 24);
+        // 건물 높이 식을 그대로 따라 올라가야 줌인 중 솟아오를 때도 지붕을 덮는다
+        const grow = (v: ExpressionSpecification): ExpressionSpecification => [
+          "interpolate",
+          ["linear"],
+          ["zoom"],
+          spec.buildingMinZoom,
+          0,
+          spec.buildingFadeZoom,
+          v,
+        ];
+        map.setPaintProperty("uiwang-overture-roof-cap", "fill-extrusion-height", grow(["+", ovHeight, 0.15]));
+        map.setPaintProperty("uiwang-overture-roof-cap", "fill-extrusion-base", grow(["-", ovHeight, 0.6]));
+      }
       // 트윈은 살짝 비치는 유리 매스로
       map.setPaintProperty(
         "uiwang-overture-buildings-3d",
