@@ -47,6 +47,8 @@ const NO_CONTENT = { status: 204, headers: { "Cache-Control": "no-store" } } as 
  * 표가 커질수록 느려지므로 인스턴스마다 1분 묶어 둔다.
  */
 type VisitorCount = { today: number; total: number };
+/** 집계를 시작하기 전까지의 누적 방문자 — 누적 값은 이 수부터 센다 */
+const TOTAL_BASELINE = 2861;
 const COUNT_TTL_MS = 60_000;
 let countCache: { at: number; value: VisitorCount } | null = null;
 let counting: Promise<VisitorCount | null> | null = null;
@@ -65,7 +67,10 @@ async function countVisitors(): Promise<VisitorCount | null> {
       FROM visits
     `) as { today: number; total: number }[];
     const r = rows[0];
-    return { today: Number(r?.today ?? 0), total: Number(r?.total ?? 0) };
+    return {
+      today: Number(r?.today ?? 0),
+      total: TOTAL_BASELINE + Number(r?.total ?? 0),
+    };
   } catch (e) {
     console.error("[visit:count]", e);
     return null;
