@@ -24,6 +24,7 @@ import {
   NIGHT_WINDOW_PATTERN,
   addNightLightLayers,
   registerWindowPatterns,
+  setNightBuildingLights,
   setNightLightsVisible,
 } from "@/lib/nightCity";
 import {
@@ -1790,6 +1791,8 @@ export default function Map3D(props: Map3DProps) {
             const rSrc = map.getSource("uiwang-overture-roofs-src") as GeoJSONSource | undefined;
             bSrc?.setData(decoded.buildings);
             rSrc?.setData(decoded.roofs);
+            // 야경 — 멀리서도 보이는 건물 불빛 점
+            setNightBuildingLights(map, decoded.buildings);
 
             const outsideClipFilter = ["!", ["within", decoded.clipPolygon]] as ExpressionSpecification;
             if (map.getLayer("uiwang-buildings-3d")) {
