@@ -1,6 +1,7 @@
 "use client";
 
 import { overallGrade } from "@/lib/air";
+import { humidityInfoFromPct } from "@/lib/humidity";
 import { beaufortFromMps, windCardinal8Short, windFlowToDeg } from "@/lib/wind";
 import Icon, { weatherIconName } from "@/components/Icon";
 import type {
@@ -78,6 +79,8 @@ export default function SummaryStrip({
   const accidents = traffic?.data.incidents.filter((i) => i.kind === "accident").length ?? 0;
   const alerts = weather?.data.alerts ?? [];
   const wIcon = weatherIconName(now?.sky ?? "", now?.precipitation ?? "없음");
+  const hasHumidity = now?.humidity != null;
+  const humInfo = humidityInfoFromPct(now?.humidity);
   const hasWind = now?.windSpeed != null;
   const windFlowDeg = windFlowToDeg(now?.windDir);
   const windShort = windCardinal8Short(now?.windDir);
@@ -88,12 +91,22 @@ export default function SummaryStrip({
   if (
     alerts.length === 0 &&
     now?.temp == null &&
+    !hasHumidity &&
     !grade &&
     accidents === 0 &&
     flightList.length === 0
   ) {
     return null;
   }
+
+  const weatherTooltipParts = [
+    hasHumidity ? `습도 ${Math.round(now!.humidity!)}% (${humInfo.label})` : "",
+    hasWind ? `${windShort}풍 ${now!.windSpeed}m/s · ${windInfo.label}` : "",
+  ].filter(Boolean);
+  const weatherTitle =
+    weatherTooltipParts.length > 0
+      ? `날씨·습도·바람 상세 보기 (${weatherTooltipParts.join(" · ")})`
+      : "날씨 상세 보기";
 
   return (
     <div className="glass pointer-events-auto hidden h-11 items-center gap-0.5 rounded-[var(--radius-full)] px-1.5 sm:flex sm:h-12">
@@ -114,18 +127,37 @@ export default function SummaryStrip({
         </VitalButton>
       ))}
 
-      {now?.temp != null && (
+      {(now?.temp != null || hasHumidity) && (
         <VitalButton
           active={openTab === "weather"}
           onClick={() => onOpenInfo("weather")}
-          title={
-            hasWind
-              ? `날씨·바람 상세 보기 (${windShort}풍 ${now.windSpeed}m/s · ${windInfo.label})`
-              : "날씨 상세 보기"
-          }
+          title={weatherTitle}
         >
           <Icon name={wIcon} size={15} strokeWidth={1.75} />
-          <span>{now.temp}°</span>
+          {now?.temp != null && <span>{now.temp}°</span>}
+          {hasHumidity && (
+            <span
+              className={`${
+                now?.temp != null ? "ml-0.5 border-l border-[var(--line)] pl-1.5" : ""
+              } inline-flex items-center gap-1 text-[11.5px] font-bold`}
+            >
+              <span
+                aria-hidden
+                className="inline-flex shrink-0"
+                style={openTab === "weather" ? undefined : { color: humInfo.color }}
+              >
+                <Icon name="droplet" size={12.5} strokeWidth={2} />
+              </span>
+              <span
+                className={`hidden lg:inline ${
+                  openTab === "weather" ? "opacity-90" : "text-[var(--text-muted)]"
+                }`}
+              >
+                습도
+              </span>
+              <span>{Math.round(now!.humidity!)}%</span>
+            </span>
+          )}
           {hasWind && (
             <span className="ml-0.5 inline-flex items-center gap-1 border-l border-[var(--line)] pl-1.5 text-[11.5px] font-bold">
               <svg

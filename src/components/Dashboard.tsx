@@ -78,8 +78,9 @@ import {
   type SavedStop,
 } from "@/lib/preferences";
 import Link from "next/link";
-import Icon, { MODE_ICON } from "@/components/Icon";
+import Icon, { MODE_ICON, weatherIconName } from "@/components/Icon";
 import { overallGrade } from "@/lib/air";
+import { humidityInfoFromPct } from "@/lib/humidity";
 import SummaryStrip, { type InfoTab } from "@/components/SummaryStrip";
 import PlaceDetailCard from "@/components/PlaceDetailCard";
 import StopCard from "@/components/StopCard";
@@ -2256,7 +2257,7 @@ function DashboardInner({
           </div>
         </div>
 
-        {/* 모바일 상단 정보 버튼: 뉴스 · 생활소식 · 의왕 정보 (항상 1-탭 노출) */}
+        {/* 모바일 상단 정보 버튼: 뉴스 · 생활소식 · 의왕 정보 · 날씨·습도 (항상 1-탭 노출) */}
         <nav
           aria-label="의왕 정보 패널"
           className="pointer-events-auto mt-1.5 flex items-center gap-1.5 sm:hidden"
@@ -2271,7 +2272,7 @@ function DashboardInner({
                 aria-pressed={active}
                 onClick={() => toggleInfoMode(btn.id)}
                 title={btn.title}
-                className={`press flex h-8 flex-1 items-center justify-center gap-1 rounded-[var(--radius-full)] px-2.5 text-[12px] font-extrabold transition ${
+                className={`press flex h-8 min-w-0 flex-1 items-center justify-center gap-1 rounded-[var(--radius-full)] px-2 text-[12px] font-extrabold transition ${
                   active
                     ? "brand-fill border"
                     : "glass text-[var(--text)]"
@@ -2288,6 +2289,42 @@ function DashboardInner({
               </button>
             );
           })}
+          {(() => {
+            const wNow = weather.data?.data.now;
+            if (wNow?.temp == null && wNow?.humidity == null) return null;
+            const wActive = sheetOpen && mode === "weather";
+            const hInfo = humidityInfoFromPct(wNow?.humidity);
+            return (
+              <button
+                type="button"
+                aria-pressed={wActive}
+                onClick={() => openFromSummary("weather")}
+                title="실시간 날씨·습도·바람 상세 보기"
+                className={`press tnum flex h-8 shrink-0 items-center gap-1 rounded-[var(--radius-full)] px-2.5 text-[11.5px] font-extrabold transition ${
+                  wActive ? "brand-fill border" : "glass text-[var(--text)]"
+                }`}
+              >
+                <Icon
+                  name={weatherIconName(wNow?.sky ?? "", wNow?.precipitation ?? "없음")}
+                  size={13}
+                  strokeWidth={2}
+                />
+                {wNow?.temp != null && <span>{wNow.temp}°</span>}
+                {wNow?.humidity != null && (
+                  <span className="inline-flex items-center gap-0.5">
+                    <span
+                      aria-hidden
+                      className="inline-flex"
+                      style={wActive ? undefined : { color: hInfo.color }}
+                    >
+                      <Icon name="droplet" size={11.5} strokeWidth={2.1} />
+                    </span>
+                    <span>{Math.round(wNow.humidity)}%</span>
+                  </span>
+                )}
+              </button>
+            );
+          })()}
         </nav>
       </header>
 
