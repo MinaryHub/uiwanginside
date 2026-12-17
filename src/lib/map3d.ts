@@ -6,6 +6,8 @@
  * 조명(낮/노을/야경)·평면(0°)으로 전환할 수 있게 분리했다.
  */
 
+import { getSunPosition } from "./astronomy";
+
 export type MapEngineMode = "3d" | "2d";
 
 export type QualityTier = "auto" | "high" | "medium" | "low";
@@ -313,13 +315,13 @@ export const MOOD_SPECS: Record<ResolvedMood, MoodSpec> = {
   },
 };
 
-/** KST(UTC+9) 시각 기준으로 낮·노을·야경 자동 판정 */
+/** 실제 의왕시 태양 고도각(일출·일몰 박명 포함) 기준으로 낮·노을·야경 자동 판정 */
 export function resolveLightingMood(mood: LightingMood): ResolvedMood {
   if (mood !== "auto") return mood;
-  const kstHour = new Date(Date.now() + 9 * 3600_000).getUTCHours();
-  if (kstHour >= 17 && kstHour <= 19) return "sunset";
-  if (kstHour >= 20 || kstHour < 6) return "night";
-  return "day";
+  const sun = getSunPosition(new Date());
+  if (sun.altitudeDeg > 6.5) return "day";
+  if (sun.altitudeDeg >= -4.5) return "sunset";
+  return "night";
 }
 
 export interface QualitySpec {
@@ -493,12 +495,12 @@ export const PUBLIC_LAYERS: PublicLayerMeta[] = [
   },
   {
     id: "weatherFx",
-    label: "구름·바람·날씨",
+    label: "구름·바람·해·달",
     shortLabel: "구름·바람",
     emoji: "🌬️",
     color: "#0284c7",
-    source: "기상청 실시간",
-    desc: "의왕시 경계 내부 실시간 구름·풍향/풍속 흐름·비·눈 동기화",
+    source: "기상청·천문 계산",
+    desc: "의왕시 실시간 구름·풍향/풍속 흐름·비·눈과 해 일조·달 위상·달빛 동기화",
   },
   {
     id: "flights",
