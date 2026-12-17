@@ -1,13 +1,30 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import { Section, Skeleton, LiveDot, Unavailable, hhmm } from "@/components/ui";
 import Icon from "@/components/Icon";
+import { azimuthToCardinal8Ko, formatKstHm, getUiwangAstronomy } from "@/lib/astronomy";
 import { weatherIcon } from "@/lib/format";
 import { dewPointCelsius, humidityInfoFromPct } from "@/lib/humidity";
 import { beaufortFromMps, windCardinal16Ko, windFlowToDeg } from "@/lib/wind";
 import type { WeatherPayload, ApiEnvelope } from "@/lib/types";
 
 const RING_C = 2 * Math.PI * 20;
+
+function buildMoonPhaseSvgPath(r: number, fraction: number, waxing: boolean): string {
+  const f = Math.max(0, Math.min(1, fraction));
+  if (f <= 0.015) return "";
+  if (f >= 0.985) {
+    return `M 0 ${-r} A ${r} ${r} 0 1 1 0 ${r} A ${r} ${r} 0 1 1 0 ${-r} Z`;
+  }
+  const rx = Math.max(0.05, r * Math.abs(1 - 2 * f));
+  if (waxing) {
+    const innerSweep = f < 0.5 ? 0 : 1;
+    return `M 0 ${-r} A ${r} ${r} 0 0 1 0 ${r} A ${rx.toFixed(2)} ${r} 0 0 ${innerSweep} 0 ${-r} Z`;
+  }
+  const innerSweep = f < 0.5 ? 0 : 1;
+  return `M 0 ${r} A ${r} ${r} 0 0 1 0 ${-r} A ${rx.toFixed(2)} ${r} 0 0 ${innerSweep} 0 ${r} Z`;
+}
 
 export default function WeatherPanel({
   res,
@@ -29,6 +46,18 @@ export default function WeatherPanel({
   const windDirKo = windCardinal16Ko(d?.now?.windDir);
   const windKmh =
     typeof d?.now?.windSpeed === "number" ? Math.round(d.now.windSpeed * 3.6) : null;
+  const [astroNowMs, setAstroNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setAstroNowMs(Date.now()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const astro = getUiwangAstronomy(new Date(astroNowMs));
+  const sunDir = azimuthToCardinal8Ko(astro.sun.azimuthDeg);
+  const moonDir = azimuthToCardinal8Ko(astro.moon.azimuthDeg);
+  const moonPhasePath = buildMoonPhaseSvgPath(13, astro.moon.fraction, astro.moon.waxing);
+  const moonTiltDeg = Math.round(
+    Math.max(-28, Math.min(28, (astro.moon.parallacticAngleRad * 180) / Math.PI * 0.45)),
+  );
 
   return (
     <Section title="날씨" right={<LiveDot live={d?.source === "kma" && !!d?.now} />}>
@@ -215,6 +244,112 @@ export default function WeatherPanel({
                   </p>
                 </div>
               </div>
+
+              {/* 실시간 해(일조·그림자) & 달(위상·월출몰) 천문 카드 */}
+              {(() => {
+                const p = astro.dayProgress;
+                const u = p != null ? 1 - p : 0;
+                const sunArcX = p != null ? u * u * 6 + 2 * u * p * 24 + p * p * 42 : 24;
+                const sunArcY = p != null ? u * u * 26 + 2 * u * p * -2 + p * p * 26 : 30;
+                return (
+                  <div className="space-y-2 rounded-[var(--radius)] border border-[var(--line)] bg-[var(--surface-2)] px-3 py-2.5">
+                    <div className="flex items-center gap-3">
+                      <div className="relative h-8 w-12 shrink-0">
+                        <svg viewBox="0 0 48 34" className="h-full w-full" aria-hidden="true">
+                          <line
+                            x1="4"
+                            y1="26"
+                            x2="44"
+                            y2="26"
+                            stroke="currentColor"
+                            strokeOpacity="0.22"
+                            strokeWidth="1.2"
+                          />
+                          <path
+                            d="M 6 26 Q 24 -2 42 26"
+                            fill="none"
+                            stroke="#f59e0b"
+                            strokeOpacity="0.45"
+                            strokeWidth="1.5"
+                            strokeDasharray="2.5 2.5"
+                          />
+                          {p != null && (
+                            <>
+                              <circle cx={sunArcX} cy={sunArcY} r="5.8" fill="#fbbf24" fillOpacity="0.26" />
+                              <circle cx={sunArcX} cy={sunArcY} r="3.4" fill="#f59e0b" stroke="#fffbeb" strokeWidth="1" />
+                            </>
+                          )}
+                        </svg>
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-[13px] font-extrabold text-[var(--text)]">해</span>
+                          <span
+                            className="tnum rounded-full px-1.5 py-0.5 text-[10px] font-extrabold text-white"
+                            style={{ background: astro.sun.isUp ? "#ea580c" : "#64748b" }}
+                          >
+                            {astro.sun.isUp
+                              ? `일조 중 · 고도 ${Math.round(astro.sun.altitudeDeg)}°`
+                              : "일몰 후 · 야간"}
+                          </span>
+                          <span className="tnum text-[11px] font-semibold text-[var(--text-muted)]">
+                            {sunDir} {Math.round(astro.sun.azimuthDeg)}°
+                          </span>
+                        </div>
+                        <p className="tnum mt-0.5 text-[11.5px] font-semibold text-[var(--text-muted)]">
+                          일출 {formatKstHm(astro.sunEvents.rise)} · 남중{" "}
+                          {formatKstHm(astro.sunEvents.transit)} · 일몰{" "}
+                          {formatKstHm(astro.sunEvents.set)}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-3 border-t border-[var(--line)] pt-2">
+                      <div className="relative h-9 w-12 shrink-0">
+                        <svg viewBox="0 0 48 34" className="h-full w-full" aria-hidden="true">
+                          <circle cx="24" cy="17" r="15.5" fill="#7dd3fc" fillOpacity={astro.moon.isUp ? 0.12 : 0.04} />
+                          <circle
+                            cx="24"
+                            cy="17"
+                            r="13"
+                            fill="#1e293b"
+                            stroke="#94a3b8"
+                            strokeOpacity="0.38"
+                            strokeWidth="0.9"
+                          />
+                          {moonPhasePath && (
+                            <g transform={`translate(24 17) rotate(${moonTiltDeg})`}>
+                              <path d={moonPhasePath} fill="#f1f5f9" />
+                            </g>
+                          )}
+                        </svg>
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-[13px] font-extrabold text-[var(--text)]">
+                            {astro.moon.nameKo}
+                          </span>
+                          <span
+                            className="tnum rounded-full px-1.5 py-0.5 text-[10px] font-extrabold text-white"
+                            style={{ background: astro.moon.isUp ? "#0284c7" : "#475569" }}
+                          >
+                            {Math.round(astro.moon.fraction * 100)}%
+                          </span>
+                          <span className="tnum text-[11px] font-semibold text-[var(--text-muted)]">
+                            {astro.moon.isUp
+                              ? `${moonDir} ${Math.round(astro.moon.azimuthDeg)}° · 고도 ${Math.round(astro.moon.altitudeDeg)}°`
+                              : "지평선 아래"}
+                          </span>
+                        </div>
+                        <p className="tnum mt-0.5 text-[11.5px] font-semibold text-[var(--text-muted)]">
+                          월출 {formatKstHm(astro.moonEvents.rise)} · 월몰{" "}
+                          {formatKstHm(astro.moonEvents.set)} · 월령 {astro.moon.ageDays}일
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
           )}
 

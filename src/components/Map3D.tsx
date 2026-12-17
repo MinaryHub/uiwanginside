@@ -83,6 +83,7 @@ import {
   loadUiwangBuildings3D,
   type BuildingCatCode,
 } from "@/lib/buildings3d";
+import { resolveCelestialScene } from "@/lib/astronomy";
 import {
   buildTrafficSpeedGrid,
   computeCalibratedBusPos,
@@ -1407,12 +1408,17 @@ export default function Map3D(props: Map3DProps) {
             }
           }
 
-          // 쿨 데이라이트 방향광으로 3D 건물 벽면·지붕 명암 강조
+          // 실시간 해·달 방향광으로 첫 프레임부터 3D 건물 벽면·지붕 명암 동기화
+          const initMoodId = resolveLightingMood(latestRef.current.lightingMood);
+          const initCelestial = resolveCelestialScene(
+            initMoodId,
+            latestRef.current.lightingMood === "auto",
+          );
           map.setLight({
-            anchor: "viewport",
-            color: "#f4f9ff",
-            intensity: 0.68,
-            position: [1.45, 215, 34],
+            anchor: "map",
+            color: initCelestial.lightColor,
+            intensity: initCelestial.lightIntensity,
+            position: initCelestial.lightPosition,
           });
 
           // ── 공용 GeoJSON 소스 등록 ──
@@ -1641,6 +1647,23 @@ export default function Map3D(props: Map3DProps) {
 
           // ── 의왕시 전역 Overture 3D 건축물 바닥 그림자·풋프린트·윤곽선 (3D 건물 아래 지형 패스) ──
           const initBldVis = latestRef.current.activeLayers.buildings ? "visible" : "none";
+          map.addLayer(
+            {
+              id: "uiwang-overture-tall-shadow",
+              type: "fill",
+              source: "uiwang-overture-buildings-src",
+              minzoom: 12.2,
+              filter: [">=", ["coalesce", ["get", "h"], 0], 24],
+              layout: { visibility: initBldVis },
+              paint: {
+                "fill-color": "#0f172a",
+                "fill-opacity": ["interpolate", ["linear"], ["zoom"], 12.2, 0, 13.6, 0.13],
+                "fill-translate": [6.8, -6.0],
+                "fill-translate-anchor": "map",
+              },
+            },
+            beforeBuildings,
+          );
           map.addLayer(
             {
               id: "uiwang-overture-shadow",
@@ -3364,7 +3387,9 @@ export default function Map3D(props: Map3DProps) {
     if (!map || !readyRef.current) return;
     const p = latestRef.current;
     const spec = resolveQuality(p.quality);
-    const moodSpec = MOOD_SPECS[resolveLightingMood(p.lightingMood)];
+    const resolvedMoodId = resolveLightingMood(p.lightingMood);
+    const moodSpec = MOOD_SPECS[resolvedMoodId];
+    const celestial = resolveCelestialScene(resolvedMoodId, p.lightingMood === "auto");
 
     // 1) PixelRatio 동적 조정 (성능 최적화)
     const targetPr = Math.min(window.devicePixelRatio || 1, spec.maxPixelRatio);
@@ -3372,12 +3397,12 @@ export default function Map3D(props: Map3DProps) {
       map.setPixelRatio(targetPr);
     }
 
-    // 2) 방향광 (낮·노을·야경·트윈 조명)
+    // 2) 실시간 해·달 방향광 (anchor: "map" — 지도를 회전해도 실제 동서남북 일조·월광 방향 유지)
     map.setLight({
-      anchor: "viewport",
-      color: moodSpec.lightColor,
-      intensity: moodSpec.lightIntensity,
-      position: moodSpec.lightPosition,
+      anchor: "map",
+      color: celestial.lightColor,
+      intensity: celestial.lightIntensity,
+      position: celestial.lightPosition,
     });
 
     // 2-1) 배경 지도를 모드 색으로 다시 칠한다 (모드가 바뀔 때만)
@@ -3570,7 +3595,7 @@ export default function Map3D(props: Map3DProps) {
         "visibility",
         p.activeLayers.buildings ? "visible" : "none",
       );
-      map.setPaintProperty("uiwang-overture-shadow", "fill-translate", moodSpec.shadowTranslate);
+      map.setPaintProperty("uiwang-overture-shadow", "fill-translate", celestial.shadowTranslate);
       map.setPaintProperty("uiwang-overture-shadow", "fill-opacity", [
         "interpolate",
         ["linear"],
@@ -3578,7 +3603,28 @@ export default function Map3D(props: Map3DProps) {
         12.0,
         0,
         13.4,
-        moodSpec.shadowOpacity,
+        celestial.shadowOpacity,
+      ]);
+    }
+    if (map.getLayer("uiwang-overture-tall-shadow")) {
+      map.setLayoutProperty(
+        "uiwang-overture-tall-shadow",
+        "visibility",
+        p.activeLayers.buildings && spec.id !== "low" ? "visible" : "none",
+      );
+      map.setPaintProperty(
+        "uiwang-overture-tall-shadow",
+        "fill-translate",
+        celestial.tallShadowTranslate,
+      );
+      map.setPaintProperty("uiwang-overture-tall-shadow", "fill-opacity", [
+        "interpolate",
+        ["linear"],
+        ["zoom"],
+        12.2,
+        0,
+        13.6,
+        celestial.tallShadowOpacity,
       ]);
     }
     if (map.getLayer("uiwang-overture-footprint")) {
@@ -3689,7 +3735,7 @@ export default function Map3D(props: Map3DProps) {
         "visibility",
         p.activeLayers.buildings ? "visible" : "none",
       );
-      map.setPaintProperty("uiwang-buildings-shadow", "fill-translate", moodSpec.shadowTranslate);
+      map.setPaintProperty("uiwang-buildings-shadow", "fill-translate", celestial.shadowTranslate);
       map.setPaintProperty("uiwang-buildings-shadow", "fill-opacity", [
         "interpolate",
         ["linear"],
@@ -3697,7 +3743,7 @@ export default function Map3D(props: Map3DProps) {
         12.2,
         0,
         13.6,
-        Number((moodSpec.shadowOpacity * 0.35).toFixed(3)),
+        Number((celestial.shadowOpacity * 0.38).toFixed(3)),
       ]);
     }
 
@@ -3716,6 +3762,7 @@ export default function Map3D(props: Map3DProps) {
         "visibility",
         p.activeLayers.terrain && spec.hillshade ? "visible" : "none",
       );
+      map.setPaintProperty("uiwang-hillshade", "hillshade-illumination-direction", celestial.hillshadeDirection);
       map.setPaintProperty("uiwang-hillshade", "hillshade-highlight-color", moodSpec.hillshadeHighlight);
       map.setPaintProperty("uiwang-hillshade", "hillshade-shadow-color", moodSpec.hillshadeShadow);
       map.setPaintProperty("uiwang-hillshade", "hillshade-accent-color", moodSpec.hillshadeAccent);
@@ -4785,6 +4832,15 @@ export default function Map3D(props: Map3DProps) {
     dimOutside,
   ]);
 
+  // 보는 내내 태양·달 위치와 일출·일몰 조명이 실시간 경과에 따라 움직이도록 60초마다 재동기화
+  useEffect(() => {
+    if (!mapReady) return;
+    const timer = window.setInterval(() => {
+      if (!document.hidden) applyQualityAndEnv();
+    }, 60_000);
+    return () => window.clearInterval(timer);
+  }, [mapReady]);
+
   // 디지털 트윈: 간선도로와 (켜져 있으면) 소통선 위로 빛줄기를 흘린다. 트윈일 때만 돈다
   useEffect(() => {
     if (!mapReady || lightingMood !== "twin") return;
@@ -5145,6 +5201,8 @@ export default function Map3D(props: Map3DProps) {
           // 날씨 연출은 트윈을 밤과 같이 그린다
           resolveLightingMood(lightingMood) === "twin" ? "night" : resolveLightingMood(lightingMood)
         }
+        lightingMood={lightingMood}
+        sheetOpen={sheetOpen}
       />
       {hoverTip && (
         <div
