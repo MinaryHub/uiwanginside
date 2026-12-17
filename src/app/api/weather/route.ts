@@ -83,6 +83,12 @@ function parseNum(v: string | null | undefined): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
+function parseHumidity(v: string | null | undefined): number | null {
+  const n = parseNum(v);
+  if (n == null || n < 0 || n > 100) return null;
+  return Math.round(n);
+}
+
 const EMPTY: WeatherPayload = {
   now: null,
   forecast: [],
@@ -99,7 +105,7 @@ export async function GET() {
 
   try {
     const cached = await fetchWithSharedCache<WeatherPayload>({
-      key: "weather:v2",
+      key: "weather:v3",
       ttlMs: 5 * 60_000,
       staleMaxMs: 2 * 3600_000,
       failCooldownMs: 60_000,
@@ -149,6 +155,7 @@ export async function GET() {
             return {
               time: Number.isFinite(ts) ? new Date(ts).toISOString() : nowISO(),
               temp: parseNum(v.TMP),
+              humidity: parseHumidity(v.REH),
               sky: SKY[v.SKY] ?? "-",
               precipitation: PTY[v.PTY] ?? "없음",
               pop: parseNum(v.POP),
@@ -164,7 +171,7 @@ export async function GET() {
           now: ncstRes.ok
             ? {
                 temp: parseNum(pick("T1H")),
-                humidity: parseNum(pick("REH")),
+                humidity: parseHumidity(pick("REH")) ?? forecast[0]?.humidity ?? null,
                 rain1h: parseNum(pick("RN1")),
                 windSpeed: parseNum(pick("WSD")),
                 windDir: parseNum(pick("VEC")),

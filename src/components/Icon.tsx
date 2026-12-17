@@ -124,6 +124,9 @@ const PATHS: Record<string, ReactNode> = {
       <path d="M9 18.5h.01M12.5 19.5h.01M16 18.5h.01" strokeWidth={2.2} />
     </>
   ),
+  droplet: (
+    <path d="M12 3.8C9 7.8 6 11.2 6 14.5a6 6 0 0 0 12 0c0-3.3-3-6.7-6-10.7Z" />
+  ),
 
   // 레이어·카테고리
   building: (

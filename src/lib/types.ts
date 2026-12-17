@@ -54,6 +54,7 @@ export interface WeatherNow {
 export interface WeatherForecastItem {
   time: string;
   temp: number | null;
+  humidity?: number | null;
   sky: string;
   precipitation: string;
   pop: number | null;
