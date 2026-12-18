@@ -11,6 +11,14 @@ import { LANDMARKS } from "@/lib/uiwang";
 import type { LandmarkItem } from "@/components/KakaoMap";
 import { DONG_BBOX } from "@/lib/dong-boundaries";
 import { CAMERA_PRESETS, type CameraPreset } from "@/lib/map3d";
+import {
+  FUTURE_RAIL_LINES,
+  FUTURE_RAIL_LINE_MAP,
+  FUTURE_RAIL_STATIONS,
+  type FutureRailLineId,
+  type FutureRailStation,
+} from "@/lib/futureRail";
+import { UIWANG_TRAILS, type UiwangTrail } from "@/lib/uiwang-trails";
 import { UIWANG_BUS_ROUTES } from "@/lib/uiwangTransitData";
 import { pushRecent } from "@/components/SearchOverlay";
 import type { Cctv } from "@/lib/cctvTypes";
@@ -150,6 +158,36 @@ type UnifiedHit =
       landmark: LandmarkItem;
     }
   | {
+      kind: "futureRailStation";
+      cat: SearchCategory;
+      key: string;
+      title: string;
+      subtitle: string;
+      badge?: string;
+      icon: IconName;
+      station: FutureRailStation;
+    }
+  | {
+      kind: "futureRailLine";
+      cat: SearchCategory;
+      key: string;
+      title: string;
+      subtitle: string;
+      badge?: string;
+      icon: IconName;
+      lineId: FutureRailLineId;
+    }
+  | {
+      kind: "trail";
+      cat: SearchCategory;
+      key: string;
+      title: string;
+      subtitle: string;
+      badge?: string;
+      icon: IconName;
+      trail: UiwangTrail;
+    }
+  | {
       kind: "place";
       cat: SearchCategory;
       key: string;
@@ -171,7 +209,7 @@ const ROUTE_CAT_LABEL: Record<string, string> = {
 /**
  * 지도 좌상단 통합 검색 + 메뉴 허브.
  *
- * - 검색어 입력 시 의왕 전 정보(버스·정류소·CCTV·병원·충전소·장소)를 0ms 매칭하고,
+ * - 검색어 입력 시 의왕 전 정보(버스·정류소·미래철도·등산/산책로·CCTV·병원·충전소·장소)를 0ms 매칭하고,
  *   결과 상단 카테고리 칩으로 원하는 종류만 즉시 좁혀 볼 수 있다.
  * - 검색어가 없을 때는 의왕 정보 메뉴와 지역 이동 바로가기를 깔끔하게 보여준다.
  */
@@ -197,6 +235,9 @@ export default function UnifiedSearchBar({
   onSelectShelter,
   onSelectDong,
   onSelectLandmark,
+  onSelectFutureRailStation,
+  onSelectFutureRailLine,
+  onSelectTrail,
   onPickPlace,
 }: {
   center: { lat: number; lng: number };
@@ -220,6 +261,9 @@ export default function UnifiedSearchBar({
   onSelectShelter: (shelter: ShelterItem) => void;
   onSelectDong: (name: string) => void;
   onSelectLandmark: (landmark: LandmarkItem) => void;
+  onSelectFutureRailStation?: (st: FutureRailStation) => void;
+  onSelectFutureRailLine?: (id: FutureRailLineId) => void;
+  onSelectTrail?: (trail: UiwangTrail) => void;
   onPickPlace: (place: Place) => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -333,6 +377,54 @@ export default function UnifiedSearchBar({
         icon: "cctv",
         cctv: c,
       });
+    }
+
+    // 2.5 미래 철도망 (GTX-C · 인동선 · 월판선) 및 등산·호수 산책로
+    for (const line of FUTURE_RAIL_LINES) {
+      const hay = `${line.name} ${line.shortName} ${line.corridor} 미래철도 지하철 전철`.toLowerCase();
+      if (hay.includes(ql)) {
+        out.push({
+          kind: "futureRailLine",
+          cat: "bus",
+          key: `frail-line:${line.id}`,
+          title: line.name,
+          subtitle: `${line.status} · ${line.targetOpen}`,
+          badge: line.badge,
+          icon: "train",
+          lineId: line.id,
+        });
+      }
+    }
+    for (const st of FUTURE_RAIL_STATIONS) {
+      const lineNames = st.lineIds.map((id) => FUTURE_RAIL_LINE_MAP[id].shortName).join("·");
+      const hay = `${st.name} ${st.dong} ${st.locationHint} ${lineNames} 미래철도`.toLowerCase();
+      if (hay.includes(ql)) {
+        out.push({
+          kind: "futureRailStation",
+          cat: "stop",
+          key: `frail-st:${st.id}`,
+          title: `${st.name}${st.tentative ? " (가칭)" : ""}`,
+          subtitle: `${lineNames} · ${st.locationHint}`,
+          badge: FUTURE_RAIL_LINE_MAP[st.primaryLineId].badge,
+          icon: "train",
+          station: st,
+        });
+      }
+    }
+    for (const tr of UIWANG_TRAILS) {
+      const hay = `${tr.name} ${tr.shortName} ${tr.dong} ${tr.highlights.join(" ")} 등산 산책 둘레길 트레일`.toLowerCase();
+      if (hay.includes(ql)) {
+        out.push({
+          kind: "trail",
+          cat: "place",
+          key: `trail:${tr.id}`,
+          title: tr.name,
+          subtitle: `${tr.distanceKm}km · 최고 ${tr.summitEleM}m · ${tr.dong}`,
+          badge: tr.difficulty,
+          icon: tr.kind === "lake" ? "waves" : "mountain",
+          trail: tr,
+        });
+      }
     }
 
     // 3. 행정동 & 명소
@@ -581,6 +673,15 @@ export default function UnifiedSearchBar({
         case "landmark":
           onSelectLandmark(hit.landmark);
           break;
+        case "futureRailStation":
+          onSelectFutureRailStation?.(hit.station);
+          break;
+        case "futureRailLine":
+          onSelectFutureRailLine?.(hit.lineId);
+          break;
+        case "trail":
+          onSelectTrail?.(hit.trail);
+          break;
         case "place":
           pushRecent(hit.place);
           onPickPlace(hit.place);
@@ -600,6 +701,9 @@ export default function UnifiedSearchBar({
       onSelectShelter,
       onSelectDong,
       onSelectLandmark,
+      onSelectFutureRailStation,
+      onSelectFutureRailLine,
+      onSelectTrail,
       onPickPlace,
     ],
   );

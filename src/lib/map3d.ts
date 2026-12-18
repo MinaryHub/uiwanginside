@@ -418,6 +418,8 @@ export type MapFilterId =
   | "mart"
   | "library"
   | "transit"
+  | "futureRail"
+  | "trails"
   | "traffic"
   | "cctv";
 
@@ -437,6 +439,8 @@ export const MAP_FILTERS: MapFilterMeta[] = [
   { id: "mart", label: "마트", color: "#0284c7", placeCategory: "MT1" },
   { id: "library", label: "도서관", color: "#2563eb" },
   { id: "transit", label: "대중교통", color: "#0284c7" },
+  { id: "futureRail", label: "미래철도", color: "#8b5cf6" },
+  { id: "trails", label: "등산·산책", color: "#16a34a" },
   { id: "traffic", label: "교통상황", color: "#d97706" },
   { id: "cctv", label: "CCTV", color: "#0891b2" },
 ];
@@ -456,6 +460,8 @@ export type PublicLayerId =
   | "traffic"
   | "cctv"
   | "transit"
+  | "futureRail"
+  | "trails"
   | "medical"
   | "library"
   | "ev"
@@ -528,6 +534,24 @@ export const PUBLIC_LAYERS: PublicLayerMeta[] = [
     color: "#0284c7",
     source: "GBIS·TAGO·서울",
     desc: "의왕 전 노선 버스 · 정류소 422곳 · 1호선 전동차",
+  },
+  {
+    id: "futureRail",
+    label: "미래 철도망",
+    shortLabel: "미래철도",
+    emoji: "🚄",
+    color: "#8b5cf6",
+    source: "국토부·국가철도공단·OSM",
+    desc: "GTX-C(의왕역) · 인동선(계원예대·오전·의왕시청) · 월판선(청계백운호수) 3D 노선",
+  },
+  {
+    id: "trails",
+    label: "등산·호수 산책로",
+    shortLabel: "등산·산책",
+    emoji: "🥾",
+    color: "#16a34a",
+    source: "OSM·Copernicus DEM",
+    desc: "청계산·모락산·백운산·바라산 등산로 및 백운·왕송호수 둘레길 고도 단면",
   },
   {
     id: "traffic",
@@ -603,6 +627,8 @@ export const DEFAULT_LAYERS_3D: PublicLayerState = {
   traffic: false,
   cctv: false,
   transit: true,
+  futureRail: true,
+  trails: true,
   medical: false,
   library: false,
   ev: false,

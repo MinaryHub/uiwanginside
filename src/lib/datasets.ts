@@ -199,6 +199,16 @@ export const DATASET_GROUPS: DatasetGroup[] = [
         mode: "transit",
         kind: "snapshot",
       },
+      {
+        id: "future-rail-3d",
+        name: "의왕 미래 광역철도망 (GTX-C · 인동선 · 월판선)",
+        provider: "국토교통부 · 국가철도공단 · OpenStreetMap",
+        link: "https://www.kr.or.kr",
+        refresh: "스냅샷 (2026-12)",
+        shows: "GTX-C 의왕역, 동탄인덕원선(계원예대·오전·의왕시청), 월곶~판교선(청계백운호수) 실측 선형·개통 현황",
+        mode: "transit",
+        kind: "snapshot",
+      },
     ],
   },
   {
@@ -365,7 +375,8 @@ export const OTHER_SOURCES: { name: string; use: string }[] = [
   { name: "카카오맵", use: "지도 화면" },
   { name: "OpenStreetMap 지도 (ODbL)", use: "카카오맵을 못 불러올 때 대신 그리는 지도" },
   { name: "카카오 로컬", use: "음식점·마트 등 장소 검색 및 공장 주소 좌표 변환" },
-  { name: "OpenStreetMap (ODbL)", use: "시·행정동 경계, 도로 형상, 정류소·장소 폴백, 일부 영업시간" },
+  { name: "OpenStreetMap (ODbL)", use: "시·행정동 경계, 도로·미래철도·등산/호수 탐방로 형상, 정류소·장소 폴백" },
+  { name: "Copernicus / SRTM DEM", use: "청계산·모락산·백운산·바라산 3D 지형 및 등산·산책로 고도 단면도" },
   { name: "네이버 뉴스 검색", use: "의왕 관련 최신 뉴스 제목" },
   { name: "위키백과", use: "행정동별 면적 보조 참고" },
 ];
