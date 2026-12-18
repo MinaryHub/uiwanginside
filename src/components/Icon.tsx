@@ -278,6 +278,8 @@ export const FILTER_ICON: Record<MapFilterId, IconName> = {
   mart: "cart",
   library: "book",
   transit: "bus",
+  futureRail: "train",
+  trails: "mountain",
   traffic: "car",
   cctv: "cctv",
 };
@@ -291,6 +293,8 @@ export const LAYER_ICON: Record<PublicLayerId, IconName> = {
   traffic: "car",
   cctv: "cctv",
   transit: "bus",
+  futureRail: "train",
+  trails: "mountain",
   medical: "medical",
   library: "book",
   ev: "zap",

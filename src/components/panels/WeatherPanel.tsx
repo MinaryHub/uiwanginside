@@ -6,8 +6,9 @@ import Icon from "@/components/Icon";
 import { azimuthToCardinal8Ko, formatKstHm, getUiwangAstronomy } from "@/lib/astronomy";
 import { weatherIcon } from "@/lib/format";
 import { dewPointCelsius, humidityInfoFromPct } from "@/lib/humidity";
+import { computeOutdoorIndices } from "@/lib/outdoorIndex";
 import { beaufortFromMps, windCardinal16Ko, windFlowToDeg } from "@/lib/wind";
-import type { WeatherPayload, ApiEnvelope } from "@/lib/types";
+import type { WeatherPayload, AirPayload, ApiEnvelope } from "@/lib/types";
 
 const RING_C = 2 * Math.PI * 20;
 
@@ -28,10 +29,12 @@ function buildMoonPhaseSvgPath(r: number, fraction: number, waxing: boolean): st
 
 export default function WeatherPanel({
   res,
+  air,
   isLoading,
   error,
 }: {
   res?: ApiEnvelope<WeatherPayload>;
+  air?: AirPayload | null;
   isLoading: boolean;
   error?: unknown;
 }) {
@@ -52,6 +55,7 @@ export default function WeatherPanel({
     return () => window.clearInterval(timer);
   }, []);
   const astro = getUiwangAstronomy(new Date(astroNowMs));
+  const outdoorIdx = computeOutdoorIndices(d?.now, air, astro);
   const sunDir = azimuthToCardinal8Ko(astro.sun.azimuthDeg);
   const moonDir = azimuthToCardinal8Ko(astro.moon.azimuthDeg);
   const moonPhasePath = buildMoonPhaseSvgPath(13, astro.moon.fraction, astro.moon.waxing);
@@ -346,6 +350,33 @@ export default function WeatherPanel({
                           {formatKstHm(astro.moonEvents.set)} · 월령 {astro.moon.ageDays}일
                         </p>
                       </div>
+                    </div>
+
+                    {/* 의왕 야외 · 천문 실시간 지수 (산책 · 백운/왕송 노을 · 밤하늘 관측) */}
+                    <div className="grid grid-cols-3 gap-1.5 border-t border-[var(--line)] pt-2">
+                      {(
+                        [
+                          { title: "산행·산책", item: outdoorIdx.walk },
+                          { title: "호수 노을", item: outdoorIdx.sunset },
+                          { title: "별·달 관측", item: outdoorIdx.stargaze },
+                        ] as const
+                      ).map(({ title, item }) => (
+                        <div
+                          key={title}
+                          title={item.detail}
+                          className="rounded-lg bg-[var(--surface)]/75 px-2 py-1.5 text-center"
+                        >
+                          <div className="text-[10px] font-bold text-[var(--text-faint)]">
+                            {title}
+                          </div>
+                          <div
+                            className="mt-0.5 text-[11.5px] font-extrabold leading-tight"
+                            style={{ color: item.color }}
+                          >
+                            {item.label}
+                          </div>
+                        </div>
+                      ))}
                     </div>
                   </div>
                 );

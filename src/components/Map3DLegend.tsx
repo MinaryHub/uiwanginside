@@ -61,6 +61,30 @@ export default function Map3DLegend({
     });
   }
 
+  if (layers.futureRail) {
+    sections.push({
+      key: "futureRail",
+      title: "미래 철도망 (공사 중)",
+      items: [
+        { color: "#8b5cf6", label: "GTX-C", shape: "bar" },
+        { color: "#f97316", label: "인동선", shape: "bar" },
+        { color: "#06b6d4", label: "월판선", shape: "bar" },
+      ],
+    });
+  }
+
+  if (layers.trails) {
+    sections.push({
+      key: "trails",
+      title: "등산 · 호수 산책로",
+      items: [
+        { color: "#0ea5e9", label: "호수 둘레길", shape: "bar" },
+        { color: "#16a34a", label: "초급 등산", shape: "bar" },
+        { color: "#d97706", label: "중급 능선", shape: "bar" },
+      ],
+    });
+  }
+
   if (layers.traffic && hasTraffic) {
     sections.push({
       key: "traffic",

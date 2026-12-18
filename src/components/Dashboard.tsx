@@ -89,10 +89,19 @@ import UnifiedSearchBar from "@/components/UnifiedSearchBar";
 import DongCard from "@/components/DongCard";
 import MapCard from "@/components/MapCard";
 import BuildingCard from "@/components/BuildingCard";
+import FutureRailCard from "@/components/FutureRailCard";
+import TrailCard from "@/components/TrailCard";
 import LayerControl3D from "@/components/LayerControl3D";
 import QuickLayerBar from "@/components/QuickLayerBar";
 import Map3DLegend from "@/components/Map3DLegend";
 import InstallHint from "@/components/InstallHint";
+import {
+  FUTURE_RAIL_LINE_MAP,
+  UIWANG_FUTURE_STATION_COUNT,
+  type FutureRailLineId,
+  type FutureRailStation,
+} from "@/lib/futureRail";
+import { UIWANG_TRAILS, type UiwangTrail } from "@/lib/uiwang-trails";
 import PlacesPanel from "@/components/panels/PlacesPanel";
 import WeatherPanel from "@/components/panels/WeatherPanel";
 import AirPanel from "@/components/panels/AirPanel";
@@ -389,6 +398,8 @@ function DashboardInner({
     | { kind: "currency"; merchant: LocalCurrencyMerchant }
     | { kind: "building"; building: PickedBuilding }
     | { kind: "aircraft"; aircraft: Aircraft }
+    | { kind: "futureRail"; station?: FutureRailStation | null; lineId?: FutureRailLineId | null }
+    | { kind: "trail"; trail: UiwangTrail }
     | null
   >(null);
   const [activeDong, setActiveDong] = useState<string | null>(initial.dong);
@@ -597,6 +608,8 @@ function DashboardInner({
       flights: layers3d.flights,
       dong3d: dong3dOn,
       transit: activeFilters.includes("transit") || !!busAlert,
+      futureRail: activeFilters.includes("futureRail"),
+      trails: activeFilters.includes("trails"),
       traffic: activeFilters.includes("traffic"),
       cctv: activeFilters.includes("cctv"),
       medical: activeFilters.includes("hospital"),
@@ -1649,6 +1662,8 @@ function DashboardInner({
       mart: byCat.MT1 ?? 0,
       library: libraryMarkers.length,
       transit: liveBuses > 0 ? liveBuses : mapStops.length,
+      futureRail: UIWANG_FUTURE_STATION_COUNT,
+      trails: UIWANG_TRAILS.length,
       traffic: trafficSegments.length + mapIncidents.length,
       cctv: mapCctvs.length,
     };
@@ -1696,13 +1711,20 @@ function DashboardInner({
   }, []);
 
   /**
-   * 10개 카테고리 다중 선택 토글:
+   * 다중 선택 카테고리 필터 토글:
    * 여러 필터를 동시에 켜서 함께 비교하거나, 개별적으로 끌 수 있다.
    */
   const handleToggleFilter = useCallback((id: MapFilterId) => {
-    setActiveFilters((cur) =>
-      cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id],
-    );
+    setActiveFilters((cur) => {
+      const turningOff = cur.includes(id);
+      if (turningOff && id === "futureRail") {
+        setMarker((m) => (m?.kind === "futureRail" ? null : m));
+      }
+      if (turningOff && id === "trails") {
+        setMarker((m) => (m?.kind === "trail" ? null : m));
+      }
+      return turningOff ? cur.filter((x) => x !== id) : [...cur, id];
+    });
   }, []);
 
   const handleClearFilters = useCallback(() => {
@@ -1720,6 +1742,58 @@ function DashboardInner({
       revealMap();
     },
     [revealMap],
+  );
+
+  const handleSelectFutureRailStation = useCallback(
+    (st: FutureRailStation) => {
+      enableFilter("futureRail");
+      setSelectedPlaceId(null);
+      setMarker({ kind: "futureRail", station: st, lineId: st.primaryLineId });
+      setLayerPanelOpen(false);
+      focus(st.lat, st.lng, 360);
+      revealMap();
+    },
+    [enableFilter, focus, revealMap],
+  );
+
+  const handleSelectFutureRailLine = useCallback(
+    (id: FutureRailLineId) => {
+      enableFilter("futureRail");
+      setSelectedPlaceId(null);
+      setMarker({ kind: "futureRail", station: null, lineId: id });
+      setLayerPanelOpen(false);
+      const line = FUTURE_RAIL_LINE_MAP[id];
+      if (line && line.path.length > 0) {
+        const mid = line.path[Math.floor(line.path.length / 2)];
+        focus(mid[0], mid[1], 720);
+      }
+      revealMap();
+    },
+    [enableFilter, focus, revealMap],
+  );
+
+  const handleSelectTrail = useCallback(
+    (trail: UiwangTrail) => {
+      enableFilter("trails");
+      setSelectedPlaceId(null);
+      setMarker({ kind: "trail", trail });
+      setLayerPanelOpen(false);
+      setCameraPreset((cur) => ({
+        preset: {
+          id: `trail-${trail.id}`,
+          label: trail.shortName,
+          emoji: trail.kind === "lake" ? "🏞️" : "⛰️",
+          lat: trail.camera.lat,
+          lng: trail.camera.lng,
+          zoom: trail.camera.zoom,
+          pitch: trail.camera.pitch,
+          bearing: trail.camera.bearing,
+        },
+        seq: (cur?.seq ?? 0) + 1,
+      }));
+      revealMap();
+    },
+    [enableFilter, revealMap],
   );
 
   const handleSelectPreset = useCallback((preset: CameraPreset) => {
@@ -1759,6 +1833,7 @@ function DashboardInner({
           <WeatherPanel
             key={id}
             res={weather.data}
+            air={air.data?.ok ? air.data.data : null}
             isLoading={weather.isLoading}
             error={weather.error}
           />
@@ -2048,6 +2123,15 @@ function DashboardInner({
             cameraCommand={cameraCommand}
             focusTarget={focusTarget}
             pickedBuilding={marker?.kind === "building" ? marker.building : null}
+            selectedFutureRailLineId={
+              marker?.kind === "futureRail"
+                ? (marker.station?.primaryLineId ?? marker.lineId ?? null)
+                : null
+            }
+            selectedFutureRailStationId={
+              marker?.kind === "futureRail" ? (marker.station?.id ?? null) : null
+            }
+            selectedTrailId={marker?.kind === "trail" ? marker.trail.id : null}
             onSelectPlace={handleSelectPlace}
             onSelectMedical={selectMedical}
             onSelectEmergency={selectEmergency}
@@ -2064,6 +2148,9 @@ function DashboardInner({
             }}
             onSelectBus={toggleBusTrack}
             onSelectAircraft={selectAircraft}
+            onSelectFutureRailStation={handleSelectFutureRailStation}
+            onSelectFutureRailLine={handleSelectFutureRailLine}
+            onSelectTrail={handleSelectTrail}
             onClearTrack={clearTracked}
             onSelectStop={selectStop}
             onSelectIncident={selectIncident}
@@ -2202,6 +2289,9 @@ function DashboardInner({
               selectLandmark(lm);
               focus(lm.lat, lm.lng, 420);
             }}
+            onSelectFutureRailStation={handleSelectFutureRailStation}
+            onSelectFutureRailLine={handleSelectFutureRailLine}
+            onSelectTrail={handleSelectTrail}
             onPickPlace={pickSearched}
           />
 
@@ -2951,6 +3041,28 @@ function DashboardInner({
           key={`${marker.building.lat.toFixed(4)},${marker.building.lng.toFixed(4)}`}
           building={marker.building}
           onFocusPoint={(lat, lng) => focus(lat, lng, 220)}
+          onClose={() => setMarker(null)}
+        />
+      )}
+
+      {marker?.kind === "futureRail" && (
+        <FutureRailCard
+          key={`${marker.station?.id ?? marker.lineId ?? "future-rail"}`}
+          station={marker.station}
+          lineId={marker.lineId}
+          onSelectStation={handleSelectFutureRailStation}
+          onSelectLine={handleSelectFutureRailLine}
+          onClose={() => setMarker(null)}
+        />
+      )}
+
+      {marker?.kind === "trail" && (
+        <TrailCard
+          key={marker.trail.id}
+          trail={marker.trail}
+          weather={weather.data?.ok ? (weather.data.data.now ?? null) : null}
+          air={air.data?.ok ? air.data.data : null}
+          onSelectTrail={handleSelectTrail}
           onClose={() => setMarker(null)}
         />
       )}

@@ -59,6 +59,20 @@ import {
   UIWANG_STATION,
 } from "@/lib/subway";
 import {
+  FUTURE_RAIL_LINE_MAP,
+  buildFutureRailLinesGeoJSON,
+  buildFutureRailStationsGeoJSON,
+  getFutureRailStationById,
+  type FutureRailLineId,
+  type FutureRailStation,
+} from "@/lib/futureRail";
+import {
+  buildTrailAnchorsGeoJSON,
+  buildTrailsLinesGeoJSON,
+  getUiwangTrailById,
+  type UiwangTrail,
+} from "@/lib/uiwang-trails";
+import {
   DONG_METRIC_META,
   MOOD_SPECS,
   isWebGLSupported,
@@ -823,6 +837,9 @@ export interface Map3DProps {
   cameraCommand: { kind: "pitch" | "resetNorth"; value?: number; seq: number } | null;
   focusTarget: FocusTarget3D | null;
   pickedBuilding: PickedBuilding | null;
+  selectedFutureRailLineId?: FutureRailLineId | null;
+  selectedFutureRailStationId?: string | null;
+  selectedTrailId?: string | null;
   onSelectPlace: (p: Place) => void;
   onSelectMedical?: (m: MedicalPlace) => void;
   onSelectEmergency?: (r: EmergencyRoom) => void;
@@ -836,6 +853,9 @@ export interface Map3DProps {
   onSelectSubway?: () => void;
   onSelectBus?: (routeId: string, routeName: string) => void;
   onSelectAircraft?: (a: Aircraft) => void;
+  onSelectFutureRailStation?: (st: FutureRailStation) => void;
+  onSelectFutureRailLine?: (id: FutureRailLineId) => void;
+  onSelectTrail?: (trail: UiwangTrail) => void;
   onClearTrack?: () => void;
   onSelectStop: (s: BusStop) => void;
   onSelectIncident: (i: Incident) => void;
@@ -1009,6 +1029,9 @@ export default function Map3D(props: Map3DProps) {
     cameraCommand,
     focusTarget,
     pickedBuilding,
+    selectedFutureRailLineId,
+    selectedFutureRailStationId,
+    selectedTrailId,
   } = props;
 
   const containerRef = useRef<HTMLDivElement>(null);
@@ -1444,6 +1467,22 @@ export default function Map3D(props: Map3DProps) {
           map.addSource("tracked-route-src", { type: "geojson", data: emptyFC() });
           map.addSource("line1-track-src", { type: "geojson", data: buildLine1TrackGeoJSON() });
           map.addSource("line1-stations-src", { type: "geojson", data: buildLine1StationsGeoJSON() });
+          map.addSource("future-rail-lines-src", {
+            type: "geojson",
+            data: buildFutureRailLinesGeoJSON(latestRef.current.selectedFutureRailLineId),
+          });
+          map.addSource("future-rail-stations-src", {
+            type: "geojson",
+            data: buildFutureRailStationsGeoJSON(latestRef.current.selectedFutureRailStationId),
+          });
+          map.addSource("trails-lines-src", {
+            type: "geojson",
+            data: buildTrailsLinesGeoJSON(latestRef.current.selectedTrailId),
+          });
+          map.addSource("trails-anchors-src", {
+            type: "geojson",
+            data: buildTrailAnchorsGeoJSON(latestRef.current.selectedTrailId),
+          });
           map.addSource("bus-routes-src", { type: "geojson", data: emptyFC() });
           map.addSource("vehicles-shadow-src", { type: "geojson", data: emptyFC() });
           map.addSource("vehicles-3d-src", { type: "geojson", data: emptyFC() });
@@ -2122,6 +2161,144 @@ export default function Map3D(props: Map3DProps) {
             },
             beforeBuildings,
           );
+
+          // ── 의왕 4대 산 · 2대 호수 3D 등산·산책로 (지형 밀착 라인) ──
+          const initTrailsVis = latestRef.current.activeLayers.trails ? "visible" : "none";
+          map.addLayer(
+            {
+              id: "trails-casing",
+              type: "line",
+              source: "trails-lines-src",
+              layout: {
+                visibility: initTrailsVis,
+                "line-cap": "round",
+                "line-join": "round",
+              },
+              paint: {
+                "line-color": ["case", ["==", ["get", "selected"], 1], "#ffffff", "rgba(255,255,255,0.88)"],
+                "line-width": [
+                  "interpolate",
+                  ["linear"],
+                  ["zoom"],
+                  11,
+                  ["case", ["==", ["get", "selected"], 1], 6.4, 4.4],
+                  16,
+                  ["case", ["==", ["get", "selected"], 1], 10.5, 7.6],
+                ],
+                "line-opacity": ["case", ["==", ["get", "selected"], 1], 0.95, 0.72],
+              },
+            },
+            beforeBuildings,
+          );
+          map.addLayer(
+            {
+              id: "trails-line",
+              type: "line",
+              source: "trails-lines-src",
+              layout: {
+                visibility: initTrailsVis,
+                "line-cap": "round",
+                "line-join": "round",
+              },
+              paint: {
+                "line-color": ["get", "color"],
+                "line-width": [
+                  "interpolate",
+                  ["linear"],
+                  ["zoom"],
+                  11,
+                  ["case", ["==", ["get", "selected"], 1], 4.2, 2.6],
+                  16,
+                  ["case", ["==", ["get", "selected"], 1], 7.0, 4.8],
+                ],
+                "line-opacity": ["case", ["==", ["get", "selected"], 1], 1.0, 0.88],
+              },
+            },
+            beforeBuildings,
+          );
+
+          // ── 의왕 미래 광역철도망 (GTX-C · 동탄인덕원선 · 월곶~판교선) ──
+          const initFutureRailVis = latestRef.current.activeLayers.futureRail ? "visible" : "none";
+          map.addLayer(
+            {
+              id: "future-rail-glow",
+              type: "line",
+              source: "future-rail-lines-src",
+              layout: {
+                visibility: initFutureRailVis,
+                "line-cap": "round",
+                "line-join": "round",
+              },
+              paint: {
+                "line-color": ["get", "glowColor"],
+                "line-width": [
+                  "interpolate",
+                  ["linear"],
+                  ["zoom"],
+                  11,
+                  ["case", ["==", ["get", "selected"], 1], 12, 8],
+                  16,
+                  ["case", ["==", ["get", "selected"], 1], 20, 14],
+                ],
+                "line-blur": 4,
+                "line-opacity": ["case", ["==", ["get", "selected"], 1], 0.56, 0.24],
+              },
+            },
+            beforeBuildings,
+          );
+          map.addLayer(
+            {
+              id: "future-rail-casing",
+              type: "line",
+              source: "future-rail-lines-src",
+              layout: {
+                visibility: initFutureRailVis,
+                "line-cap": "round",
+                "line-join": "round",
+              },
+              paint: {
+                "line-color": "#ffffff",
+                "line-width": [
+                  "interpolate",
+                  ["linear"],
+                  ["zoom"],
+                  11,
+                  ["case", ["==", ["get", "selected"], 1], 6.4, 4.8],
+                  16,
+                  ["case", ["==", ["get", "selected"], 1], 11.2, 8.6],
+                ],
+                "line-opacity": 0.86,
+              },
+            },
+            beforeBuildings,
+          );
+          map.addLayer(
+            {
+              id: "future-rail-line",
+              type: "line",
+              source: "future-rail-lines-src",
+              layout: {
+                visibility: initFutureRailVis,
+                "line-cap": "butt",
+                "line-join": "round",
+              },
+              paint: {
+                "line-color": ["get", "color"],
+                "line-width": [
+                  "interpolate",
+                  ["linear"],
+                  ["zoom"],
+                  11,
+                  ["case", ["==", ["get", "selected"], 1], 4.2, 3.0],
+                  16,
+                  ["case", ["==", ["get", "selected"], 1], 7.4, 5.4],
+                ],
+                "line-dasharray": [2.2, 1.15],
+                "line-opacity": 0.96,
+              },
+            },
+            beforeBuildings,
+          );
           map.addLayer(
             {
               id: "bus-routes-line",
@@ -2606,6 +2783,125 @@ export default function Map3D(props: Map3DProps) {
             },
           });
 
+          // ── 미래 철도망 정차역 노드 · 이름표 (GTX-C · 인동선 · 월판선) ──
+          const darkInitMood =
+            resolveLightingMood(latestRef.current.lightingMood) === "night" ||
+            resolveLightingMood(latestRef.current.lightingMood) === "twin";
+          const labelHaloInit = darkInitMood ? "rgba(15, 23, 42, 0.94)" : "rgba(255, 255, 255, 0.96)";
+          map.addLayer({
+            id: "future-rail-station-halo",
+            type: "circle",
+            source: "future-rail-stations-src",
+            layout: { visibility: initFutureRailVis },
+            paint: {
+              "circle-color": ["get", "color"],
+              "circle-radius": [
+                "case",
+                ["==", ["get", "selected"], 1],
+                15,
+                ["==", ["get", "inUiwang"], 1],
+                11.5,
+                8.5,
+              ],
+              "circle-opacity": ["case", ["==", ["get", "selected"], 1], 0.34, 0.2],
+            },
+          });
+          map.addLayer({
+            id: "future-rail-stations-dots",
+            type: "circle",
+            source: "future-rail-stations-src",
+            layout: { visibility: initFutureRailVis },
+            paint: {
+              "circle-color": "#ffffff",
+              "circle-radius": [
+                "case",
+                ["==", ["get", "selected"], 1],
+                7.6,
+                ["==", ["get", "inUiwang"], 1],
+                6.2,
+                4.8,
+              ],
+              "circle-stroke-width": [
+                "case",
+                ["==", ["get", "selected"], 1],
+                3.6,
+                ["==", ["get", "inUiwang"], 1],
+                3.0,
+                2.2,
+              ],
+              "circle-stroke-color": ["get", "color"],
+            },
+          });
+          map.addLayer({
+            id: "future-rail-stations-labels",
+            type: "symbol",
+            source: "future-rail-stations-src",
+            layout: {
+              visibility: initFutureRailVis,
+              "text-field": ["get", "label"],
+              "text-size": [
+                "case",
+                ["==", ["get", "selected"], 1],
+                12.5,
+                ["==", ["get", "inUiwang"], 1],
+                11.2,
+                10,
+              ],
+              "text-offset": [0, 1.3],
+              "text-anchor": "top",
+              "text-font": ["Noto Sans Regular"],
+              "symbol-sort-key": ["case", ["==", ["get", "inUiwang"], 1], 1, 2],
+            },
+            paint: {
+              "text-color": darkInitMood ? "#f8fafc" : ["get", "color"],
+              "text-halo-color": labelHaloInit,
+              "text-halo-width": 2.2,
+            },
+          });
+
+          // ── 의왕 4대 산 · 2대 호수 등산·산책로 거점 마커 · 이름표 ──
+          map.addLayer({
+            id: "trails-anchors-halo",
+            type: "circle",
+            source: "trails-anchors-src",
+            layout: { visibility: initTrailsVis },
+            paint: {
+              "circle-color": ["get", "color"],
+              "circle-radius": ["case", ["==", ["get", "selected"], 1], 14, 10],
+              "circle-opacity": ["case", ["==", ["get", "selected"], 1], 0.34, 0.2],
+            },
+          });
+          map.addLayer({
+            id: "trails-anchors-dots",
+            type: "circle",
+            source: "trails-anchors-src",
+            layout: { visibility: initTrailsVis },
+            paint: {
+              "circle-color": ["get", "color"],
+              "circle-radius": ["case", ["==", ["get", "selected"], 1], 6.8, 5.2],
+              "circle-stroke-width": 2.2,
+              "circle-stroke-color": "#ffffff",
+            },
+          });
+          map.addLayer({
+            id: "trails-anchors-labels",
+            type: "symbol",
+            source: "trails-anchors-src",
+            layout: {
+              visibility: initTrailsVis,
+              "text-field": ["get", "name"],
+              "text-size": ["case", ["==", ["get", "selected"], 1], 12.2, 10.8],
+              "text-offset": [0, 1.2],
+              "text-anchor": "top",
+              "text-font": ["Noto Sans Regular"],
+            },
+            paint: {
+              "text-color": darkInitMood ? "#ecfdf5" : "#065f46",
+              "text-halo-color": labelHaloInit,
+              "text-halo-width": 2.2,
+            },
+          });
+
           // ── 공공데이터 3D 입체 기둥·비콘 (충전 타워 · 의료 비콘 · 도서관/쉼터 타워) ──
           map.addLayer({
             id: "data-pillars-3d",
@@ -2777,6 +3073,10 @@ export default function Map3D(props: Map3DProps) {
             "vehicles-labels",
             "line1-stations-dots",
             "line1-stations-labels",
+            "future-rail-stations-dots",
+            "future-rail-stations-labels",
+            "trails-anchors-dots",
+            "trails-anchors-labels",
             "incidents-points",
             "incidents-labels",
             "cctv-points",
@@ -2792,6 +3092,8 @@ export default function Map3D(props: Map3DProps) {
             "currency-clusters",
             "factories-points",
             "factories-clusters",
+            "future-rail-line",
+            "trails-line",
           ];
           const priorityRank = new Map<string, number>(
             priorityLayers.map((id, idx) => [id, idx]),
@@ -3048,6 +3350,41 @@ export default function Map3D(props: Map3DProps) {
                 subtitle: `${road}클릭해 실시간 도로 영상 보기`,
                 accent: "#0891b2",
               });
+            } else if (
+              lid === "future-rail-stations-dots" ||
+              lid === "future-rail-stations-labels"
+            ) {
+              setHoverTip({
+                x,
+                y,
+                title: String(propsObj.label ?? propsObj.name ?? "미래 철도역"),
+                subtitle: `${String(propsObj.badge ?? "미래철도")} · 클릭해 개통·환승 정보 보기`,
+                accent: typeof propsObj.color === "string" ? propsObj.color : "#8b5cf6",
+              });
+            } else if (lid === "future-rail-line") {
+              const line = FUTURE_RAIL_LINE_MAP[propsObj.id as FutureRailLineId];
+              setHoverTip({
+                x,
+                y,
+                title: line ? line.name : String(propsObj.name ?? "미래 철도 노선"),
+                subtitle: line ? `${line.status} · ${line.targetOpen}` : "클릭해 노선 상세 보기",
+                accent: typeof propsObj.color === "string" ? propsObj.color : "#8b5cf6",
+              });
+            } else if (
+              lid === "trails-anchors-dots" ||
+              lid === "trails-anchors-labels" ||
+              lid === "trails-line"
+            ) {
+              const trail = getUiwangTrailById(String(propsObj.id ?? ""));
+              setHoverTip({
+                x,
+                y,
+                title: trail ? trail.name : String(propsObj.name ?? "의왕 등산·산책로"),
+                subtitle: trail
+                  ? `${trail.distanceKm}km · 최고 ${trail.summitEleM}m · 클릭해 고도 단면 보기`
+                  : "클릭해 코스 상세 보기",
+                accent: typeof propsObj.color === "string" ? propsObj.color : "#16a34a",
+              });
             } else if (lid === "incidents-points" || lid === "incidents-labels") {
               setHoverTip({
                 x,
@@ -3147,6 +3484,25 @@ export default function Map3D(props: Map3DProps) {
             }
             if (lid === "line1-stations-dots" || lid === "line1-stations-labels") {
               p.onSelectSubway?.();
+              return;
+            }
+            if (lid === "future-rail-stations-dots" || lid === "future-rail-stations-labels") {
+              const st = getFutureRailStationById(String(propsObj.id ?? ""));
+              if (st) p.onSelectFutureRailStation?.(st);
+              return;
+            }
+            if (lid === "future-rail-line") {
+              const id = String(propsObj.id ?? "") as FutureRailLineId;
+              if (id in FUTURE_RAIL_LINE_MAP) p.onSelectFutureRailLine?.(id);
+              return;
+            }
+            if (
+              lid === "trails-anchors-dots" ||
+              lid === "trails-anchors-labels" ||
+              lid === "trails-line"
+            ) {
+              const trail = getUiwangTrailById(String(propsObj.id ?? ""));
+              if (trail) p.onSelectTrail?.(trail);
               return;
             }
             if (lid === "data-pillars-3d") {
@@ -4856,6 +5212,71 @@ export default function Map3D(props: Map3DProps) {
     }, FLOW_FRAME_MS);
     return () => window.clearInterval(timer);
   }, [mapReady, lightingMood, activeLayers.traffic]);
+
+  // 미래 철도망(GTX-C·인동선·월판선) 및 4대 산·2대 호수 등산·산책로 가시성·선택 강조·야간 라벨 대비 동기화
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady) return;
+    const railVis = activeLayers.futureRail ? "visible" : "none";
+    for (const lid of [
+      "future-rail-glow",
+      "future-rail-casing",
+      "future-rail-line",
+      "future-rail-station-halo",
+      "future-rail-stations-dots",
+      "future-rail-stations-labels",
+    ]) {
+      if (map.getLayer(lid)) map.setLayoutProperty(lid, "visibility", railVis);
+    }
+
+    const trailVis = activeLayers.trails ? "visible" : "none";
+    for (const lid of [
+      "trails-casing",
+      "trails-line",
+      "trails-anchors-halo",
+      "trails-anchors-dots",
+      "trails-anchors-labels",
+    ]) {
+      if (map.getLayer(lid)) map.setLayoutProperty(lid, "visibility", trailVis);
+    }
+
+    (map.getSource("future-rail-lines-src") as GeoJSONSource | undefined)?.setData(
+      buildFutureRailLinesGeoJSON(selectedFutureRailLineId),
+    );
+    (map.getSource("future-rail-stations-src") as GeoJSONSource | undefined)?.setData(
+      buildFutureRailStationsGeoJSON(selectedFutureRailStationId),
+    );
+    (map.getSource("trails-lines-src") as GeoJSONSource | undefined)?.setData(
+      buildTrailsLinesGeoJSON(selectedTrailId),
+    );
+    (map.getSource("trails-anchors-src") as GeoJSONSource | undefined)?.setData(
+      buildTrailAnchorsGeoJSON(selectedTrailId),
+    );
+
+    const resolvedMood = resolveLightingMood(lightingMood);
+    const isDark = resolvedMood === "night" || resolvedMood === "twin";
+    const halo = isDark ? "rgba(15, 23, 42, 0.94)" : "rgba(255, 255, 255, 0.96)";
+    if (map.getLayer("future-rail-stations-labels")) {
+      map.setPaintProperty(
+        "future-rail-stations-labels",
+        "text-color",
+        isDark ? "#f8fafc" : (["get", "color"] as ExpressionSpecification),
+      );
+      map.setPaintProperty("future-rail-stations-labels", "text-halo-color", halo);
+    }
+    if (map.getLayer("trails-anchors-labels")) {
+      map.setPaintProperty("trails-anchors-labels", "text-color", isDark ? "#ecfdf5" : "#065f46");
+      map.setPaintProperty("trails-anchors-labels", "text-halo-color", halo);
+    }
+  }, [
+    mapReady,
+    activeLayers.futureRail,
+    activeLayers.trails,
+    selectedFutureRailLineId,
+    selectedFutureRailStationId,
+    selectedTrailId,
+    lightingMood,
+  ]);
 
   // 공공데이터 소스 갱신 반영
   useEffect(() => {
