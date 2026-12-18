@@ -1,28 +1,101 @@
+<div align="center">
+
+<img src="./screenshots/feature-graphic.png" alt="의왕 인사이드 대표 배너" width="100%" />
+
 # 의왕 인사이드 (Uiwang Inside)
 
-의왕시 **공공데이터를 지도 한 장에** 모아 보여주는 서비스.
-회원가입·로그인 없이 누구나 볼 수 있고, 시민이 글이나 사진·별점을 남기는 기능은 없다.
-화면의 모든 숫자는 공공기관이 공개한 자료에서 온다.
+**경기도 의왕시의 모든 공공데이터와 도시 풍경을 입체 3D 지도 한 장에**
 
-| 분야 | 보여주는 것 | 출처 |
-| --- | --- | --- |
-| 🌤️ 날씨·환경 | 현재 날씨·시간대별 예보·기상특보·미세먼지·계절별 무더위/한파/지진 쉼터 | 기상청, 에어코리아, 재난안전데이터공유플랫폼, 행정안전부 |
-| 🚌 교통 | 버스 도착·실시간 버스 위치·노선 경로선·도착 알림·전기차 충전소·사고/공사·도로 소통·고속도로 CCTV·주차장 | 경기도 GBIS, 경기데이터드림, 한국환경공단, ITS, 행정안전부 표준데이터 |
-| 🏥 의료 | 근처 응급실 실시간 가용병상, 지금 진료 중인 병원·약국과 요일별 진료시간 | 국립중앙의료원 |
-| 🏘️ 생활 | 공원·공중화장실·방범 CCTV·공공도서관·학교 정보와 급식·쓰레기 배출 안내 | 행정안전부 표준데이터, 경기데이터드림, 나이스, 의왕시청 |
-| 📊 인구·비교 | 행정동별 인구·세대수, 6개 행정동 7종 인프라 비교(전체 / 1만명당) | 행정안전부 주민등록 인구통계 및 공공시설 집계 |
-| 🏭 산업 | 동별·업종별 제조업 분포, 큰 일터 | 경기도 의왕시 공장 현황 |
-| 📰 소식 | 의왕시 문화행사·모집·시정 공지 및 지역 뉴스 | 경기데이터드림, 네이버 검색 |
+회원가입·로그인·광고 없이 누구나 열람할 수 있는 의왕시 실시간 3D 스마트시티 공공데이터 지도입니다.  
+화면의 모든 수치와 상태는 공공기관이 공개한 실시간 API와 공식 통계에서 옵니다.
 
-자료별 제공 기관·갱신 주기·화면 위치는 **`/opendata`** (공공데이터 안내) 에서 한눈에 본다.
-목록은 `src/lib/datasets.ts` 한 곳에 있다 — 자료를 새로 붙이면 여기에도 한 줄 더한다.
+**[바로 접속하기 — uiwanginside.minary.studio](https://uiwanginside.minary.studio)** · **[앱 등록용 스크린샷 안내](./screenshots/README.md)** · **[공공데이터 출처 (`/opendata`)](https://uiwanginside.minary.studio/opendata)** · **[연동 진단 (`/status`)](https://uiwanginside.minary.studio/status)**
 
-실시간 자료는 자동으로 다시 받아온다 — 버스 위치 16초, 버스 도착 30초(도착 알림 대기 시 15초), 교통 60초,
-전기차 충전소 3분, 뉴스·시정소식 5분, 날씨·미세먼지·의료 10분.
+</div>
 
-> 2026-11 개편: 사진 올리기·사진첩·장소 리스트와 공유·카카오 로그인·맛집 별점을
-> 모두 없앴다. 예전 DB 표(`photos`·`place_ratings`·`place_lists`·`place_list_items`)는
-> 지우지 않고 그대로 둔다 — 더 읽지도 쓰지도 않으며, 필요 없으면 직접 `DROP` 하면 된다.
+---
+
+## 화면 미리보기
+
+### 데스크톱 (`1440 × 900`)
+
+| 낮 3D 조감도 · 실시간 뉴스·상태바 | 내손·포일 3D 건축물 · 태양 그림자 | 야경 달빛 · 달 위상 · 날씨/천문 |
+| :---: | :---: | :---: |
+| ![낮 3D 조감도](./screenshots/desktop/01-overview-day.png) | ![3D 건축물과 태양 그림자](./screenshots/desktop/02-buildings-3d-day.png) | ![야경 날씨 및 천문 패널](./screenshots/desktop/03-night-moon-weather.png) |
+
+| 디지털 트윈 3D · 도로 소통 빛줄기 | 의왕 정보 · 연도별 변화 추이 |
+| :---: | :---: |
+| ![디지털 트윈 3D](./screenshots/desktop/04-digital-twin.png) | ![의왕 정보 및 변화 추이](./screenshots/desktop/05-city-info-history.png) |
+
+### 모바일 (`Android 1080 × 1920` / `iOS 1290 × 2796`)
+
+<table>
+  <tr>
+    <td align="center"><img src="./screenshots/mobile-play/01-home-3d.png" alt="모바일 첫 화면" width="180" /><br /><sub><b>첫 화면 · 뉴스</b></sub></td>
+    <td align="center"><img src="./screenshots/mobile-play/02-map-night.png" alt="야경 3D 의왕시" width="180" /><br /><sub><b>야경 · 달 위상</b></sub></td>
+    <td align="center"><img src="./screenshots/mobile-play/03-weather-detail.png" alt="날씨·습도·천문" width="180" /><br /><sub><b>날씨 · 습도 · 해/달</b></sub></td>
+    <td align="center"><img src="./screenshots/mobile-play/04-digital-twin.png" alt="디지털 트윈 3D" width="180" /><br /><sub><b>디지털 트윈</b></sub></td>
+    <td align="center"><img src="./screenshots/mobile-play/05-city-info.png" alt="의왕의 변화" width="180" /><br /><sub><b>의왕의 변화</b></sub></td>
+  </tr>
+</table>
+
+> Google Play Store(`1080×1920`, `1024×500`) 및 Apple App Store iPhone 6.7"(`1290×2796`) 제출용 전체 24-bit RGB PNG 세트는 [`screenshots/`](./screenshots/README.md) 폴더에서 관리합니다.
+
+---
+
+## 주요 기능
+
+### 1. 3D WebGL 스마트시티 지도 (`MapLibre GL v6`)
+- **의왕 전역 정밀 3D 건축물**: Overture Maps 기반 건물 형상·층수·실제 높이를 내장하고, **낮·노을**에는 용도(아파트·주거·상업·학교·공장)별 자동 생성 외벽을, **야경**에는 층·세대 단위 창문 불빛·가로등·원경 도시 불빛을 입힙니다.
+- **디지털 트윈 모드**: 청록빛 발광 건축 매스와 간선도로·실시간 소통 빛줄기가 흐르는 디지털 트윈 뷰를 지원합니다.
+- **청계산·모락산·백운산 입체 지형**: SRTM 3D 고도(DEM)와 산악 음영(Hillshade), 의왕시 경계 바깥을 감쇠하는 원경 안개로 의왕시의 지형과 경계를 또렷이 보여줍니다. (이동 범위는 의왕시 및 인접 시 생활권 내부로 유지되며, **2D 평면 지도(카카오맵 / OpenStreetMap 폴백)**로 언제든 전환할 수 있습니다.)
+
+### 2. 실시간 기상 · 대기 · 해와 달 천문 동기화
+- **의왕시 전용 기상 캔버스**: 기상청 실황·예보를 기반으로 의왕시 398개 경계선 **내부에만** 구름·구름 그림자·풍향/풍속 유선(스트림라인)·비·눈을 그립니다.
+- **기온·습도·바람·대기 통합 확인**: 우상단 요약바와 모바일 상단 칩에 실시간 기온·상대습도(`💧`)·풍향/풍속·미세먼지 등급을 상시 표시하며, 날씨 패널에서는 **상대습도 원형 게이지(쾌적도·이슬점)**, **풍향 컴퍼스**, **시간별 예상 습도·강수확률**을 제공합니다.
+- **해(태양) & 달 실시간 시각화**: 외부 API 없이 의왕시 좌표(`37.3448°N, 126.9683°E`) 기준 태양·달 위치를 계산해 3D 광원(`anchor: "map"`), 2단 건물 그림자, 산악 음영을 일조 방향에 실시간 연동하며, 구면 명암 경계선·지구조·달의 바다 음영을 그린 **정밀 달 위상 디스크**와 은은한 달빛 대기 번짐을 표시합니다(일출·남중·일몰·월출·월몰 카드 포함).
+
+### 3. 실시간 대중교통 · 상공 항공기 · 도로 소통
+- **의왕 107개 노선 3D 버스**: 경기도 GBIS·국토교통부 TAGO·정류소 도착정보 허브 3중 복원 체계와 내장된 OSM 도로 선형·탄성 속도 제어 물리로 실제 도로를 따라 부드럽게 달리는 버스를 3D로 표시합니다.
+- **1호선 의왕역 3D 열차 & 정류소 알림**: 상·하행 실시간 열차 위치·도착 시간을 단일 동기화하며, 정류소 즐겨찾기(`⭐`)와 도착 임계 알림(`🔔`)을 지원합니다.
+- **의왕 상공 실시간 항공기**: 공개 ADS-B 피드(`adsb.lol` · `adsb.fi`)로 의왕 상공 통과 및 김포·인천 접근 항로의 항공기 고도·속도·항적을 3D 아이콘으로 표시합니다.
+- **도로 소통·돌발·CCTV·충전소**: 국토교통부 ITS 실시간 교통량·사고/공사·고속도로 CCTV 영상 스트리밍과 한국환경공단 전기차 충전소 잔여 기기를 지도에서 바로 확인합니다.
+
+### 4. 생활 · 의료 · 인구 변화 · 지역 뉴스
+- **의료·안전**: 근처 응급실 실시간 가용병상, 지금 문 연 병원·약국 및 요일별 진료시간, 계절 쉼터를 안내합니다.
+- **생활·교육·지역화폐**: 음식점·카페·마트·관공서·공공도서관·공원·공중화장실·방범 CCTV·학교 기본정보/급식(NEIS)·쓰레기 배출 안내·의왕사랑상품권 가맹점을 한 번에 찾습니다. (장소 점은 시 전체 조감도에서 카테고리별 클러스터로 묶이고 확대할수록 점 → 핀 → 이름표 순으로 드러납니다.)
+- **의왕 정보 & 의왕의 변화**: 2008~2025년 연도별 인구·세대·연령대·동별·산업 추이 그래프 및 행정 연혁(`HistoryPanel`), 6개 행정동 7종 생활 인프라 비교, 등록 공장 분포를 확인합니다.
+- **뉴스·생활소식**: 네이버 지역 뉴스 및 경기데이터드림·의왕시 문화행사/모집 소식을 기본 사이드 패널에서 바로 읽을 수 있습니다.
+
+### 5. 탐색 편의 기능
+- **통합 검색 & 명소 바로가기**: 버스 노선·정류소·CCTV·병원·충전소·장소 검색 및 `의왕 전체 / 백운호수 / 내손·포일 / 고천·시청 / 왕송호수 / 모락산` 카메라 프리셋 이동
+- **키보드 3D 네비게이션**: `W / A / S / D`(한글 자판 `ㅈ / ㅁ / ㄴ / ㅇ` 호환) 평행 이동, `Shift` 고속 이동, `Q / E` 시점 회전
+- **시점·필터·URL 공유**: `0° / 42° / 52° / 62°` 시점 전환, 정북 정렬, 10종 다중 필터 바, 현재 화면 상태 URL 공유
+
+---
+
+## 공공데이터 출처 및 갱신 주기
+
+전체 데이터 목록과 제공 기관은 서비스 내 **`/opendata`** (`src/lib/datasets.ts`), 19종 외부 API·DB 실시간 점검 상태는 **`/status`** (`/api/health`)에서 확인할 수 있습니다.
+
+| 분야 | 제공 데이터 | 주요 출처 | 클라이언트 갱신 주기 |
+| --- | --- | --- | --- |
+| **기상 · 대기** | 초단기실황(기온·습도·풍향/풍속)·단기예보·기상특보·미세먼지/예보·쉼터 | 기상청, 에어코리아, 행정안전부 SafetyData | 10분 (특보·대기 동일) |
+| **버스 · 철도** | 107개 노선 버스 위치(3중 폴백)·정류소 도착정보·1호선 의왕역 실시간 도착 | 경기도 GBIS, 국토부 TAGO, 경기데이터드림, 서울 열린데이터광장 | 버스 위치 15초 · 도착/열차 30초 |
+| **항공 · 도로** | 의왕 상공 항공기(ADS-B), 고속도로 소통·돌발·CCTV, 전기차 충전소, 주차장 | adsb.lol / adsb.fi, 국토부 ITS, 한국환경공단, 행안부 | 항공기 10초 · 교통/응급 90초 · EV 3분 |
+| **의료** | 응급실 실시간 가용병상, 진료 중인 병·의원 및 약국·요일별 운영시간 | 국립중앙의료원 (NMC) | 응급 90초 · 병의원 10분 |
+| **생활 · 교육** | 음식점·카페·마트·도서관·의왕사랑상품권·학교/급식·공원·화장실·방범CCTV | 카카오 로컬, 경기데이터드림, 나이스(NEIS), 행안부, OSM, Overture | 6~12시간 / 스냅샷 |
+| **소식 · 통계** | 지역 뉴스, 시정·문화행사 공지, 연도별 인구·산업 변화, 의왕시 공장 현황 | 네이버 검색, 경기데이터드림, 행안부 주민등록통계, ODCloud (`15126591`) | 뉴스·공지 5분 · 통계 스냅샷 |
+
+---
+
+## 기술 스택
+
+- **프레임워크**: Next.js 16.3 (`App Router`, Turbopack), React 19, TypeScript 5
+- **스타일링**: Tailwind CSS v4, Pretendard 가변 서브셋 폰트, 글래스모피즘 디자인 토큰(`src/app/globals.css`)
+- **지도 · 시각화**: MapLibre GL v6 (WebGL 3D, SRTM DEM, 커스텀 GeoJSON/Canvas 레이어), Kakao Maps SDK + Leaflet/OSM (2D 모드 및 폴백), Custom SVG 차트
+- **데이터 패칭 · 캐시**: SWR (전역 중복 억제·탭 숨김 시 자동 중지), Neon Serverless Postgres (`shared_cache`, 교통·CCTV·공장 좌표·방문 통계)
+- **배포**: Vercel (`vercel.json` — 서울 리전 `icn1`)
 
 ---
 
@@ -30,144 +103,96 @@
 
 ```bash
 npm install
-cp .env.example .env.local   # 키를 채워넣으세요 (아래 참고)
+cp .env.example .env.local   # 필요한 API 키 입력 (아래 참고)
 npm run dev                  # http://localhost:3000
 ```
 
-> **키가 하나도 없어도 앱은 실행됩니다.** 샘플이나 가짜 데이터는 표시하지 않으며,
-> 키가 없는 영역은 연동 안내가 뜹니다. 키를 넣는 즉시 실시간 데이터로 채워집니다.
-> 지도는 **카카오맵**이 기본입니다. 카카오 JS 키가 없거나 카카오맵을 못 불러오면
-> **OpenStreetMap 지도로 자동 대체**되어 지도 자리가 비지 않습니다.
+> **API 키가 없어도 앱을 바로 실행하고 탐색할 수 있습니다.**  
+> 3D 지도(OpenFreeMap + 내장 Overture 3D 건물·107개 버스 노선), 실시간 해·달 천문 계산, 의왕 상공 항공기(ADS-B), OpenStreetMap 기반 장소 폴백 및 의왕 인구·변화 통계는 별도 키 없이 동작하며, 키가 비어 있는 영역은 가짜 데이터 대신 연동 안내를 표시합니다.
 
-### 장소 데이터는 키 없이도 실제 데이터입니다
+### 주요 스크립트
 
-`KAKAO_REST_KEY` 가 없으면 **OpenStreetMap Overpass API** 와 지자체 공개 시설 데이터로 자동 폴백합니다 —
-무인증이지만 샘플이 아닌 의왕시 실제 시설 데이터입니다.
-카카오 키를 넣으면 전화번호·상세페이지까지 제공하는 카카오 로컬이 우선 사용됩니다.
-좌측 패널 우상단 출처 표시(`카카오` / `OSM` / `공공`)로 현재 출처를 확인할 수 있습니다.
+```bash
+npm run dev              # 개발 서버 실행 (Turbopack)
+npm run build            # 프로덕션 빌드
+npm run lint             # ESLint 검사
+npm run verify:geo       # 의왕시·6개 행정동 경계 및 인구 데이터 무결성 검증
+npm run history:fetch    # 의왕시 연도별 통계 스냅샷 갱신
+npm run factories:fetch  # 의왕시 공장 현황 수집 및 지오코딩
+npm run roads:fetch      # 의왕 주요 도로·선형 데이터 갱신
+npm run cctv:fetch       # 의왕시 방범 CCTV 스냅샷 갱신
+```
 
-데이터 © OpenStreetMap contributors (ODbL).
+---
 
-### 연동 상태 진단
-
-**`/status`** 에서 19개 외부 API와 DB 연동 상태를 한 번에 점검합니다.
-키를 추가하거나 활용신청이 승인된 뒤 이 페이지만 새로고침하면 반영 여부를 바로 알 수 있습니다.
-(오류 코드와 조치 방법까지 함께 표시됩니다. 키 변경 후에는 개발 서버 재시작 필요.)
-
-## API 키 발급
-
-전체 환경변수 목록은 `.env.example` 에 정리되어 있습니다.
+## 환경변수 (`.env.example`)
 
 | 환경변수 | 발급처 | 용도 |
 | --- | --- | --- |
-| `NEXT_PUBLIC_KAKAO_JS_KEY` | [developers.kakao.com](https://developers.kakao.com) → 앱 키 → **JavaScript 키** | 지도 (없으면 OpenStreetMap 으로 대체) |
-| `NEXT_PUBLIC_MAP_TILES` | (선택) 타일 URL — 기본은 OpenStreetMap | 대체 지도 그림 바꾸기 |
-| `KAKAO_REST_KEY` | 같은 앱의 **REST API 키** | 카테고리별 장소 검색 · 공장 주소 지오코딩 |
-| `KMA_SERVICE_KEY` | [data.go.kr](https://www.data.go.kr) → *기상청\_단기예보 조회서비스* · *기상특보 조회서비스* | 날씨 · 기상특보 (다른 data.go.kr 키의 기본 폴백) |
-| `AIRKOREA_SERVICE_KEY` | data.go.kr → *한국환경공단\_에어코리아\_대기오염정보* | 미세먼지·초미세먼지·예보 (비우면 `KMA_SERVICE_KEY` 재사용) |
-| `EMERGENCY_SERVICE_KEY` | data.go.kr → *국립중앙의료원\_응급의료·병의원·약국 정보* | 응급실 병상 · 진료중인 병원·약국 (비우면 `KMA_SERVICE_KEY` 재사용) |
-| `FACTORY_SERVICE_KEY` | data.go.kr → *경기도 의왕시\_공장 현황* (`15126591`, ODCloud) | 제조업 분포 · 공장 마커 (비우면 `KMA_SERVICE_KEY` 재사용) |
-| `EV_CHARGER_SERVICE_KEY` | data.go.kr → *한국환경공단\_전기자동차 충전소 정보* | 전기차 충전소 실시간 현황 (비우면 `KMA_SERVICE_KEY` 재사용) |
-| `SHELTER_SERVICE_KEY` | data.go.kr → *행정안전부\_무더위쉼터 정보* | 무더위쉼터 폴백 (비우면 `KMA_SERVICE_KEY` 재사용) |
-| `LIBRARY_SERVICE_KEY` | data.go.kr → *전국도서관표준데이터* (`15136382`, ODCloud) | 공공도서관 폴백 (비우면 `KMA_SERVICE_KEY` 재사용) |
-| `GBIS_SERVICE_KEY` | data.go.kr → *경기도\_버스도착정보* · *버스위치정보* · *노선정보* | 버스 도착 · 실시간 위치 · 노선 경로 |
-| `TAGO_SERVICE_KEY` | data.go.kr → *국토교통부\_TAGO 버스위치정보* | 수도권 광역버스 위치 보조 (비우면 `GBIS_SERVICE_KEY` 재사용) |
-| `GG_DATA_KEY` | [data.gg.go.kr](https://data.gg.go.kr) → *버스정류소 · 공공도서관 · 문화행사 · 지역화폐* | 의왕 정류소 · 도서관 · 문화행사 · 의왕사랑상품권 가맹점 |
-| `SEOUL_SUBWAY_KEY` | [data.seoul.go.kr](https://data.seoul.go.kr) → *실시간 지하철 도착정보* | 의왕역 1호선 실시간 열차 도착 (비우면 샘플 키 5건 조회) |
-| `SAFETY_DATA_KEY` | [safetydata.go.kr](https://www.safetydata.go.kr) → *DSSP-IF-10941* | 한파·무더위·지진 대피소 및 쉼터 |
-| `ITS_API_KEY` | [openapi.its.go.kr](https://openapi.its.go.kr) 회원가입 → 인증키 | 사고 · 정체 · 고속도로 CCTV |
-| `NEIS_API_KEY` | [open.neis.go.kr](https://open.neis.go.kr) | 학교 기본정보 · 학급 수 · 급식 |
-| `NAVER_CLIENT_ID` / `NAVER_CLIENT_SECRET` | [developers.naver.com](https://developers.naver.com) → **검색 API** | 의왕 지역 뉴스 · 시정/모집 소식 |
-| `DATABASE_URL` | [neon.tech](https://neon.tech) Postgres | 교통·CCTV·공장 좌표 캐시 및 접속 통계 |
-| `STATS_TOKEN` | 임의 긴 문자열 (선택) | 비공개 접속 통계(`/stats/<토큰>`) 활성화 |
+| `KMA_SERVICE_KEY` | [data.go.kr](https://www.data.go.kr) (기상청 단기예보·특보) | 날씨·습도·바람 및 다른 data.go.kr 키의 기본 폴백 |
+| `AIRKOREA_SERVICE_KEY` | data.go.kr (에어코리아 대기오염정보) | 미세먼지·초미세먼지·대기 예보 (미입력 시 `KMA_SERVICE_KEY` 재사용) |
+| `EMERGENCY_SERVICE_KEY` | data.go.kr (국립중앙의료원) | 응급실 병상·진료 중인 병원·약국 (미입력 시 폴백) |
+| `FACTORY_SERVICE_KEY` | data.go.kr (경기도 의왕시 공장 현황 `15126591`) | 제조업 현황·공장 마커 (미입력 시 폴백) |
+| `EV_CHARGER_SERVICE_KEY` | data.go.kr (한국환경공단 충전소 정보) | 전기차 충전소 실시간 상태 (미입력 시 폴백) |
+| `LIBRARY_SERVICE_KEY` | data.go.kr (전국도서관표준데이터) | 공공도서관 폴백 (미입력 시 폴백) |
+| `GBIS_SERVICE_KEY` | data.go.kr (경기도 버스도착·위치·노선) | 버스 도착·실시간 위치·경로 |
+| `TAGO_SERVICE_KEY` | data.go.kr (국토교통부 TAGO 버스위치) | 버스 위치 2차 보조 (미입력 시 `GBIS_SERVICE_KEY` 재사용) |
+| `GG_DATA_KEY` | [data.gg.go.kr](https://data.gg.go.kr) | 버스정류소·도서관·문화행사·의왕사랑상품권 |
+| `SEOUL_SUBWAY_KEY` | [data.seoul.go.kr](https://data.seoul.go.kr) | 1호선 의왕역 실시간 열차 도착정보 |
+| `SAFETY_DATA_KEY` | [safetydata.go.kr](https://www.safetydata.go.kr) (`DSSP-IF-10941`) | 한파·무더위·지진 쉼터 |
+| `ITS_API_KEY` | [openapi.its.go.kr](https://openapi.its.go.kr) | 도로 돌발·소통정보·고속도로 CCTV 영상 |
+| `NEIS_API_KEY` | [open.neis.go.kr](https://open.neis.go.kr) | 학교 기본정보·학급 수·급식 |
+| `NAVER_CLIENT_ID` / `NAVER_CLIENT_SECRET` | [developers.naver.com](https://developers.naver.com) | 의왕 지역 뉴스·시정/모집 소식 검색 |
+| `NEXT_PUBLIC_KAKAO_JS_KEY` / `KAKAO_REST_KEY` | [developers.kakao.com](https://developers.kakao.com) | 2D 카카오맵(미입력 시 Leaflet/OSM) · 카카오 장소 검색 |
+| `DATABASE_URL` | [neon.tech](https://neon.tech) Postgres | 공용 응답 캐시(`shared_cache`), 교통·CCTV·공장 좌표 캐시, 방문자 수 |
+| `STATS_TOKEN` | 임의 문자열 (선택) | 비공개 접속 통계 페이지(`/stats/<토큰>`) 활성화 |
+| `PUBLIC_URL` | (선택, 기본 `https://uiwanginside.minary.studio`) | 정본 URL (`canonical`, `og:url`, `sitemap`) 재정의 |
 
-**지도:** 카카오맵이 기본입니다. 카카오 개발자 콘솔 → *앱 설정 → 플랫폼 → Web* 에
-배포 도메인(예: `https://uiwanginside.vercel.app`, 로컬은 `http://localhost:3000`)을
-등록해야 그려집니다. 키가 없거나, 도메인이 등록되지 않았거나, 10초 안에 응답이 없으면
-Leaflet + OpenStreetMap 지도로 자동 대체하고 지도 오른쪽 아래에 "카카오맵 대신 OpenStreetMap" 이 작게 뜹니다.
-대체 지도의 `© OpenStreetMap contributors` 표시는 이용 조건이라 가리지 않습니다.
+모든 외부 공공 API는 **서버 Route Handler(`src/app/api/*`)** 에서만 호출되며, 클라이언트 번들에 시크릿이 노출되지 않습니다.
 
-## 구조
+---
 
-```
-src/
-├─ app/
-│  ├─ page.tsx                 지도 대시보드 진입점
-│  ├─ robots.ts / sitemap.ts   검색엔진 크롤링 · 사이트맵
-│  ├─ opendata/                공공데이터 안내 (출처·갱신 주기)
-│  ├─ status/                  19개 외부 API·DB 연동 상태 진단
-│  ├─ stats/[token]/           접속 통계 (비밀 주소)
-│  ├─ layout.tsx / globals.css 테마 · SEO(OG/JSON-LD) · PWA 메타
-│  └─ api/
-│     ├─ places/         카카오 로컬 / OSM / 공공시설(공원·주차장·화장실·CCTV·공장)
-│     ├─ factories/      경기도 의왕시 공장 현황 (ODCloud 15126591 + 좌표 캐시)
-│     ├─ weather/        기상청 초단기실황 + 단기예보 + 기상특보
-│     ├─ air/            에어코리아 측정소(고천동·청계동) + 경기남부 예보
-│     ├─ shelters/       한파·무더위·지진 쉼터 (SafetyData / 행안부)
-│     ├─ medical/        국립중앙의료원 병·의원·약국 요일별 진료시간
-│     ├─ emergency/      응급실 실시간 가용병상
-│     ├─ subway/         의왕역 1호선 실시간 열차 도착 (서울 열린데이터광장)
-│     ├─ traffic/        ITS 돌발정보 + 구간 소통속도
-│     ├─ cctv/           고속도로 CCTV 목록 및 이미지 중계
-│     ├─ ev-chargers/    한국환경공단 의왕시 전기차 충전소 실시간 현황
-│     ├─ transit/        주변 버스정류소 + 실시간 도착정보
-│     ├─ bus-positions/  실시간 운행 버스 위치 (GBIS + TAGO)
-│     ├─ bus-route/      노선 주행 경로 (버스 이동 + 추적 경로선)
-│     ├─ local-currency/ 의왕사랑상품권 가맹점 현황 (경기데이터드림)
-│     ├─ libraries/      의왕시 공공도서관 현황 (경기데이터드림 / ODCloud)
-│     ├─ school/         나이스 학교 정보·학급·급식
-│     ├─ notices/        의왕시 문화행사·시정·모집 소식 (경기데이터드림 + 네이버)
-│     ├─ news/           네이버 지역 뉴스
-│     └─ health/         연동 상태 진단 API (19종)
+## 프로젝트 구조
+
+```text
+uiwanginside/
+├─ screenshots/                # 스토어 등록용 스크린샷 세트(Desktop · Play · iOS · Feature Graphic)
+├─ public/
+│  ├─ geo/                     # 의왕 Overture 3D 건물 · 107개 노선 OSM 도로 선형 GeoJSON
+│  └─ maplibre-gl-worker.mjs   # Next.js 번들 호환 MapLibre 워커
+├─ scripts/                    # 지리 검증(verify-geo) 및 정적 공공데이터 수집 스크립트
+└─ src/
+   ├─ app/
+   │  ├─ page.tsx              # SSR 초기 대중교통 캐시 프리로드 진입점
+   │  ├─ layout.tsx            # SEO(OG/JSON-LD) · PWA 매니페스트 · 뷰포트 설정
+   │  ├─ globals.css           # 스마트시티 글래스 토큰 · Pretendard 타이포그래피
+   │  ├─ opendata/             # 공공데이터 출처·갱신주기 안내 페이지
+   │  ├─ status/               # 19종 외부 API·DB 연동 상태 실시간 진단 페이지
+   │  ├─ stats/[token]/        # 비공개 접속 통계 페이지
+   │  └─ api/                  # 28개 공공데이터 프록시·캐시·수집 Route Handlers
+   ├─ components/
+   │  ├─ Dashboard.tsx         # 통합 검색·필터·시트·사이드카드·폴링 오케스트레이션
+   │  ├─ Map3D.tsx             # MapLibre 3D 도시·차량/항공기 60fps·실시간 해/달 광원·WASD
+   │  ├─ UiwangWeatherOverlay.tsx # 의왕 경계 클리핑 구름·바람·비/눈·달 위상·햇살 캔버스
+   │  ├─ KakaoMap.tsx          # 2D 카카오맵 & OpenStreetMap 폴백
+   │  ├─ UnifiedSearchBar.tsx  # 통합 검색 · 카메라 프리셋
+   │  ├─ QuickLayerBar.tsx     # 10종 다중 필터 & 동 3D 지표 전환
+   │  ├─ LayerControl3D.tsx    # 3D/2D · 레이어 · 조명(낮/노을/야경/트윈) · 화질 설정
+   │  ├─ SummaryStrip.tsx      # 우상단 실시간 기온·습도·풍향·항공기·대기·사고 요약바
+   │  ├─ charts/TrendCharts.tsx # 연도별 추이 SVG 라인·컬럼 차트
+   │  └─ panels/               # 날씨·공기·의료·교통·의왕의 변화·인구·뉴스 등 20개 정보 패널
+   └─ lib/                     # 천문(astronomy), 외벽(facades), 야경(nightCity), 버스물리(busCalibration),
+                               # 비행기(flights), 습도/바람, 공용 DB 캐시(sharedCache) 등 핵심 모듈
 ```
 
-모든 외부 API는 **서버 라우트에서만** 호출합니다. 브라우저가 직접 부르는 것은 지도(카카오맵 SDK 또는 OSM 타일)뿐입니다.
-
-### 공장 자료 (ODCloud 공공 API + 선택적 정적 스냅샷)
-
-**`GET /api/factories`** 가 공공데이터포털 **경기도 의왕시\_공장 현황**(`15126591`) ODCloud API 에서
-실시간으로 데이터를 받아오고, `KAKAO_REST_KEY` 와 `DATABASE_URL` 이 있으면 건물 단위로 좌표를
-변환해 Neon DB(`factory_coords`)에 영구 캐시합니다.
-
-필요하면 아래 명령으로 정적 스냅샷(`src/lib/uiwang-factories.ts`)을 미리 굳혀 둘 수도 있습니다.
-
-```bash
-# 공공 API 에서 직접 수집 + 지오코딩
-npm run factories:fetch
-
-# 또는 공공데이터포털 CSV 파일에서 변환
-npm run factories:fetch -- ~/Downloads/경기도_의왕시_공장현황.csv
-```
-
-## 사용법
-
-메뉴는 **하단 한 줄**이 전부입니다. 누르면 바로 내용이 열리고, 그 안에 또 고를 메뉴가 없습니다.
-
-| 메뉴 | 열리는 것 |
-| --- | --- |
-| ☀️ 날씨 | 지금 날씨 · 기상특보 · 시간대별 예보 · 미세먼지 · 계절별 무더위/한파/지진 쉼터 |
-| 🏥 병원·약국 | 근처 응급실 남은 병상 · 지금 문 연 병원·약국(요일별 진료시간 포함) |
-| 🚌 버스·교통 | 1호선 의왕역 실시간 도착 · 정류소 즐겨찾기(⭐)·도착 알림(🔔)·노선 경로선 · 전기차 충전소 · CCTV |
-| 🍜 맛집 | 음식점 · 카페 · 의왕사랑상품권 가맹점 |
-| 🛒 생활 | 마트 · 편의점 · 은행 · 학교(급식·학급) · 의왕사랑상품권 가맹점 · 공공도서관 · 공원 · 화장실 |
-| ♻️ 쓰레기 | 버리는 시간과 방법 |
-| 🏘️ 우리 동네 | 우리 동네 지정(🏠) · 동별 인구 · 6개 동 인프라 비교(전체 / 1만명당) · 제조업 분포 |
-| 📰 소식 | 의왕시 행사·시정·모집 소식 · 공식 누리집 바로가기 · 지역 뉴스 |
-
-- 같은 메뉴를 다시 누르면 닫히고 지도만 남습니다. ✕ 로 닫았다면 "다시 보기" 단추로 펼칩니다.
-- 상단 요약줄(기상특보·뉴스·기온·미세먼지·사고·진료)을 누르면 해당 메뉴가 열립니다.
-- 오른쪽 단추는 내 위치 · 확대 · 축소, 상단 🔍 은 이름으로 찾기입니다.
-- 휴대폰에서는 메뉴가 4칸 두 줄로 여덟 개 모두 한눈에 보입니다.
+---
 
 ## 배포 (Vercel)
 
-`vercel.json` 이 서울 리전(`icn1`)으로 설정되어 있으며, 무거운 API 라우트에는 `maxDuration` 과
-`next/server` 의 `after()` 백그라운드 저장이 적용되어 있습니다.
+[`vercel.json`](./vercel.json) 에 서울 리전(`icn1`)이 지정되어 있으며, Vercel 연동 `main` 브랜치 푸시 시 자동 빌드·운영 배포됩니다.  
+[`next.config.ts`](./next.config.ts) 는 옛 주소(`uiwanginside.vercel.app`) 유입을 정본 도메인(`https://uiwanginside.minary.studio`)으로 영구 리다이렉트합니다.
 
 ```bash
-npx vercel            # 프리뷰
-npx vercel --prod     # 프로덕션
+npx vercel            # 프리뷰 배포
+npx vercel --prod     # 프로덕션 배포
 ```
-
-배포 전 Vercel 프로젝트 Environment Variables 에 `.env.example` 의 필요한 변수를 등록하고,
-카카오 콘솔 Web 플랫폼에 배포 도메인을 추가하세요.
