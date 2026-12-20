@@ -73,6 +73,19 @@ export default function Map3DLegend({
     });
   }
 
+  if (layers.devZones) {
+    sections.push({
+      key: "devZones",
+      title: "지역 개발지구",
+      items: [
+        { color: "#ec4899", label: "신도시·신규택지", shape: "dot" },
+        { color: "#f59e0b", label: "공공주택(조성중)", shape: "dot" },
+        { color: "#10b981", label: "도시개발·입주", shape: "dot" },
+        { color: "#3b82f6", label: "첨단산업 거점", shape: "dot" },
+      ],
+    });
+  }
+
   if (layers.trails) {
     sections.push({
       key: "trails",

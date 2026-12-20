@@ -363,6 +363,16 @@ export const DATASET_GROUPS: DatasetGroup[] = [
         mode: "news",
         kind: "live",
       },
+      {
+        id: "uiwang-dev-zones",
+        name: "의왕시 주요 지역개발 · 공공주택지구 현황",
+        provider: "국토교통부 · LH · 의왕시청",
+        link: "https://www.uiwang.go.kr",
+        refresh: "스냅샷 (2026-12)",
+        shows: "의왕·군포·안산 3기 신도시, 오전·왕곡, 고천·월암·초평·청계2, 백운밸리, 포일2·의왕테크노파크 추진 현황",
+        mode: "dong",
+        kind: "snapshot",
+      },
     ],
   },
 ];

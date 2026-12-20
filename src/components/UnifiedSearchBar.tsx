@@ -19,6 +19,7 @@ import {
   type FutureRailStation,
 } from "@/lib/futureRail";
 import { UIWANG_TRAILS, type UiwangTrail } from "@/lib/uiwang-trails";
+import { UIWANG_DEV_ZONES, type UiwangDevZone } from "@/lib/uiwang-dev-zones";
 import { UIWANG_BUS_ROUTES } from "@/lib/uiwangTransitData";
 import { pushRecent } from "@/components/SearchOverlay";
 import type { Cctv } from "@/lib/cctvTypes";
@@ -188,6 +189,16 @@ type UnifiedHit =
       trail: UiwangTrail;
     }
   | {
+      kind: "devZone";
+      cat: SearchCategory;
+      key: string;
+      title: string;
+      subtitle: string;
+      badge?: string;
+      icon: IconName;
+      zone: UiwangDevZone;
+    }
+  | {
       kind: "place";
       cat: SearchCategory;
       key: string;
@@ -209,7 +220,7 @@ const ROUTE_CAT_LABEL: Record<string, string> = {
 /**
  * 지도 좌상단 통합 검색 + 메뉴 허브.
  *
- * - 검색어 입력 시 의왕 전 정보(버스·정류소·미래철도·등산/산책로·CCTV·병원·충전소·장소)를 0ms 매칭하고,
+ * - 검색어 입력 시 의왕 전 정보(버스·정류소·미래철도·지역개발·등산/산책로·CCTV·병원·충전소·장소)를 0ms 매칭하고,
  *   결과 상단 카테고리 칩으로 원하는 종류만 즉시 좁혀 볼 수 있다.
  * - 검색어가 없을 때는 의왕 정보 메뉴와 지역 이동 바로가기를 깔끔하게 보여준다.
  */
@@ -238,6 +249,7 @@ export default function UnifiedSearchBar({
   onSelectFutureRailStation,
   onSelectFutureRailLine,
   onSelectTrail,
+  onSelectDevZone,
   onPickPlace,
 }: {
   center: { lat: number; lng: number };
@@ -264,6 +276,7 @@ export default function UnifiedSearchBar({
   onSelectFutureRailStation?: (st: FutureRailStation) => void;
   onSelectFutureRailLine?: (id: FutureRailLineId) => void;
   onSelectTrail?: (trail: UiwangTrail) => void;
+  onSelectDevZone?: (zone: UiwangDevZone) => void;
   onPickPlace: (place: Place) => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -423,6 +436,21 @@ export default function UnifiedSearchBar({
           badge: tr.difficulty,
           icon: tr.kind === "lake" ? "waves" : "mountain",
           trail: tr,
+        });
+      }
+    }
+    for (const z of UIWANG_DEV_ZONES) {
+      const hay = `${z.name} ${z.shortName} ${z.dong} ${z.categoryLabel} ${z.highlights.join(" ")} 지역개발 도시개발 공공주택 신도시 택지 재개발`.toLowerCase();
+      if (hay.includes(ql)) {
+        out.push({
+          kind: "devZone",
+          cat: "place",
+          key: `dev:${z.id}`,
+          title: z.name,
+          subtitle: `${z.scaleLabel} · ${z.status}`,
+          badge: z.categoryLabel,
+          icon: "city",
+          zone: z,
         });
       }
     }
@@ -682,6 +710,9 @@ export default function UnifiedSearchBar({
         case "trail":
           onSelectTrail?.(hit.trail);
           break;
+        case "devZone":
+          onSelectDevZone?.(hit.zone);
+          break;
         case "place":
           pushRecent(hit.place);
           onPickPlace(hit.place);
@@ -704,6 +735,7 @@ export default function UnifiedSearchBar({
       onSelectFutureRailStation,
       onSelectFutureRailLine,
       onSelectTrail,
+      onSelectDevZone,
       onPickPlace,
     ],
   );
