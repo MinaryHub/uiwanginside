@@ -410,18 +410,19 @@ export function isWebGLSupported(): boolean {
  * 음식점 · 카페 · 병원 · 관공서 · 학교 · 마트 · 도서관 · 대중교통 · 교통상황 · CCTV
  */
 export type MapFilterId =
+  | "transit"
+  | "futureRail"
+  | "devZones"
+  | "trails"
+  | "traffic"
+  | "cctv"
   | "food"
   | "cafe"
   | "hospital"
   | "gov"
   | "school"
   | "mart"
-  | "library"
-  | "transit"
-  | "futureRail"
-  | "trails"
-  | "traffic"
-  | "cctv";
+  | "library";
 
 export interface MapFilterMeta {
   id: MapFilterId;
@@ -431,6 +432,12 @@ export interface MapFilterMeta {
 }
 
 export const MAP_FILTERS: MapFilterMeta[] = [
+  { id: "transit", label: "대중교통", color: "#0284c7" },
+  { id: "futureRail", label: "미래철도", color: "#8b5cf6" },
+  { id: "devZones", label: "지역개발", color: "#ec4899" },
+  { id: "trails", label: "등산·산책", color: "#16a34a" },
+  { id: "traffic", label: "교통상황", color: "#d97706" },
+  { id: "cctv", label: "CCTV", color: "#0891b2" },
   { id: "food", label: "음식점", color: "#ea580c", placeCategory: "FD6" },
   { id: "cafe", label: "카페", color: "#b45309", placeCategory: "CE7" },
   { id: "hospital", label: "병원", color: "#e11d48", placeCategory: "HP8" },
@@ -438,14 +445,12 @@ export const MAP_FILTERS: MapFilterMeta[] = [
   { id: "school", label: "학교", color: "#0f766e", placeCategory: "SC4" },
   { id: "mart", label: "마트", color: "#0284c7", placeCategory: "MT1" },
   { id: "library", label: "도서관", color: "#2563eb" },
-  { id: "transit", label: "대중교통", color: "#0284c7" },
-  { id: "futureRail", label: "미래철도", color: "#8b5cf6" },
-  { id: "trails", label: "등산·산책", color: "#16a34a" },
-  { id: "traffic", label: "교통상황", color: "#d97706" },
-  { id: "cctv", label: "CCTV", color: "#0891b2" },
 ];
 
 export const ALL_MAP_FILTER_IDS: MapFilterId[] = MAP_FILTERS.map((f) => f.id);
+
+/** 초기 화면 기본 활성 필터 — 대중교통 정보만 깔끔하게 표시한다 */
+export const DEFAULT_MAP_FILTERS: MapFilterId[] = ["transit"];
 
 export const MAP_FILTER_MAP = Object.fromEntries(
   MAP_FILTERS.map((f) => [f.id, f]),
@@ -461,6 +466,7 @@ export type PublicLayerId =
   | "cctv"
   | "transit"
   | "futureRail"
+  | "devZones"
   | "trails"
   | "medical"
   | "library"
@@ -545,6 +551,15 @@ export const PUBLIC_LAYERS: PublicLayerMeta[] = [
     desc: "GTX-C(의왕역) · 인동선(계원예대·오전·의왕시청) · 월판선(청계백운호수) 3D 노선",
   },
   {
+    id: "devZones",
+    label: "지역 개발지구",
+    shortLabel: "지역개발",
+    emoji: "🏗️",
+    color: "#ec4899",
+    source: "국토부·LH·의왕시",
+    desc: "의왕·군포·안산 3기 신도시, 오전·왕곡, 고천·월암·초평·청계2, 백운밸리, 포일2·테크노파크 구역",
+  },
+  {
     id: "trails",
     label: "등산·호수 산책로",
     shortLabel: "등산·산책",
@@ -627,8 +642,9 @@ export const DEFAULT_LAYERS_3D: PublicLayerState = {
   traffic: false,
   cctv: false,
   transit: true,
-  futureRail: true,
-  trails: true,
+  futureRail: false,
+  devZones: false,
+  trails: false,
   medical: false,
   library: false,
   ev: false,

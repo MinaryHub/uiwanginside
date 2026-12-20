@@ -270,6 +270,12 @@ export const MODE_ICON: Record<ModeId, { name: IconName; color: string }> = {
 };
 
 export const FILTER_ICON: Record<MapFilterId, IconName> = {
+  transit: "bus",
+  futureRail: "train",
+  devZones: "city",
+  trails: "mountain",
+  traffic: "car",
+  cctv: "cctv",
   food: "utensils",
   cafe: "coffee",
   hospital: "medical",
@@ -277,11 +283,6 @@ export const FILTER_ICON: Record<MapFilterId, IconName> = {
   school: "graduationCap",
   mart: "cart",
   library: "book",
-  transit: "bus",
-  futureRail: "train",
-  trails: "mountain",
-  traffic: "car",
-  cctv: "cctv",
 };
 
 export const LAYER_ICON: Record<PublicLayerId, IconName> = {
@@ -294,6 +295,7 @@ export const LAYER_ICON: Record<PublicLayerId, IconName> = {
   cctv: "cctv",
   transit: "bus",
   futureRail: "train",
+  devZones: "city",
   trails: "mountain",
   medical: "medical",
   library: "book",

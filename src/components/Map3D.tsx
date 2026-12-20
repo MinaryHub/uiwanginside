@@ -73,6 +73,12 @@ import {
   type UiwangTrail,
 } from "@/lib/uiwang-trails";
 import {
+  buildDevZonesAnchorsGeoJSON,
+  buildDevZonesPolygonsGeoJSON,
+  getUiwangDevZoneById,
+  type UiwangDevZone,
+} from "@/lib/uiwang-dev-zones";
+import {
   DONG_METRIC_META,
   MOOD_SPECS,
   isWebGLSupported,
@@ -840,6 +846,7 @@ export interface Map3DProps {
   selectedFutureRailLineId?: FutureRailLineId | null;
   selectedFutureRailStationId?: string | null;
   selectedTrailId?: string | null;
+  selectedDevZoneId?: string | null;
   onSelectPlace: (p: Place) => void;
   onSelectMedical?: (m: MedicalPlace) => void;
   onSelectEmergency?: (r: EmergencyRoom) => void;
@@ -856,6 +863,7 @@ export interface Map3DProps {
   onSelectFutureRailStation?: (st: FutureRailStation) => void;
   onSelectFutureRailLine?: (id: FutureRailLineId) => void;
   onSelectTrail?: (trail: UiwangTrail) => void;
+  onSelectDevZone?: (zone: UiwangDevZone) => void;
   onClearTrack?: () => void;
   onSelectStop: (s: BusStop) => void;
   onSelectIncident: (i: Incident) => void;
@@ -1032,6 +1040,7 @@ export default function Map3D(props: Map3DProps) {
     selectedFutureRailLineId,
     selectedFutureRailStationId,
     selectedTrailId,
+    selectedDevZoneId,
   } = props;
 
   const containerRef = useRef<HTMLDivElement>(null);
@@ -1482,6 +1491,14 @@ export default function Map3D(props: Map3DProps) {
           map.addSource("trails-anchors-src", {
             type: "geojson",
             data: buildTrailAnchorsGeoJSON(latestRef.current.selectedTrailId),
+          });
+          map.addSource("dev-zones-polys-src", {
+            type: "geojson",
+            data: buildDevZonesPolygonsGeoJSON(latestRef.current.selectedDevZoneId),
+          });
+          map.addSource("dev-zones-anchors-src", {
+            type: "geojson",
+            data: buildDevZonesAnchorsGeoJSON(latestRef.current.selectedDevZoneId),
           });
           map.addSource("bus-routes-src", { type: "geojson", data: emptyFC() });
           map.addSource("vehicles-shadow-src", { type: "geojson", data: emptyFC() });
@@ -2299,6 +2316,68 @@ export default function Map3D(props: Map3DProps) {
             },
             beforeBuildings,
           );
+
+          // ── 의왕시 지역 개발지구 구역 폴리곤 · 발광 경계선 ──
+          const initDevZonesVis = latestRef.current.activeLayers.devZones ? "visible" : "none";
+          map.addLayer(
+            {
+              id: "dev-zones-fill",
+              type: "fill",
+              source: "dev-zones-polys-src",
+              layout: { visibility: initDevZonesVis },
+              paint: {
+                "fill-color": ["get", "color"],
+                "fill-opacity": ["case", ["==", ["get", "selected"], 1], 0.34, 0.2],
+              },
+            },
+            beforeBuildings,
+          );
+          map.addLayer(
+            {
+              id: "dev-zones-glow",
+              type: "line",
+              source: "dev-zones-polys-src",
+              layout: {
+                visibility: initDevZonesVis,
+                "line-cap": "round",
+                "line-join": "round",
+              },
+              paint: {
+                "line-color": ["get", "color"],
+                "line-width": ["case", ["==", ["get", "selected"], 1], 11, 7],
+                "line-blur": 4,
+                "line-opacity": ["case", ["==", ["get", "selected"], 1], 0.55, 0.26],
+              },
+            },
+            beforeBuildings,
+          );
+          map.addLayer(
+            {
+              id: "dev-zones-outline",
+              type: "line",
+              source: "dev-zones-polys-src",
+              layout: {
+                visibility: initDevZonesVis,
+                "line-cap": "round",
+                "line-join": "round",
+              },
+              paint: {
+                "line-color": ["get", "color"],
+                "line-width": [
+                  "interpolate",
+                  ["linear"],
+                  ["zoom"],
+                  11,
+                  ["case", ["==", ["get", "selected"], 1], 3.4, 2.2],
+                  16,
+                  ["case", ["==", ["get", "selected"], 1], 5.2, 3.4],
+                ],
+                "line-dasharray": [2.6, 1.2],
+                "line-opacity": 0.96,
+              },
+            },
+            beforeBuildings,
+          );
           map.addLayer(
             {
               id: "bus-routes-line",
@@ -2902,6 +2981,51 @@ export default function Map3D(props: Map3DProps) {
             },
           });
 
+          // ── 의왕시 지역 개발지구 중심 거점 마커 · 이름표 ──
+          map.addLayer({
+            id: "dev-zones-anchors-halo",
+            type: "circle",
+            source: "dev-zones-anchors-src",
+            layout: { visibility: initDevZonesVis },
+            paint: {
+              "circle-color": ["get", "color"],
+              "circle-radius": ["case", ["==", ["get", "selected"], 1], 15, 11],
+              "circle-opacity": ["case", ["==", ["get", "selected"], 1], 0.36, 0.22],
+            },
+          });
+          map.addLayer({
+            id: "dev-zones-anchors-dots",
+            type: "circle",
+            source: "dev-zones-anchors-src",
+            layout: { visibility: initDevZonesVis },
+            paint: {
+              "circle-color": ["get", "color"],
+              "circle-radius": ["case", ["==", ["get", "selected"], 1], 7.2, 5.6],
+              "circle-stroke-width": 2.4,
+              "circle-stroke-color": "#ffffff",
+            },
+          });
+          map.addLayer({
+            id: "dev-zones-anchors-labels",
+            type: "symbol",
+            source: "dev-zones-anchors-src",
+            layout: {
+              visibility: initDevZonesVis,
+              "text-field": ["get", "name"],
+              "text-size": ["case", ["==", ["get", "selected"], 1], 12.6, 11.4],
+              "text-offset": [0, 1.25],
+              "text-anchor": "top",
+              "text-font": ["Noto Sans Regular"],
+              "text-allow-overlap": true,
+              "text-ignore-placement": true,
+            },
+            paint: {
+              "text-color": darkInitMood ? "#fdf2f8" : ["get", "color"],
+              "text-halo-color": labelHaloInit,
+              "text-halo-width": 2.4,
+            },
+          });
+
           // ── 공공데이터 3D 입체 기둥·비콘 (충전 타워 · 의료 비콘 · 도서관/쉼터 타워) ──
           map.addLayer({
             id: "data-pillars-3d",
@@ -3075,6 +3199,8 @@ export default function Map3D(props: Map3DProps) {
             "line1-stations-labels",
             "future-rail-stations-dots",
             "future-rail-stations-labels",
+            "dev-zones-anchors-dots",
+            "dev-zones-anchors-labels",
             "trails-anchors-dots",
             "trails-anchors-labels",
             "incidents-points",
@@ -3094,6 +3220,7 @@ export default function Map3D(props: Map3DProps) {
             "factories-clusters",
             "future-rail-line",
             "trails-line",
+            "dev-zones-fill",
           ];
           const priorityRank = new Map<string, number>(
             priorityLayers.map((id, idx) => [id, idx]),
@@ -3385,6 +3512,21 @@ export default function Map3D(props: Map3DProps) {
                   : "클릭해 코스 상세 보기",
                 accent: typeof propsObj.color === "string" ? propsObj.color : "#16a34a",
               });
+            } else if (
+              lid === "dev-zones-anchors-dots" ||
+              lid === "dev-zones-anchors-labels" ||
+              lid === "dev-zones-fill"
+            ) {
+              const zone = getUiwangDevZoneById(String(propsObj.id ?? ""));
+              setHoverTip({
+                x,
+                y,
+                title: zone ? zone.name : String(propsObj.name ?? "의왕 지역개발지구"),
+                subtitle: zone
+                  ? `${zone.scaleLabel} · ${zone.status} · 클릭해 개발 정보 보기`
+                  : "클릭해 개발 상세 보기",
+                accent: typeof propsObj.color === "string" ? propsObj.color : "#ec4899",
+              });
             } else if (lid === "incidents-points" || lid === "incidents-labels") {
               setHoverTip({
                 x,
@@ -3503,6 +3645,15 @@ export default function Map3D(props: Map3DProps) {
             ) {
               const trail = getUiwangTrailById(String(propsObj.id ?? ""));
               if (trail) p.onSelectTrail?.(trail);
+              return;
+            }
+            if (
+              lid === "dev-zones-anchors-dots" ||
+              lid === "dev-zones-anchors-labels" ||
+              lid === "dev-zones-fill"
+            ) {
+              const zone = getUiwangDevZoneById(String(propsObj.id ?? ""));
+              if (zone) p.onSelectDevZone?.(zone);
               return;
             }
             if (lid === "data-pillars-3d") {
@@ -5240,6 +5391,18 @@ export default function Map3D(props: Map3DProps) {
       if (map.getLayer(lid)) map.setLayoutProperty(lid, "visibility", trailVis);
     }
 
+    const devZonesVis = activeLayers.devZones ? "visible" : "none";
+    for (const lid of [
+      "dev-zones-fill",
+      "dev-zones-glow",
+      "dev-zones-outline",
+      "dev-zones-anchors-halo",
+      "dev-zones-anchors-dots",
+      "dev-zones-anchors-labels",
+    ]) {
+      if (map.getLayer(lid)) map.setLayoutProperty(lid, "visibility", devZonesVis);
+    }
+
     (map.getSource("future-rail-lines-src") as GeoJSONSource | undefined)?.setData(
       buildFutureRailLinesGeoJSON(selectedFutureRailLineId),
     );
@@ -5251,6 +5414,12 @@ export default function Map3D(props: Map3DProps) {
     );
     (map.getSource("trails-anchors-src") as GeoJSONSource | undefined)?.setData(
       buildTrailAnchorsGeoJSON(selectedTrailId),
+    );
+    (map.getSource("dev-zones-polys-src") as GeoJSONSource | undefined)?.setData(
+      buildDevZonesPolygonsGeoJSON(selectedDevZoneId),
+    );
+    (map.getSource("dev-zones-anchors-src") as GeoJSONSource | undefined)?.setData(
+      buildDevZonesAnchorsGeoJSON(selectedDevZoneId),
     );
 
     const resolvedMood = resolveLightingMood(lightingMood);
@@ -5268,13 +5437,23 @@ export default function Map3D(props: Map3DProps) {
       map.setPaintProperty("trails-anchors-labels", "text-color", isDark ? "#ecfdf5" : "#065f46");
       map.setPaintProperty("trails-anchors-labels", "text-halo-color", halo);
     }
+    if (map.getLayer("dev-zones-anchors-labels")) {
+      map.setPaintProperty(
+        "dev-zones-anchors-labels",
+        "text-color",
+        isDark ? "#fdf2f8" : (["get", "color"] as ExpressionSpecification),
+      );
+      map.setPaintProperty("dev-zones-anchors-labels", "text-halo-color", halo);
+    }
   }, [
     mapReady,
     activeLayers.futureRail,
     activeLayers.trails,
+    activeLayers.devZones,
     selectedFutureRailLineId,
     selectedFutureRailStationId,
     selectedTrailId,
+    selectedDevZoneId,
     lightingMood,
   ]);
 

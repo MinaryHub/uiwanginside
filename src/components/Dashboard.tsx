@@ -91,6 +91,7 @@ import MapCard from "@/components/MapCard";
 import BuildingCard from "@/components/BuildingCard";
 import FutureRailCard from "@/components/FutureRailCard";
 import TrailCard from "@/components/TrailCard";
+import DevZoneCard from "@/components/DevZoneCard";
 import LayerControl3D from "@/components/LayerControl3D";
 import QuickLayerBar from "@/components/QuickLayerBar";
 import Map3DLegend from "@/components/Map3DLegend";
@@ -102,6 +103,7 @@ import {
   type FutureRailStation,
 } from "@/lib/futureRail";
 import { UIWANG_TRAILS, type UiwangTrail } from "@/lib/uiwang-trails";
+import { UIWANG_DEV_ZONES, type UiwangDevZone } from "@/lib/uiwang-dev-zones";
 import PlacesPanel from "@/components/panels/PlacesPanel";
 import WeatherPanel from "@/components/panels/WeatherPanel";
 import AirPanel from "@/components/panels/AirPanel";
@@ -124,9 +126,9 @@ import SubwayPanel from "@/components/panels/SubwayPanel";
 import LocalCurrencyPanel from "@/components/panels/LocalCurrencyPanel";
 import BuildBadge from "@/components/BuildBadge";
 import {
-  ALL_MAP_FILTER_IDS,
   CAMERA_PRESETS,
   DEFAULT_LAYERS_3D,
+  DEFAULT_MAP_FILTERS,
   MAP_FILTER_MAP,
   spanToZoom3D,
   type CameraPreset,
@@ -400,12 +402,13 @@ function DashboardInner({
     | { kind: "aircraft"; aircraft: Aircraft }
     | { kind: "futureRail"; station?: FutureRailStation | null; lineId?: FutureRailLineId | null }
     | { kind: "trail"; trail: UiwangTrail }
+    | { kind: "devZone"; zone: UiwangDevZone }
     | null
   >(null);
   const [activeDong, setActiveDong] = useState<string | null>(initial.dong);
   const [mapEngine, setMapEngine] = useState<MapEngineMode>("3d");
-  /** 10개 카테고리 다중 선택 필터(기본: 전체 켜짐). 개별 필터를 자유롭게 끄고 켤 수 있다. */
-  const [activeFilters, setActiveFilters] = useState<MapFilterId[]>(ALL_MAP_FILTER_IDS);
+  /** 초기 화면에는 대중교통 필터만 켜 두고, 나머지 카테고리는 사용자가 자유롭게 추가 선택한다. */
+  const [activeFilters, setActiveFilters] = useState<MapFilterId[]>(DEFAULT_MAP_FILTERS);
   const enableFilter = useCallback((id: MapFilterId) => {
     setActiveFilters((cur) => (cur.includes(id) ? cur : [...cur, id]));
   }, []);
@@ -609,6 +612,7 @@ function DashboardInner({
       dong3d: dong3dOn,
       transit: activeFilters.includes("transit") || !!busAlert,
       futureRail: activeFilters.includes("futureRail"),
+      devZones: activeFilters.includes("devZones"),
       trails: activeFilters.includes("trails"),
       traffic: activeFilters.includes("traffic"),
       cctv: activeFilters.includes("cctv"),
@@ -1663,6 +1667,7 @@ function DashboardInner({
       library: libraryMarkers.length,
       transit: liveBuses > 0 ? liveBuses : mapStops.length,
       futureRail: UIWANG_FUTURE_STATION_COUNT,
+      devZones: UIWANG_DEV_ZONES.length,
       trails: UIWANG_TRAILS.length,
       traffic: trafficSegments.length + mapIncidents.length,
       cctv: mapCctvs.length,
@@ -1722,6 +1727,9 @@ function DashboardInner({
       }
       if (turningOff && id === "trails") {
         setMarker((m) => (m?.kind === "trail" ? null : m));
+      }
+      if (turningOff && id === "devZones") {
+        setMarker((m) => (m?.kind === "devZone" ? null : m));
       }
       return turningOff ? cur.filter((x) => x !== id) : [...cur, id];
     });
@@ -1788,6 +1796,30 @@ function DashboardInner({
           zoom: trail.camera.zoom,
           pitch: trail.camera.pitch,
           bearing: trail.camera.bearing,
+        },
+        seq: (cur?.seq ?? 0) + 1,
+      }));
+      revealMap();
+    },
+    [enableFilter, revealMap],
+  );
+
+  const handleSelectDevZone = useCallback(
+    (zone: UiwangDevZone) => {
+      enableFilter("devZones");
+      setSelectedPlaceId(null);
+      setMarker({ kind: "devZone", zone });
+      setLayerPanelOpen(false);
+      setCameraPreset((cur) => ({
+        preset: {
+          id: `dev-${zone.id}`,
+          label: zone.shortName,
+          emoji: "🏗️",
+          lat: zone.camera.lat,
+          lng: zone.camera.lng,
+          zoom: zone.camera.zoom,
+          pitch: zone.camera.pitch,
+          bearing: zone.camera.bearing,
         },
         seq: (cur?.seq ?? 0) + 1,
       }));
@@ -2132,6 +2164,7 @@ function DashboardInner({
               marker?.kind === "futureRail" ? (marker.station?.id ?? null) : null
             }
             selectedTrailId={marker?.kind === "trail" ? marker.trail.id : null}
+            selectedDevZoneId={marker?.kind === "devZone" ? marker.zone.id : null}
             onSelectPlace={handleSelectPlace}
             onSelectMedical={selectMedical}
             onSelectEmergency={selectEmergency}
@@ -2151,6 +2184,7 @@ function DashboardInner({
             onSelectFutureRailStation={handleSelectFutureRailStation}
             onSelectFutureRailLine={handleSelectFutureRailLine}
             onSelectTrail={handleSelectTrail}
+            onSelectDevZone={handleSelectDevZone}
             onClearTrack={clearTracked}
             onSelectStop={selectStop}
             onSelectIncident={selectIncident}
@@ -2240,7 +2274,7 @@ function DashboardInner({
               setPinned(null);
               setActiveDong(null);
               setLayerPanelOpen(false);
-              setActiveFilters(ALL_MAP_FILTER_IDS);
+              setActiveFilters(DEFAULT_MAP_FILTERS);
               setFitBounds({ ...UIWANG_BBOX });
             }}
             onSelectPreset={handleSelectPreset}
@@ -2292,6 +2326,7 @@ function DashboardInner({
             onSelectFutureRailStation={handleSelectFutureRailStation}
             onSelectFutureRailLine={handleSelectFutureRailLine}
             onSelectTrail={handleSelectTrail}
+            onSelectDevZone={handleSelectDevZone}
             onPickPlace={pickSearched}
           />
 
@@ -3063,6 +3098,16 @@ function DashboardInner({
           weather={weather.data?.ok ? (weather.data.data.now ?? null) : null}
           air={air.data?.ok ? air.data.data : null}
           onSelectTrail={handleSelectTrail}
+          onClose={() => setMarker(null)}
+        />
+      )}
+
+      {marker?.kind === "devZone" && (
+        <DevZoneCard
+          key={marker.zone.id}
+          zone={marker.zone}
+          onSelectZone={handleSelectDevZone}
+          onSelectLinkedStation={handleSelectFutureRailStation}
           onClose={() => setMarker(null)}
         />
       )}
