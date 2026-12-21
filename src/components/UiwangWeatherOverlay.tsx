@@ -492,12 +492,13 @@ export default function UiwangWeatherOverlay({
     let lastTs = performance.now();
     let elapsedTotal = 0;
 
-    let celestialKey = `${stateRef.current.resolvedMood}:${stateRef.current.lightingMood}`;
+    let celestialKey = `${stateRef.current.resolvedMood}:${stateRef.current.lightingMood}:${stateRef.current.weather?.sky ?? ""}:${stateRef.current.weather?.precipitation ?? ""}`;
     let celestialLastMs = Date.now();
     let celestial: CelestialScene = resolveCelestialScene(
       stateRef.current.resolvedMood,
       stateRef.current.lightingMood === "auto",
       new Date(celestialLastMs),
+      stateRef.current.weather,
     );
 
     const reducedMotion =
@@ -547,12 +548,12 @@ export default function UiwangWeatherOverlay({
         sheetOpen: curSheetOpen,
       } = stateRef.current;
 
-      const curCelestialKey = `${mood}:${lMood}`;
+      const curCelestialKey = `${mood}:${lMood}:${curWeather?.sky ?? ""}:${curWeather?.precipitation ?? ""}`;
       const wallNow = Date.now();
       if (curCelestialKey !== celestialKey || wallNow - celestialLastMs >= 30_000) {
         celestialKey = curCelestialKey;
         celestialLastMs = wallNow;
-        celestial = resolveCelestialScene(mood, lMood === "auto", new Date(wallNow));
+        celestial = resolveCelestialScene(mood, lMood === "auto", new Date(wallNow), curWeather);
       }
 
       const kind = classifyWeather(curWeather);
@@ -748,17 +749,18 @@ export default function UiwangWeatherOverlay({
         }
       }
 
-      // 3) 지면 구름 그림자 (실제 해·달의 반대 방향으로 투사)
-      const shAzRad = (((celestial.activeAzimuthDeg + 180) % 360) * Math.PI) / 180;
-      const shDistDeg = clamp(
-        0.0016 + 0.0014 / Math.tan(Math.max(12, Math.abs(celestial.activeAltitudeDeg)) * (Math.PI / 180)),
-        0.0018,
-        0.0052,
-      );
+      // 3) 지면 구름 그림자 (실제 해·달의 반대 방향으로 투사, 지평선 아래에서는 자연스럽게 감쇠)
+      const shAzRad = (celestial.shadowBearingDeg * Math.PI) / 180;
+      const shDistDeg = clamp(0.0014 + 0.0011 * celestial.shadowLengthRatio, 0.0015, 0.0056);
       const shLngOff = (Math.sin(shAzRad) * shDistDeg) / Math.cos((37.35 * Math.PI) / 180);
       const shLatOff = Math.cos(shAzRad) * shDistDeg;
+      const celestialShadowGate =
+        celestial.activeAltitudeDeg > -1
+          ? clamp((celestial.activeAltitudeDeg + 1) / 8, 0.15, 1) *
+            (celestial.activeBody === "moon" ? 0.45 : 1)
+          : 0.12;
 
-      const shadowAlphaBase = cfg.shadowAlpha * zoomCloudFade;
+      const shadowAlphaBase = cfg.shadowAlpha * zoomCloudFade * celestialShadowGate;
       if (shadowAlphaBase > 0.02) {
         for (let i = 0; i < cfg.count; i++) {
           const c = clouds[i];

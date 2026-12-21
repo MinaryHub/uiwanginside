@@ -73,6 +73,11 @@ export interface UiwangAstronomy {
   dayProgress: number | null;
 }
 
+export interface CelestialWeatherHint {
+  sky?: string | null;
+  precipitation?: string | null;
+}
+
 export interface CelestialScene {
   real: UiwangAstronomy;
   effSun: SunPosition;
@@ -81,18 +86,44 @@ export interface CelestialScene {
   activeBody: "sun" | "moon";
   activeAzimuthDeg: number;
   activeAltitudeDeg: number;
+  /** 실시간 기상(맑음·구름·흐림·강수) 기반 직달일사 선명도 (0.28~1.0) */
+  skyClearness: number;
   /** MapLibre `setLight({ anchor: "map", ... })` 용 광원 파라미터 */
   lightColor: string;
   lightIntensity: number;
   lightPosition: [number, number, number];
-  /** 일반 건물 그림자 `fill-translate` ([동쪽+, 남쪽+] px) */
+  /** 그림자가 뻗어 나가는 실제 방위각 (정북 0° 시계방향 = 광원 방위각 + 180°) */
+  shadowBearingDeg: number;
+  /** 건물 높이 1m당 지표면 투사 그림자 길이 비율 (실시간 고도 기반 1/tan(alt), 지평선 부근 부드러운 포화) */
+  shadowLengthRatio: number;
+  /** 태양 고도·대기 산란(레일리 청색 음영)·날씨를 반영한 물리 그림자 색상 */
+  shadowColor: string;
+  /** 실측 투사 그림자 코어 불투명도 */
+  castShadowOpacity: number;
+  /** 건물 바닥 접지(앰비언트 오클루전) 그림자 불투명도 및 미세 방향 오프셋 */
+  contactShadowOpacity: number;
+  contactShadowTranslate: [number, number];
+  /** 태양 시직경·고도·운량에 따른 부드러운 반음영(penumbra) 폭·블러·불투명도 */
+  penumbraWidth: number;
+  penumbraBlur: number;
+  penumbraOpacity: number;
+  /** 3D 버스·1호선 전동차 태양 방향 그림자 오프셋 및 불투명도 */
+  vehicleShadowTranslate: [number, number];
+  vehicleShadowOpacity: number;
+  /** 외곽 OpenMapTiles 건물 그림자 `fill-translate` ([동쪽+, 남쪽+] px) */
   shadowTranslate: [number, number];
-  /** 24m+ 고층 건물 장거리 그림자 `fill-translate` */
+  /** 24m+ 고층 건물 장거리 그림자 `fill-translate` (하위 호환 유지) */
   tallShadowTranslate: [number, number];
   shadowOpacity: number;
   tallShadowOpacity: number;
   /** `hillshade-illumination-direction` (정북 0° 시계방향 광원 방위각) */
   hillshadeDirection: number;
+  /** `hillshade-illumination-altitude` (실시간 태양·달 고도각, 도) */
+  hillshadeAltitude: number;
+  /** 지형 음영 강도 및 시간대·고도별 산악 하이라이트/그림자 톤 */
+  hillshadeExaggeration: number;
+  hillshadeHighlight: string;
+  hillshadeShadow: string;
   /** 수동 모드 미리보기 보정 여부 및 라벨 */
   isPreview: boolean;
   previewLabel: string | null;
@@ -376,8 +407,31 @@ export function getUiwangAstronomy(date: Date = new Date()): UiwangAstronomy {
   };
 }
 
+function resolveSkyClearness(weather?: CelestialWeatherHint | null): number {
+  if (!weather) return 1.0;
+  const precip = weather.precipitation?.trim() ?? "";
+  if (precip && precip !== "없음") return 0.28;
+  const sky = weather.sky?.trim() ?? "";
+  if (sky.includes("흐림")) return 0.42;
+  if (sky.includes("구름")) return 0.74;
+  return 1.0;
+}
+
 /**
- * 3D 지도 광원·다층 그림자·지형 음영과 캔버스 오버레이용 천체 장면 계산.
+ * 실시간 태양/달 고도각(altDeg)에 따른 건물 높이 대비 그림자 길이 비율(1/tan(alt)).
+ * - 25°~85° 구간에서는 실제 삼각함수 1/tan(alt)와 거의 일치한다.
+ * - 일출·일몰 직전 저고도(<12°)에서는 쌍곡탄젠트(tanh)로 부드럽게 포화시켜
+ *   그림자가 무한대로 튀지 않고 자연스럽게 길어지게 만든다.
+ */
+function computeShadowLengthRatio(altDeg: number, maxRatio: number): number {
+  if (altDeg <= -2.0) return 0;
+  const effAlt = clamp(altDeg, 3.5, 82);
+  const raw = 1 / Math.tan(effAlt * RAD);
+  return round2(maxRatio * Math.tanh(raw / maxRatio));
+}
+
+/**
+ * 3D 지도 광원·실측 투사 그림자·반음영·지형 음영과 캔버스 오버레이용 천체 장면 계산.
  * - `auto` 모드에서는 현재 의왕시 실측 위치 그대로 사용한다.
  * - 사용자가 수동으로 낮/노을/야경 모드를 눌러 미리볼 때 해당 천체가 지평선 아래라면,
  *   오늘 의왕시의 남중·일몰 시각 위치(오늘의 실제 달 위상은 유지)를 자연스럽게 미리 보여준다.
@@ -386,8 +440,10 @@ export function resolveCelestialScene(
   moodId: ResolvedMood,
   isAutoMood: boolean,
   now: Date = new Date(),
+  weather?: CelestialWeatherHint | null,
 ): CelestialScene {
   const real = getUiwangAstronomy(now);
+  const skyClearness = resolveSkyClearness(weather);
   let effSun = real.sun;
   let effMoon = real.moon;
   let isPreview = false;
@@ -398,10 +454,13 @@ export function resolveCelestialScene(
       effSun = getSunPosition(real.sunEvents.transit);
       isPreview = true;
       previewLabel = "오늘 남중";
-    } else if (moodId === "sunset" && (real.sun.altitudeDeg < -2 || real.sun.altitudeDeg > 16)) {
+    } else if (
+      moodId === "sunset" &&
+      (real.sun.azimuthDeg < 180 || real.sun.altitudeDeg < -2 || real.sun.altitudeDeg > 16)
+    ) {
       const targetMs =
         (real.sunEvents.set?.getTime() ?? real.sunEvents.transit.getTime() + 4 * 3600_000) -
-        18 * 60_000;
+        20 * 60_000;
       effSun = getSunPosition(new Date(targetMs));
       isPreview = true;
       previewLabel = "오늘 일몰";
@@ -420,18 +479,101 @@ export function resolveCelestialScene(
   }
 
   if (moodId === "day" || moodId === "sunset") {
-    const clampedAlt = clamp(effSun.altitudeDeg, 4, 72);
-    const polar = round1(clamp(90 - clampedAlt, 18, 76));
+    const rawAlt = effSun.altitudeDeg;
+    const clampedAlt = clamp(rawAlt, 3.5, 76);
+    const polar = round1(clamp(90 - clampedAlt, 14, 82));
     const az = round1(effSun.azimuthDeg);
-    const shRad = (((effSun.azimuthDeg + 180) % 360) * RAD);
-    const cot = 1 / Math.tan(Math.max(8, effSun.altitudeDeg) * RAD);
-    const baseLen = clamp(2.2 + cot * 1.35, 2.4, 9.6);
+    const shadowBearingDeg = round1((effSun.azimuthDeg + 180) % 360);
+    const shRad = shadowBearingDeg * RAD;
+    const sinSh = Math.sin(shRad);
+    const cosSh = Math.cos(shRad);
+
+    // 지평선(-2° ~ +10°) 부근 부드러운 박명 감쇠
+    const horizonFade = clamp((rawAlt + 2.0) / 10.0, 0, 1);
+    const lengthRatio = computeShadowLengthRatio(rawAlt, 4.8);
+
+    // 태양 고도·대기 산란에 따른 광원색 (일출·일몰 따뜻한 금빛 ↔ 정오 맑은 백광)
     const lightColor =
-      moodId === "sunset" || effSun.altitudeDeg < 10
-        ? "#ffd9b8"
-        : effSun.altitudeDeg < 18
-          ? "#fff1df"
-          : "#f4f9ff";
+      moodId === "sunset" || rawAlt < 8
+        ? "#ffd2a6"
+        : rawAlt < 16
+          ? "#ffebd4"
+          : skyClearness < 0.55
+            ? "#eef3f8"
+            : "#f7fbff";
+
+    // 직달일사 강도: 맑은 날 벽면 명암 대비를 높여 투사 그림자와 입체감이 일치하게 한다
+    const baseLightInt = moodId === "sunset" ? 0.78 : rawAlt < 16 ? 0.78 : 0.76;
+    const lightIntensity = round2(0.46 + (baseLightInt - 0.46) * (0.4 + 0.6 * skyClearness));
+
+    // 레일리 천공 산란 기반 물리 그림자 색 (맑을수록 짙은 청회색, 저고도일수록 깊은 남보라 음영)
+    const shadowColor =
+      skyClearness < 0.5
+        ? "#1e293b"
+        : moodId === "sunset" || rawAlt < 12
+          ? "#1b2244"
+          : rawAlt < 26
+            ? "#162340"
+            : "#17253e";
+
+    // 코어 투사 그림자 불투명도 (고도 + 맑음 반영)
+    const altStrength = 0.8 + 0.2 * clamp((rawAlt - 6) / 30, 0, 1);
+    const castShadowOpacity = Number(
+      clamp(0.34 * altStrength * horizonFade * skyClearness, 0, 0.36).toFixed(3),
+    );
+
+    // 접지 그림자(AO): 흐린 날에도 건물이 지면에 밀착돼 보이도록 유지
+    const contactShadowOpacity = Number(
+      clamp(0.11 + 0.08 * horizonFade * skyClearness, 0.08, 0.2).toFixed(3),
+    );
+    const contactLen = clamp(1.2 + lengthRatio * 0.25, 1.3, 2.3);
+    const contactShadowTranslate: [number, number] = [
+      round2(sinSh * contactLen),
+      round2(-cosSh * contactLen),
+    ];
+
+    // 반음영(Penumbra): 저고도·운량이 많을수록 그림자 외곽이 부드럽게 번진다
+    const lowSunSoft = clamp((24 - rawAlt) / 20, 0, 1);
+    const cloudSoft = 1 - skyClearness;
+    const penumbraWidth = round2(1.3 + lowSunSoft * 1.3 + cloudSoft * 1.1);
+    const penumbraBlur = round2(1.7 + lowSunSoft * 1.7 + cloudSoft * 1.5);
+    const penumbraOpacity = Number((castShadowOpacity * (0.32 + 0.12 * lowSunSoft)).toFixed(3));
+
+    // 외곽 OpenMapTiles 벡터 건물용 보조 그림자 오프셋
+    const baseLen = clamp(2.0 + lengthRatio * 1.55, 2.2, 9.8);
+    const shadowTranslate: [number, number] = [round2(sinSh * baseLen), round2(-cosSh * baseLen)];
+    const tallShadowTranslate: [number, number] = [
+      round2(sinSh * baseLen * 2.0),
+      round2(-cosSh * baseLen * 2.0),
+    ];
+
+    // 3D 버스·전동차용 태양 방향 그림자 오프셋
+    const vehLen = clamp(1.3 + lengthRatio * 0.75, 1.4, 4.6) * horizonFade;
+    const vehicleShadowTranslate: [number, number] = [
+      round2(sinSh * vehLen),
+      round2(-cosSh * vehLen),
+    ];
+    const vehicleShadowOpacity = Number(
+      clamp(0.2 + 0.2 * horizonFade * skyClearness, 0.16, 0.4).toFixed(3),
+    );
+
+    // MapLibre GL v6 `combined` 산악 음영: 반투명 RGBA로 숲·지형 원색을 살리면서 실제 태양 방위·고도각을 반영
+    const hillshadeAltitude = round1(clamp(rawAlt, 9, 76));
+    const hillshadeExaggeration = round2(
+      clamp((moodId === "sunset" || rawAlt < 16 ? 0.62 : 0.54) * (0.62 + 0.38 * skyClearness), 0.34, 0.66),
+    );
+    const hillshadeHighlight =
+      moodId === "sunset" || rawAlt < 10
+        ? "rgba(255, 224, 170, 0.52)"
+        : rawAlt < 18
+          ? "rgba(255, 240, 208, 0.44)"
+          : "rgba(255, 252, 240, 0.38)";
+    const hillshadeShadow =
+      moodId === "sunset" || rawAlt < 12
+        ? "rgba(26, 36, 68, 0.52)"
+        : rawAlt < 24
+          ? "rgba(30, 46, 74, 0.46)"
+          : "rgba(38, 56, 84, 0.42)";
 
     return {
       real,
@@ -439,32 +581,55 @@ export function resolveCelestialScene(
       effMoon,
       activeBody: "sun",
       activeAzimuthDeg: effSun.azimuthDeg,
-      activeAltitudeDeg: effSun.altitudeDeg,
+      activeAltitudeDeg: rawAlt,
+      skyClearness,
       lightColor,
-      lightIntensity: moodId === "sunset" ? 0.68 : 0.7,
-      lightPosition: [moodId === "sunset" ? 1.62 : 1.45, az, polar],
-      shadowTranslate: [round2(Math.sin(shRad) * baseLen), round2(-Math.cos(shRad) * baseLen)],
-      tallShadowTranslate: [
-        round2(Math.sin(shRad) * baseLen * 2.05),
-        round2(-Math.cos(shRad) * baseLen * 2.05),
-      ],
-      shadowOpacity: moodId === "sunset" ? 0.24 : 0.2,
-      tallShadowOpacity: moodId === "sunset" ? 0.16 : 0.13,
+      lightIntensity,
+      lightPosition: [moodId === "sunset" ? 1.65 : 1.5, az, polar],
+      shadowBearingDeg,
+      shadowLengthRatio: lengthRatio,
+      shadowColor,
+      castShadowOpacity,
+      contactShadowOpacity,
+      contactShadowTranslate,
+      penumbraWidth,
+      penumbraBlur,
+      penumbraOpacity,
+      vehicleShadowTranslate,
+      vehicleShadowOpacity,
+      shadowTranslate,
+      tallShadowTranslate,
+      shadowOpacity: castShadowOpacity,
+      tallShadowOpacity: Number((castShadowOpacity * 0.62).toFixed(3)),
       hillshadeDirection: az,
+      hillshadeAltitude,
+      hillshadeExaggeration,
+      hillshadeHighlight,
+      hillshadeShadow,
       isPreview,
       previewLabel,
     };
   }
 
-  // 야경 & 디지털 트윈: 달이 떠 있을 때 월령 밝기에 맞춘 은은한 중성 은백색 달빛 방향광 적용
+  // 야경 & 디지털 트윈: 달이 떠 있을 때 월령 밝기에 맞춘 은은한 중성 은백색 달빛 방향광 & 월광 그림자
   if (effMoon.altitudeDeg > 0) {
     const illum = effMoon.fraction;
-    const clampedAlt = clamp(effMoon.altitudeDeg, 12, 68);
-    const polar = round1(clamp(90 - clampedAlt, 22, 70));
+    const rawAlt = effMoon.altitudeDeg;
+    const clampedAlt = clamp(rawAlt, 10, 72);
+    const polar = round1(clamp(90 - clampedAlt, 18, 76));
     const az = round1(effMoon.azimuthDeg);
-    const shRad = (((effMoon.azimuthDeg + 180) % 360) * RAD);
-    const cot = 1 / Math.tan(Math.max(14, effMoon.altitudeDeg) * RAD);
-    const baseLen = clamp(1.8 + cot * 1.05, 2.0, 6.8);
+    const shadowBearingDeg = round1((effMoon.azimuthDeg + 180) % 360);
+    const shRad = shadowBearingDeg * RAD;
+    const sinSh = Math.sin(shRad);
+    const cosSh = Math.cos(shRad);
+
+    const horizonFade = clamp(rawAlt / 12, 0.15, 1);
+    const lengthRatio = computeShadowLengthRatio(rawAlt, 3.6);
+    const castShadowOpacity = Number(
+      clamp((0.06 + 0.16 * illum) * horizonFade * (0.45 + 0.55 * skyClearness), 0.04, 0.22).toFixed(3),
+    );
+    const baseLen = clamp(1.8 + lengthRatio * 1.1, 2.0, 6.8);
+    const vehLen = clamp(1.0 + lengthRatio * 0.45, 1.0, 2.8);
 
     return {
       real,
@@ -472,25 +637,41 @@ export function resolveCelestialScene(
       effMoon,
       activeBody: "moon",
       activeAzimuthDeg: effMoon.azimuthDeg,
-      activeAltitudeDeg: effMoon.altitudeDeg,
+      activeAltitudeDeg: rawAlt,
+      skyClearness,
       // 채도 높은 파랑 대신 중성 은백색을 써야 아파트 따뜻한 창문 불빛 색이 변질되지 않는다
       lightColor: moodId === "twin" ? "#a5e9ff" : "#e3e8f2",
       lightIntensity: moodId === "twin" ? 0.44 : round2(0.56 + 0.22 * illum),
       lightPosition: [1.35, az, polar],
-      shadowTranslate: [round2(Math.sin(shRad) * baseLen), round2(-Math.cos(shRad) * baseLen)],
+      shadowBearingDeg,
+      shadowLengthRatio: lengthRatio,
+      shadowColor: moodId === "twin" ? "#030b1a" : "#050a18",
+      castShadowOpacity,
+      contactShadowOpacity: 0.14,
+      contactShadowTranslate: [round2(sinSh * 1.4), round2(-cosSh * 1.4)],
+      penumbraWidth: 2.6,
+      penumbraBlur: 3.4,
+      penumbraOpacity: Number((castShadowOpacity * 0.48).toFixed(3)),
+      vehicleShadowTranslate: [round2(sinSh * vehLen), round2(-cosSh * vehLen)],
+      vehicleShadowOpacity: 0.24,
+      shadowTranslate: [round2(sinSh * baseLen), round2(-cosSh * baseLen)],
       tallShadowTranslate: [
-        round2(Math.sin(shRad) * baseLen * 1.8),
-        round2(-Math.cos(shRad) * baseLen * 1.8),
+        round2(sinSh * baseLen * 1.8),
+        round2(-cosSh * baseLen * 1.8),
       ],
-      shadowOpacity: Number((0.08 + 0.16 * illum).toFixed(3)),
-      tallShadowOpacity: Number((0.05 + 0.1 * illum).toFixed(3)),
+      shadowOpacity: castShadowOpacity,
+      tallShadowOpacity: Number((castShadowOpacity * 0.6).toFixed(3)),
       hillshadeDirection: az,
+      hillshadeAltitude: round1(clamp(rawAlt, 10, 70)),
+      hillshadeExaggeration: moodId === "twin" ? 0.48 : round2(0.42 + 0.22 * illum),
+      hillshadeHighlight: moodId === "twin" ? "#1e4b72" : "#2d4368",
+      hillshadeShadow: moodId === "twin" ? "#030a16" : "#050b18",
       isPreview,
       previewLabel,
     };
   }
 
-  // 달이 지평선 아래로 진 밤: 기본 은은한 환경광 유지
+  // 달이 지평선 아래로 진 밤: 기본 은은한 환경광 및 접지 음영만 유지
   return {
     real,
     effSun,
@@ -498,14 +679,30 @@ export function resolveCelestialScene(
     activeBody: "moon",
     activeAzimuthDeg: 180,
     activeAltitudeDeg: -10,
+    skyClearness,
     lightColor: moodId === "twin" ? "#a5e9ff" : "#e3e6ee",
     lightIntensity: moodId === "twin" ? 0.42 : 0.56,
     lightPosition: [1.2, 180, 32],
+    shadowBearingDeg: 0,
+    shadowLengthRatio: 0,
+    shadowColor: "#040814",
+    castShadowOpacity: 0,
+    contactShadowOpacity: 0.14,
+    contactShadowTranslate: [1.2, -1.2],
+    penumbraWidth: 2.0,
+    penumbraBlur: 3.0,
+    penumbraOpacity: 0,
+    vehicleShadowTranslate: [0.8, -0.8],
+    vehicleShadowOpacity: 0.22,
     shadowTranslate: [1.6, -1.6],
     tallShadowTranslate: [2.8, -2.8],
     shadowOpacity: 0.06,
     tallShadowOpacity: 0.03,
     hillshadeDirection: 330,
+    hillshadeAltitude: 35,
+    hillshadeExaggeration: 0.36,
+    hillshadeHighlight: moodId === "twin" ? "#163b5c" : "#1f3250",
+    hillshadeShadow: "#040914",
     isPreview,
     previewLabel,
   };
