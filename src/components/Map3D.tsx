@@ -103,7 +103,8 @@ import {
   loadUiwangBuildings3D,
   type BuildingCatCode,
 } from "@/lib/buildings3d";
-import { resolveCelestialScene } from "@/lib/astronomy";
+import { resolveCelestialScene, type CelestialScene } from "@/lib/astronomy";
+import { buildSolarShadowsGeoJSON } from "@/lib/solarShadows";
 import {
   buildTrafficSpeedGrid,
   computeCalibratedBusPos,
@@ -459,11 +460,13 @@ async function loadBaseStyle(mood: ResolvedMood): Promise<StyleSpecification> {
     type: "hillshade",
     source: "terrain-dem",
     paint: {
-      "hillshade-exaggeration": 0.62,
+      "hillshade-method": "combined",
+      "hillshade-exaggeration": 0.54,
       "hillshade-illumination-anchor": "map",
-      "hillshade-illumination-direction": 315,
-      "hillshade-highlight-color": "#fffdf5",
-      "hillshade-shadow-color": "#3e536b",
+      "hillshade-illumination-direction": [315],
+      "hillshade-illumination-altitude": [42],
+      "hillshade-highlight-color": ["rgba(255, 252, 240, 0.38)"],
+      "hillshade-shadow-color": ["rgba(38, 56, 84, 0.42)"],
       "hillshade-accent-color": "#5c738c",
     },
   };
@@ -1052,6 +1055,35 @@ export default function Map3D(props: Map3DProps) {
   const ownViewRef = useRef<{ lat: number; lng: number; level: number } | null>(null);
   const solvingCameraRef = useRef(false);
   const sheetRef = useRef(sheetOpen);
+  const decodedBuildingsRef = useRef<GeoJSON.FeatureCollection | null>(null);
+  const shadowGeomKeyRef = useRef<string>("");
+  const celestialSceneRef = useRef<CelestialScene | null>(null);
+
+  /** 실시간 태양·달 각도 변화(>= 0.4° 또는 비율 >= 0.04)가 있을 때만 5,826개 건물 투사 그림자 GeoJSON을 재계산 */
+  const syncSolarShadowGeometry = (map: MlMap, celestial: CelestialScene, force = false) => {
+    const buildings = decodedBuildingsRef.current;
+    if (!buildings) return;
+    const src = map.getSource("uiwang-solar-shadows-src") as GeoJSONSource | undefined;
+    if (!src) return;
+    const bearingBucket = Math.round(celestial.shadowBearingDeg * 2.5); // 0.4° 단위
+    const ratioBucket = Math.round(celestial.shadowLengthRatio * 25); // 0.04 단위
+    const key =
+      celestial.castShadowOpacity <= 0.005 || celestial.shadowLengthRatio <= 0.04
+        ? "off"
+        : `${bearingBucket}:${ratioBucket}`;
+    if (!force && shadowGeomKeyRef.current === key) return;
+    shadowGeomKeyRef.current = key;
+    if (key === "off") {
+      src.setData(emptyFC());
+      return;
+    }
+    src.setData(
+      buildSolarShadowsGeoJSON(buildings, {
+        shadowBearingDeg: celestial.shadowBearingDeg,
+        lengthRatio: celestial.shadowLengthRatio,
+      }),
+    );
+  };
 
   // 클릭 핸들러가 최신 props/데이터를 읽도록 ref 로 보관
   const latestRef = useRef(props);
@@ -1445,7 +1477,10 @@ export default function Map3D(props: Map3DProps) {
           const initCelestial = resolveCelestialScene(
             initMoodId,
             latestRef.current.lightingMood === "auto",
+            new Date(),
+            latestRef.current.weatherNow,
           );
+          celestialSceneRef.current = initCelestial;
           map.setLight({
             anchor: "map",
             color: initCelestial.lightColor,
@@ -1459,6 +1494,12 @@ export default function Map3D(props: Map3DProps) {
             data: emptyFC(),
             maxzoom: 16,
             tolerance: 0.45,
+          });
+          map.addSource("uiwang-solar-shadows-src", {
+            type: "geojson",
+            data: emptyFC(),
+            maxzoom: 16,
+            tolerance: 0.55,
           });
           map.addSource("uiwang-overture-roofs-src", {
             type: "geojson",
@@ -1701,36 +1742,78 @@ export default function Map3D(props: Map3DProps) {
             beforeBuildings,
           );
 
-          // ── 의왕시 전역 Overture 3D 건축물 바닥 그림자·풋프린트·윤곽선 (3D 건물 아래 지형 패스) ──
+          // ── 의왕시 전역 Overture 3D 건축물 실시간 태양 투사 그림자(반음영·코어·접지) · 풋프린트 · 윤곽선 ──
           const initBldVis = latestRef.current.activeLayers.buildings ? "visible" : "none";
           map.addLayer(
             {
-              id: "uiwang-overture-tall-shadow",
-              type: "fill",
-              source: "uiwang-overture-buildings-src",
+              id: "uiwang-solar-shadow-penumbra",
+              type: "line",
+              source: "uiwang-solar-shadows-src",
               minzoom: 12.2,
-              filter: [">=", ["coalesce", ["get", "h"], 0], 24],
-              layout: { visibility: initBldVis },
+              layout: {
+                visibility: initBldVis,
+                "line-join": "round",
+                "line-cap": "round",
+              },
               paint: {
-                "fill-color": "#0f172a",
-                "fill-opacity": ["interpolate", ["linear"], ["zoom"], 12.2, 0, 13.6, 0.13],
-                "fill-translate": [6.8, -6.0],
-                "fill-translate-anchor": "map",
+                "line-color": initCelestial.shadowColor,
+                "line-width": initCelestial.penumbraWidth,
+                "line-blur": initCelestial.penumbraBlur,
+                "line-opacity": [
+                  "interpolate",
+                  ["linear"],
+                  ["zoom"],
+                  12.2,
+                  0,
+                  13.6,
+                  initCelestial.penumbraOpacity,
+                ],
               },
             },
             beforeBuildings,
           );
           map.addLayer(
             {
-              id: "uiwang-overture-shadow",
+              id: "uiwang-solar-shadow-fill",
               type: "fill",
-              source: "uiwang-overture-buildings-src",
-              minzoom: 12.0,
+              source: "uiwang-solar-shadows-src",
+              minzoom: 11.4,
               layout: { visibility: initBldVis },
               paint: {
-                "fill-color": "#0f172a",
-                "fill-opacity": ["interpolate", ["linear"], ["zoom"], 12.0, 0, 13.4, 0.16],
-                "fill-translate": [3.4, 3.0],
+                "fill-color": initCelestial.shadowColor,
+                "fill-antialias": false,
+                "fill-opacity": [
+                  "interpolate",
+                  ["linear"],
+                  ["zoom"],
+                  11.4,
+                  0,
+                  12.8,
+                  initCelestial.castShadowOpacity,
+                ],
+              },
+            },
+            beforeBuildings,
+          );
+          map.addLayer(
+            {
+              id: "uiwang-overture-contact-shadow",
+              type: "fill",
+              source: "uiwang-overture-buildings-src",
+              minzoom: 12.2,
+              layout: { visibility: initBldVis },
+              paint: {
+                "fill-color": initCelestial.shadowColor,
+                "fill-opacity": [
+                  "interpolate",
+                  ["linear"],
+                  ["zoom"],
+                  12.2,
+                  0,
+                  13.6,
+                  initCelestial.contactShadowOpacity,
+                ],
+                "fill-translate": initCelestial.contactShadowTranslate,
                 "fill-translate-anchor": "map",
               },
             },
@@ -1873,6 +1956,16 @@ export default function Map3D(props: Map3DProps) {
             const rSrc = map.getSource("uiwang-overture-roofs-src") as GeoJSONSource | undefined;
             bSrc?.setData(decoded.buildings);
             rSrc?.setData(decoded.roofs);
+            decodedBuildingsRef.current = decoded.buildings;
+            const curCelestial =
+              celestialSceneRef.current ??
+              resolveCelestialScene(
+                resolveLightingMood(latestRef.current.lightingMood),
+                latestRef.current.lightingMood === "auto",
+                new Date(),
+                latestRef.current.weatherNow,
+              );
+            syncSolarShadowGeometry(map, curCelestial, true);
             // 야경 — 멀리서도 보이는 건물 불빛 점
             setNightBuildingLights(map, decoded.buildings);
 
@@ -2402,8 +2495,10 @@ export default function Map3D(props: Map3DProps) {
               type: "fill",
               source: "vehicles-shadow-src",
               paint: {
-                "fill-color": "#0f172a",
-                "fill-opacity": 0.34,
+                "fill-color": initCelestial.shadowColor,
+                "fill-opacity": initCelestial.vehicleShadowOpacity,
+                "fill-translate": initCelestial.vehicleShadowTranslate,
+                "fill-translate-anchor": "map",
               },
             },
             beforeBuildings,
@@ -3896,7 +3991,13 @@ export default function Map3D(props: Map3DProps) {
     const spec = resolveQuality(p.quality);
     const resolvedMoodId = resolveLightingMood(p.lightingMood);
     const moodSpec = MOOD_SPECS[resolvedMoodId];
-    const celestial = resolveCelestialScene(resolvedMoodId, p.lightingMood === "auto");
+    const celestial = resolveCelestialScene(
+      resolvedMoodId,
+      p.lightingMood === "auto",
+      new Date(),
+      p.weatherNow,
+    );
+    celestialSceneRef.current = celestial;
 
     // 1) PixelRatio 동적 조정 (성능 최적화)
     const targetPr = Math.min(window.devicePixelRatio || 1, spec.maxPixelRatio);
@@ -3911,6 +4012,9 @@ export default function Map3D(props: Map3DProps) {
       intensity: celestial.lightIntensity,
       position: celestial.lightPosition,
     });
+    if (p.activeLayers.buildings) {
+      syncSolarShadowGeometry(map, celestial);
+    }
 
     // 2-1) 배경 지도를 모드 색으로 다시 칠한다 (모드가 바뀔 때만)
     if (appliedBaseMoodRef.current !== moodSpec.id) {
@@ -4096,42 +4200,65 @@ export default function Map3D(props: Map3DProps) {
         buildRoofColorExpr(moodSpec.id),
       );
     }
-    if (map.getLayer("uiwang-overture-shadow")) {
-      map.setLayoutProperty(
-        "uiwang-overture-shadow",
-        "visibility",
-        p.activeLayers.buildings ? "visible" : "none",
-      );
-      map.setPaintProperty("uiwang-overture-shadow", "fill-translate", celestial.shadowTranslate);
-      map.setPaintProperty("uiwang-overture-shadow", "fill-opacity", [
+    if (map.getLayer("uiwang-solar-shadow-fill")) {
+      const showCast =
+        p.activeLayers.buildings && celestial.castShadowOpacity > 0.005 && celestial.shadowLengthRatio > 0.04;
+      map.setLayoutProperty("uiwang-solar-shadow-fill", "visibility", showCast ? "visible" : "none");
+      map.setPaintProperty("uiwang-solar-shadow-fill", "fill-color", celestial.shadowColor);
+      map.setPaintProperty("uiwang-solar-shadow-fill", "fill-opacity", [
         "interpolate",
         ["linear"],
         ["zoom"],
-        12.0,
+        11.4,
         0,
-        13.4,
-        celestial.shadowOpacity,
+        12.8,
+        celestial.castShadowOpacity,
       ]);
     }
-    if (map.getLayer("uiwang-overture-tall-shadow")) {
+    if (map.getLayer("uiwang-solar-shadow-penumbra")) {
+      const showPenumbra =
+        p.activeLayers.buildings &&
+        spec.id !== "low" &&
+        celestial.penumbraOpacity > 0.005 &&
+        celestial.shadowLengthRatio > 0.04;
       map.setLayoutProperty(
-        "uiwang-overture-tall-shadow",
+        "uiwang-solar-shadow-penumbra",
         "visibility",
-        p.activeLayers.buildings && spec.id !== "low" ? "visible" : "none",
+        showPenumbra ? "visible" : "none",
       );
-      map.setPaintProperty(
-        "uiwang-overture-tall-shadow",
-        "fill-translate",
-        celestial.tallShadowTranslate,
-      );
-      map.setPaintProperty("uiwang-overture-tall-shadow", "fill-opacity", [
+      map.setPaintProperty("uiwang-solar-shadow-penumbra", "line-color", celestial.shadowColor);
+      map.setPaintProperty("uiwang-solar-shadow-penumbra", "line-width", celestial.penumbraWidth);
+      map.setPaintProperty("uiwang-solar-shadow-penumbra", "line-blur", celestial.penumbraBlur);
+      map.setPaintProperty("uiwang-solar-shadow-penumbra", "line-opacity", [
         "interpolate",
         ["linear"],
         ["zoom"],
         12.2,
         0,
         13.6,
-        celestial.tallShadowOpacity,
+        celestial.penumbraOpacity,
+      ]);
+    }
+    if (map.getLayer("uiwang-overture-contact-shadow")) {
+      map.setLayoutProperty(
+        "uiwang-overture-contact-shadow",
+        "visibility",
+        p.activeLayers.buildings ? "visible" : "none",
+      );
+      map.setPaintProperty("uiwang-overture-contact-shadow", "fill-color", celestial.shadowColor);
+      map.setPaintProperty(
+        "uiwang-overture-contact-shadow",
+        "fill-translate",
+        celestial.contactShadowTranslate,
+      );
+      map.setPaintProperty("uiwang-overture-contact-shadow", "fill-opacity", [
+        "interpolate",
+        ["linear"],
+        ["zoom"],
+        12.2,
+        0,
+        13.6,
+        celestial.contactShadowOpacity,
       ]);
     }
     if (map.getLayer("uiwang-overture-footprint")) {
@@ -4242,6 +4369,7 @@ export default function Map3D(props: Map3DProps) {
         "visibility",
         p.activeLayers.buildings ? "visible" : "none",
       );
+      map.setPaintProperty("uiwang-buildings-shadow", "fill-color", celestial.shadowColor);
       map.setPaintProperty("uiwang-buildings-shadow", "fill-translate", celestial.shadowTranslate);
       map.setPaintProperty("uiwang-buildings-shadow", "fill-opacity", [
         "interpolate",
@@ -4250,11 +4378,23 @@ export default function Map3D(props: Map3DProps) {
         12.2,
         0,
         13.6,
-        Number((celestial.shadowOpacity * 0.38).toFixed(3)),
+        Number((celestial.shadowOpacity * 0.42).toFixed(3)),
       ]);
     }
+    if (map.getLayer("vehicles-shadow")) {
+      map.setPaintProperty("vehicles-shadow", "fill-color", celestial.shadowColor);
+      map.setPaintProperty("vehicles-shadow", "fill-translate", celestial.vehicleShadowTranslate);
+      map.setPaintProperty("vehicles-shadow", "fill-opacity", celestial.vehicleShadowOpacity);
+    }
+    if (map.getLayer("aircraft-shadow")) {
+      const airShadowAlpha =
+        celestial.activeBody === "sun" && celestial.activeAltitudeDeg > 1
+          ? Number((0.46 * celestial.skyClearness).toFixed(3))
+          : 0.14;
+      map.setPaintProperty("aircraft-shadow", "icon-opacity", airShadowAlpha);
+    }
 
-    // 4) 산악 3D 지형(Terrain) & 음영(Hillshade)
+    // 4) 산악 3D 지형(Terrain) & 실시간 태양 방위·고도 결합 음영(Hillshade)
     // 과도한 과장(1.45)은 경사면 건물을 파묻으므로 0.85 로 자연스러운 산악 입체감과 건물 정합을 균형 있게 유지
     const currentTerrain = map.getTerrain();
     if (terrainOn && !currentTerrain) {
@@ -4269,9 +4409,23 @@ export default function Map3D(props: Map3DProps) {
         "visibility",
         p.activeLayers.terrain && spec.hillshade ? "visible" : "none",
       );
-      map.setPaintProperty("uiwang-hillshade", "hillshade-illumination-direction", celestial.hillshadeDirection);
-      map.setPaintProperty("uiwang-hillshade", "hillshade-highlight-color", moodSpec.hillshadeHighlight);
-      map.setPaintProperty("uiwang-hillshade", "hillshade-shadow-color", moodSpec.hillshadeShadow);
+      map.setPaintProperty("uiwang-hillshade", "hillshade-illumination-direction", [
+        celestial.hillshadeDirection,
+      ]);
+      map.setPaintProperty("uiwang-hillshade", "hillshade-illumination-altitude", [
+        celestial.hillshadeAltitude,
+      ]);
+      map.setPaintProperty(
+        "uiwang-hillshade",
+        "hillshade-exaggeration",
+        celestial.hillshadeExaggeration,
+      );
+      map.setPaintProperty("uiwang-hillshade", "hillshade-highlight-color", [
+        celestial.hillshadeHighlight,
+      ]);
+      map.setPaintProperty("uiwang-hillshade", "hillshade-shadow-color", [
+        celestial.hillshadeShadow,
+      ]);
       map.setPaintProperty("uiwang-hillshade", "hillshade-accent-color", moodSpec.hillshadeAccent);
     }
 
@@ -5171,6 +5325,9 @@ export default function Map3D(props: Map3DProps) {
 
       if (liveFlights.length > 0) {
         const pitchRatio = Math.sin((m.getPitch() * Math.PI) / 180);
+        const cel = celestialSceneRef.current;
+        const shRad = ((cel?.shadowBearingDeg ?? 315) * Math.PI) / 180;
+        const shRatio = Math.min(2.6, Math.max(0.45, (cel?.shadowLengthRatio ?? 1.4) * 0.65));
         for (const a of liveFlights) {
           const dtFlight = Math.max(0, Math.min(35, (frameWallMs - a.observedAt) / 1000));
           const speedMps = (a.speedKmh * 1000) / 3600;
@@ -5179,10 +5336,11 @@ export default function Map3D(props: Map3DProps) {
           const curLat = a.lat + (Math.cos(rad) * speedMps * dtFlight) / 111_132;
           const curLng = a.lng + (Math.sin(rad) * speedMps * dtFlight) / (111_320 * cosLat);
 
-          // 고도(altM)와 3D 기울기(pitch)에 따른 항공기-지면 그림자 시차 오프셋
-          const altNorm = Math.min(1, Math.max(0.12, a.altM / 9_000));
-          const shadowLat = curLat - 0.0022 * altNorm * (0.55 + pitchRatio);
-          const shadowLng = curLng + 0.0028 * altNorm;
+          // 실시간 태양 방위·고도와 항공기 고도(altM)에 따른 지면 투사 그림자 오프셋
+          const altNorm = Math.min(1, Math.max(0.14, a.altM / 9_000));
+          const shadowDistM = (180 + 260 * altNorm * (0.65 + pitchRatio * 0.45)) * shRatio;
+          const shadowLat = curLat + (Math.cos(shRad) * shadowDistM) / 111_132;
+          const shadowLng = curLng + (Math.sin(shRad) * shadowDistM) / (111_320 * cosLat);
 
           // 뒤쪽 비행운 항적 (~1.6km)
           const trailM = Math.min(2_200, Math.max(900, speedMps * 12));
@@ -5336,6 +5494,7 @@ export default function Map3D(props: Map3DProps) {
     activeLayers.terrain,
     airGrade,
     weatherPrecip,
+    weatherNow?.sky,
     dimOutside,
   ]);
 
