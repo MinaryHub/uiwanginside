@@ -79,6 +79,16 @@ import {
   type UiwangDevZone,
 } from "@/lib/uiwang-dev-zones";
 import {
+  UNDERPASS_COUNTS,
+  buildUnderpassAnchorsGeoJSON,
+  buildUnderpassLinesGeoJSON,
+  buildUnderpassPortals3DGeoJSON,
+  getUnderpassFloodStatus,
+  getUiwangUnderpassById,
+  isPointInRoadUnderpass,
+  type UiwangUnderpass,
+} from "@/lib/underpasses";
+import {
   DONG_METRIC_META,
   MOOD_SPECS,
   isWebGLSupported,
@@ -226,22 +236,50 @@ function andWithin(
 
 const ROAD_MAJOR = [
   "road_motorway", "road_motorway_link", "bridge_motorway", "bridge_motorway_link",
-  "tunnel_motorway", "tunnel_motorway_link", "road_trunk_primary", "bridge_trunk_primary",
-  "tunnel_trunk_primary",
+  "road_trunk_primary", "bridge_trunk_primary",
 ];
 const ROAD_MID = [
-  "road_secondary_tertiary", "bridge_secondary_tertiary", "tunnel_secondary_tertiary",
-  "road_link", "bridge_link", "tunnel_link", "aeroway_runway", "aeroway_taxiway",
+  "road_secondary_tertiary", "bridge_secondary_tertiary",
+  "road_link", "bridge_link", "aeroway_runway", "aeroway_taxiway",
 ];
 const ROAD_MINOR = [
-  "road_minor", "bridge_street", "tunnel_minor", "road_service_track", "bridge_service_track",
-  "tunnel_service_track",
+  "road_minor", "bridge_street", "road_service_track", "bridge_service_track",
 ];
-const ROAD_PATH = ["road_path_pedestrian", "bridge_path_pedestrian", "tunnel_path_pedestrian"];
+const ROAD_PATH = ["road_path_pedestrian", "bridge_path_pedestrian"];
 const RAIL = [
   "road_major_rail", "road_transit_rail", "bridge_major_rail", "bridge_transit_rail",
-  "tunnel_major_rail", "tunnel_transit_rail",
 ];
+/** 지하차도·도로 터널·보행 지하보도·지하철도 벡터 레이어 (지상 도로와 분리해 지하 음영/X-Ray 표현) */
+const TUNNEL_MAJOR = ["tunnel_motorway", "tunnel_motorway_link", "tunnel_trunk_primary"];
+const TUNNEL_MID = ["tunnel_secondary_tertiary", "tunnel_link"];
+const TUNNEL_MINOR = ["tunnel_minor", "tunnel_service_track"];
+const TUNNEL_PATH = ["tunnel_path_pedestrian"];
+const TUNNEL_RAIL = ["tunnel_major_rail", "tunnel_transit_rail"];
+
+/** 지하 투시(X-Ray) 모드 전용 지표면 팔레트 — 지표와 지상 도로를 어두운 청사진 톤으로 눌러 지하망을 선명히 부각한다 */
+const XRAY_BASE_PALETTE: BasePalette = {
+  background: "#0b1526",
+  residential: "#0e1a2e",
+  landMisc: "#0d182b",
+  wood: "#0c1b29",
+  grass: "#0d1d2c",
+  park: "#0c1c2b",
+  water: "#0a1e38",
+  waterLine: "#113358",
+  roadMajor: "#1c2d45",
+  roadMajorCasing: "#132033",
+  roadMid: "#18273c",
+  roadMidCasing: "#111c2d",
+  roadMinor: "#142134",
+  roadMinorCasing: "#0e1828",
+  path: "#132033",
+  rail: "#21324b",
+  boundary: "#264263",
+  labelText: "#7d96b3",
+  labelHalo: "#091221",
+  placeText: "#cbd5e1",
+  waterLabel: "#38bdf8",
+};
 const LAND_MISC = [
   "landuse_school", "landuse_hospital", "landuse_pitch", "landuse_track", "landuse_cemetery",
   "landcover_sand", "landcover_wetland", "landcover_ice", "aeroway_fill",
@@ -257,33 +295,77 @@ const LABELS_PLAIN = [
 ];
 
 /**
- * 배경 지도 레이어 하나의 색. 스타일 JSON 을 처음 다듬을 때와 조명 모드를
+ * 배경 지도 레이어 하나의 색. 스타일 JSON 을 처음 다듬을 때와 조명 모드·지하 투시(X-Ray)를
  * 바꿀 때 똑같이 쓴다 — 첫 화면부터 모드 색으로 떠서 노란 도로가 번쩍이지 않는다.
  */
-function basePaintFor(id: string, pal: BasePalette): Record<string, unknown> | null {
+function basePaintFor(
+  id: string,
+  pal: BasePalette,
+  xray = false,
+): Record<string, unknown> | null {
   if (id === "background") return { "background-color": pal.background };
   if (id === "landuse_residential") return { "fill-color": pal.residential };
   if (LAND_MISC.includes(id)) return { "fill-color": pal.landMisc };
-  if (id === "landcover_wood") return { "fill-color": pal.wood, "fill-opacity": 0.9 };
-  if (id === "landcover_grass") return { "fill-color": pal.grass, "fill-opacity": 0.85 };
-  if (id === "park") return { "fill-color": pal.park, "fill-opacity": 0.9 };
+  if (id === "landcover_wood") return { "fill-color": pal.wood, "fill-opacity": xray ? 0.55 : 0.9 };
+  if (id === "landcover_grass") return { "fill-color": pal.grass, "fill-opacity": xray ? 0.5 : 0.85 };
+  if (id === "park") return { "fill-color": pal.park, "fill-opacity": xray ? 0.55 : 0.9 };
   if (id === "park_outline") return { "line-color": pal.park, "line-opacity": 0 };
   if (id === "water") return { "fill-color": pal.water, "fill-outline-color": pal.water };
   if (id.startsWith("waterway_") && !id.endsWith("_label")) return { "line-color": pal.waterLine };
   if (id.endsWith("_casing")) {
     const core = id.replace(/_casing$/, "");
-    if (ROAD_MAJOR.includes(core)) return { "line-color": pal.roadMajorCasing };
-    if (ROAD_MID.includes(core)) return { "line-color": pal.roadMidCasing };
+    if (TUNNEL_MAJOR.includes(core) || TUNNEL_MID.includes(core)) {
+      return xray
+        ? { "line-color": "#083344", "line-opacity": 0.95, "line-dasharray": [2.4, 1.1] }
+        : { "line-color": "#475569", "line-opacity": 0.72, "line-dasharray": [2.2, 1.4] };
+    }
+    if (TUNNEL_MINOR.includes(core) || TUNNEL_PATH.includes(core)) {
+      return xray
+        ? { "line-color": "#064e3b", "line-opacity": 0.9, "line-dasharray": [1.8, 1.1] }
+        : { "line-color": "#64748b", "line-opacity": 0.6, "line-dasharray": [1.8, 1.3] };
+    }
+    if (ROAD_MAJOR.includes(core)) {
+      return { "line-color": pal.roadMajorCasing, "line-opacity": xray ? 0.45 : 1 };
+    }
+    if (ROAD_MID.includes(core)) {
+      return { "line-color": pal.roadMidCasing, "line-opacity": xray ? 0.38 : 1 };
+    }
     if (ROAD_MINOR.includes(core) || ROAD_PATH.includes(core)) {
-      return { "line-color": pal.roadMinorCasing };
+      return { "line-color": pal.roadMinorCasing, "line-opacity": xray ? 0.32 : 1 };
     }
     return null;
   }
-  if (ROAD_MAJOR.includes(id)) return { "line-color": pal.roadMajor };
-  if (ROAD_MID.includes(id)) return { "line-color": pal.roadMid };
-  if (ROAD_MINOR.includes(id)) return { "line-color": pal.roadMinor };
-  if (ROAD_PATH.includes(id)) return { "line-color": pal.path };
-  if (RAIL.includes(id)) return { "line-color": pal.rail };
+  // 지하차도·도로 터널·보행 지하보도·지하철도 분리 표현
+  if (TUNNEL_MAJOR.includes(id)) {
+    return xray
+      ? { "line-color": "#22d3ee", "line-opacity": 0.96 }
+      : { "line-color": "#7b8fa6", "line-opacity": 0.78 };
+  }
+  if (TUNNEL_MID.includes(id)) {
+    return xray
+      ? { "line-color": "#38bdf8", "line-opacity": 0.94 }
+      : { "line-color": "#8fa2b8", "line-opacity": 0.76 };
+  }
+  if (TUNNEL_MINOR.includes(id)) {
+    return xray
+      ? { "line-color": "#67e8f9", "line-opacity": 0.88 }
+      : { "line-color": "#94a3b8", "line-opacity": 0.72 };
+  }
+  if (TUNNEL_PATH.includes(id)) {
+    return xray
+      ? { "line-color": "#34d399", "line-opacity": 0.96, "line-dasharray": [2.0, 1.0] }
+      : { "line-color": "#4f8a7d", "line-opacity": 0.78, "line-dasharray": [1.6, 1.2] };
+  }
+  if (TUNNEL_RAIL.includes(id)) {
+    return xray
+      ? { "line-color": "#a78bfa", "line-opacity": 0.95, "line-dasharray": [2.6, 1.2] }
+      : { "line-color": "#7c8ca3", "line-opacity": 0.74, "line-dasharray": [2.2, 1.4] };
+  }
+  if (ROAD_MAJOR.includes(id)) return { "line-color": pal.roadMajor, "line-opacity": xray ? 0.42 : 1 };
+  if (ROAD_MID.includes(id)) return { "line-color": pal.roadMid, "line-opacity": xray ? 0.36 : 1 };
+  if (ROAD_MINOR.includes(id)) return { "line-color": pal.roadMinor, "line-opacity": xray ? 0.32 : 1 };
+  if (ROAD_PATH.includes(id)) return { "line-color": pal.path, "line-opacity": xray ? 0.3 : 1 };
+  if (RAIL.includes(id)) return { "line-color": pal.rail, "line-opacity": xray ? 0.45 : 1 };
   if (id.startsWith("boundary_")) return { "line-color": pal.boundary };
   if (LABELS_PLACE.includes(id)) {
     return { "text-color": pal.placeText, "text-halo-color": pal.labelHalo, "text-halo-width": 1.2 };
@@ -298,9 +380,9 @@ function basePaintFor(id: string, pal: BasePalette): Record<string, unknown> | n
 }
 
 /** 지금 지도에 배경 팔레트를 다시 칠한다 */
-function applyBasePalette(map: MlMap, pal: BasePalette) {
+function applyBasePalette(map: MlMap, pal: BasePalette, xray = false) {
   for (const layer of map.getStyle().layers) {
-    const paint = basePaintFor(layer.id, pal);
+    const paint = basePaintFor(layer.id, pal, xray);
     if (!paint) continue;
     for (const [prop, value] of Object.entries(paint)) {
       map.setPaintProperty(
@@ -583,6 +665,7 @@ const PLACE_PIN_TEXT_PAINT: SymbolLayerSpecification["paint"] = {
 
 /** 같은 대상을 다른 모양으로 그리는 레이어 — 클릭·호버는 원래 레이어처럼 다룬다 */
 const LAYER_ALIAS: Record<string, string> = {
+  "vehicles-3d-underground": "vehicles-3d",
   "vehicles-dots": "vehicles-labels",
   "places-selected": "places-points",
   "places-points-key": "places-points",
@@ -851,6 +934,7 @@ export interface Map3DProps {
   selectedFutureRailStationId?: string | null;
   selectedTrailId?: string | null;
   selectedDevZoneId?: string | null;
+  selectedUnderpassId?: string | null;
   onSelectPlace: (p: Place) => void;
   onSelectMedical?: (m: MedicalPlace) => void;
   onSelectEmergency?: (r: EmergencyRoom) => void;
@@ -868,6 +952,7 @@ export interface Map3DProps {
   onSelectFutureRailLine?: (id: FutureRailLineId) => void;
   onSelectTrail?: (trail: UiwangTrail) => void;
   onSelectDevZone?: (zone: UiwangDevZone) => void;
+  onSelectUnderpass?: (underpass: UiwangUnderpass) => void;
   onClearTrack?: () => void;
   onSelectStop: (s: BusStop) => void;
   onSelectIncident: (i: Incident) => void;
@@ -1045,12 +1130,13 @@ export default function Map3D(props: Map3DProps) {
     selectedFutureRailStationId,
     selectedTrailId,
     selectedDevZoneId,
+    selectedUnderpassId,
   } = props;
 
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MlMap | null>(null);
-  /** 배경 지도를 마지막으로 어느 모드 색으로 칠했는지 — 같은 모드면 다시 칠하지 않는다 */
-  const appliedBaseMoodRef = useRef<ResolvedMood | null>(null);
+  /** 배경 지도를 마지막으로 어느 모드·X-Ray 조합으로 칠했는지 — 같으면 다시 칠하지 않는다 */
+  const appliedBaseMoodRef = useRef<string | null>(null);
   const [mapInstance, setMapInstance] = useState<MlMap | null>(null);
   const readyRef = useRef(false);
   const ownViewRef = useRef<{ lat: number; lng: number; level: number } | null>(null);
@@ -1547,6 +1633,27 @@ export default function Map3D(props: Map3DProps) {
           map.addSource("dev-zones-anchors-src", {
             type: "geojson",
             data: buildDevZonesAnchorsGeoJSON(latestRef.current.selectedDevZoneId),
+          });
+          const initFlood = getUnderpassFloodStatus(latestRef.current.weatherNow).level;
+          const initPortals = buildUnderpassPortals3DGeoJSON(
+            latestRef.current.selectedUnderpassId,
+            Boolean(latestRef.current.activeLayers.underpasses),
+          );
+          map.addSource("underpasses-lines-src", {
+            type: "geojson",
+            data: buildUnderpassLinesGeoJSON(latestRef.current.selectedUnderpassId, initFlood),
+          });
+          map.addSource("underpasses-portals-3d-src", {
+            type: "geojson",
+            data: initPortals.structures,
+          });
+          map.addSource("underpasses-throats-src", {
+            type: "geojson",
+            data: initPortals.throats,
+          });
+          map.addSource("underpasses-anchors-src", {
+            type: "geojson",
+            data: buildUnderpassAnchorsGeoJSON(latestRef.current.selectedUnderpassId, initFlood),
           });
           map.addSource("bus-routes-src", { type: "geojson", data: emptyFC() });
           map.addSource("vehicles-shadow-src", { type: "geojson", data: emptyFC() });
@@ -2610,6 +2717,102 @@ export default function Map3D(props: Map3DProps) {
             },
             beforeBuildings,
           );
+
+          // ── 의왕 지하차도 · 도로 터널 · 보행 지하보도 입구 음영 및 X-Ray 발광 관로 ──
+          const initUnderpassVis = latestRef.current.activeLayers.underpasses ? "visible" : "none";
+          map.addLayer(
+            {
+              id: "underpasses-throats",
+              type: "fill",
+              source: "underpasses-throats-src",
+              minzoom: latestRef.current.activeLayers.underpasses ? 11.4 : 13.4,
+              paint: {
+                "fill-color": ["get", "color"],
+                "fill-opacity": latestRef.current.activeLayers.underpasses ? 0.42 : 0.34,
+              },
+            },
+            beforeBuildings,
+          );
+          map.addLayer(
+            {
+              id: "underpasses-glow",
+              type: "line",
+              source: "underpasses-lines-src",
+              layout: {
+                visibility: initUnderpassVis,
+                "line-cap": "round",
+                "line-join": "round",
+              },
+              paint: {
+                "line-color": ["get", "glowColor"],
+                "line-width": [
+                  "interpolate",
+                  ["linear"],
+                  ["zoom"],
+                  11,
+                  ["case", ["==", ["get", "selected"], 1], 14, 9.5],
+                  16,
+                  ["case", ["==", ["get", "selected"], 1], 24, 17],
+                ],
+                "line-blur": 4.5,
+                "line-opacity": ["case", ["==", ["get", "selected"], 1], 0.72, 0.4],
+              },
+            },
+            beforeBuildings,
+          );
+          map.addLayer(
+            {
+              id: "underpasses-casing",
+              type: "line",
+              source: "underpasses-lines-src",
+              layout: {
+                visibility: initUnderpassVis,
+                "line-cap": "round",
+                "line-join": "round",
+              },
+              paint: {
+                "line-color": "#082f49",
+                "line-width": [
+                  "interpolate",
+                  ["linear"],
+                  ["zoom"],
+                  11,
+                  ["case", ["==", ["get", "selected"], 1], 7.8, 5.8],
+                  16,
+                  ["case", ["==", ["get", "selected"], 1], 13.5, 10.5],
+                ],
+                "line-opacity": 0.92,
+              },
+            },
+            beforeBuildings,
+          );
+          map.addLayer(
+            {
+              id: "underpasses-line",
+              type: "line",
+              source: "underpasses-lines-src",
+              layout: {
+                visibility: initUnderpassVis,
+                "line-cap": "butt",
+                "line-join": "round",
+              },
+              paint: {
+                "line-color": ["get", "color"],
+                "line-width": [
+                  "interpolate",
+                  ["linear"],
+                  ["zoom"],
+                  11,
+                  ["case", ["==", ["get", "selected"], 1], 4.8, 3.6],
+                  16,
+                  ["case", ["==", ["get", "selected"], 1], 8.5, 6.4],
+                ],
+                "line-dasharray": [2.4, 1.0],
+                "line-opacity": 0.98,
+              },
+            },
+            beforeBuildings,
+          );
           map.addLayer(
             {
               id: "bus-routes-line",
@@ -3260,6 +3463,65 @@ export default function Map3D(props: Map3DProps) {
             },
           });
 
+          // ── 지하차도 · 도로 터널 · 보행 지하보도 3D 입·출구 포털 및 X-Ray 라벨 ──
+          map.addLayer({
+            id: "underpasses-portals-3d",
+            type: "fill-extrusion",
+            source: "underpasses-portals-3d-src",
+            minzoom: latestRef.current.activeLayers.underpasses ? 11.4 : 13.4,
+            paint: {
+              "fill-extrusion-color": ["get", "color"],
+              "fill-extrusion-base": ["get", "base"],
+              "fill-extrusion-height": ["get", "height"],
+              "fill-extrusion-vertical-gradient": true,
+              "fill-extrusion-opacity": latestRef.current.activeLayers.underpasses ? 0.96 : 0.9,
+            },
+          });
+          map.addLayer({
+            id: "underpasses-anchors-halo",
+            type: "circle",
+            source: "underpasses-anchors-src",
+            layout: { visibility: initUnderpassVis },
+            paint: {
+              "circle-color": ["get", "color"],
+              "circle-radius": ["case", ["==", ["get", "selected"], 1], 19, 13],
+              "circle-blur": 0.65,
+              "circle-opacity": ["case", ["==", ["get", "selected"], 1], 0.56, 0.3],
+            },
+          });
+          map.addLayer({
+            id: "underpasses-anchors-dots",
+            type: "circle",
+            source: "underpasses-anchors-src",
+            layout: { visibility: initUnderpassVis },
+            paint: {
+              "circle-color": ["get", "color"],
+              "circle-radius": ["case", ["==", ["get", "selected"], 1], 8.2, 6.2],
+              "circle-stroke-width": 2.4,
+              "circle-stroke-color": "#082f49",
+            },
+          });
+          map.addLayer({
+            id: "underpasses-anchors-labels",
+            type: "symbol",
+            source: "underpasses-anchors-src",
+            layout: {
+              visibility: initUnderpassVis,
+              "text-field": ["get", "name"],
+              "text-size": ["case", ["==", ["get", "selected"], 1], 12.6, 11.2],
+              "text-offset": [0, 1.2],
+              "text-anchor": "top",
+              "text-font": ["Noto Sans Regular"],
+              "text-allow-overlap": false,
+              "text-padding": 3,
+            },
+            paint: {
+              "text-color": "#ecfeff",
+              "text-halo-color": "rgba(8, 20, 38, 0.96)",
+              "text-halo-width": 2.4,
+            },
+          });
+
           // ── 공공데이터 3D 입체 기둥·비콘 (충전 타워 · 의료 비콘 · 도서관/쉼터 타워) ──
           map.addLayer({
             id: "data-pillars-3d",
@@ -3295,17 +3557,31 @@ export default function Map3D(props: Map3DProps) {
             },
           });
 
-          // ── 실시간 3D 입체 버스 · 6량 편성 1호선 전동차 ──
+          // ── 실시간 3D 입체 버스 · 6량 편성 1호선 전동차 (지상 / 지하 터널 통과 분리) ──
           map.addLayer({
             id: "vehicles-3d",
             type: "fill-extrusion",
             source: "vehicles-3d-src",
+            filter: ["!=", ["get", "underground"], 1],
             paint: {
               "fill-extrusion-color": ["get", "color"],
               "fill-extrusion-base": ["get", "base"],
               "fill-extrusion-height": ["get", "height"],
               "fill-extrusion-vertical-gradient": true,
               "fill-extrusion-opacity": 0.98,
+            },
+          });
+          map.addLayer({
+            id: "vehicles-3d-underground",
+            type: "fill-extrusion",
+            source: "vehicles-3d-src",
+            filter: ["==", ["get", "underground"], 1],
+            paint: {
+              "fill-extrusion-color": ["get", "color"],
+              "fill-extrusion-base": ["get", "base"],
+              "fill-extrusion-height": ["get", "height"],
+              "fill-extrusion-vertical-gradient": true,
+              "fill-extrusion-opacity": latestRef.current.activeLayers.underpasses ? 0.84 : 0.42,
             },
           });
           // 줌아웃하면 3D 버스는 몇 픽셀로 줄어 보이지 않는다 — 그 구간은 색 점으로 대신 보인다
@@ -3427,6 +3703,7 @@ export default function Map3D(props: Map3DProps) {
             "medical-open-points",
             "medical-open-labels",
             "vehicles-3d",
+            "vehicles-3d-underground",
             "vehicles-dots",
             "vehicles-labels",
             "line1-stations-dots",
@@ -3435,6 +3712,8 @@ export default function Map3D(props: Map3DProps) {
             "future-rail-stations-labels",
             "dev-zones-anchors-dots",
             "dev-zones-anchors-labels",
+            "underpasses-anchors-dots",
+            "underpasses-anchors-labels",
             "trails-anchors-dots",
             "trails-anchors-labels",
             "incidents-points",
@@ -3444,6 +3723,7 @@ export default function Map3D(props: Map3DProps) {
             "stops-points",
             "stops-labels",
             "data-pillars-3d",
+            "underpasses-portals-3d",
             "ev-points",
             "ev-clusters",
             "shelters-points",
@@ -3452,6 +3732,7 @@ export default function Map3D(props: Map3DProps) {
             "currency-clusters",
             "factories-points",
             "factories-clusters",
+            "underpasses-line",
             "future-rail-line",
             "trails-line",
             "dev-zones-fill",
@@ -3761,6 +4042,22 @@ export default function Map3D(props: Map3DProps) {
                   : "클릭해 개발 상세 보기",
                 accent: typeof propsObj.color === "string" ? propsObj.color : "#ec4899",
               });
+            } else if (
+              lid === "underpasses-anchors-dots" ||
+              lid === "underpasses-anchors-labels" ||
+              lid === "underpasses-portals-3d" ||
+              lid === "underpasses-line"
+            ) {
+              const u = getUiwangUnderpassById(String(propsObj.id ?? ""));
+              setHoverTip({
+                x,
+                y,
+                title: u ? u.name : String(propsObj.name ?? "의왕 지하도·터널"),
+                subtitle: u
+                  ? `${u.kindLabel} · 연장 ${u.lengthM}m · 높이제한 ${u.clearanceM.toFixed(1)}m · 클릭해 상세/CCTV 보기`
+                  : "클릭해 지하도 상세 보기",
+                accent: u ? u.color : "#06b6d4",
+              });
             } else if (lid === "incidents-points" || lid === "incidents-labels") {
               setHoverTip({
                 x,
@@ -3888,6 +4185,16 @@ export default function Map3D(props: Map3DProps) {
             ) {
               const zone = getUiwangDevZoneById(String(propsObj.id ?? ""));
               if (zone) p.onSelectDevZone?.(zone);
+              return;
+            }
+            if (
+              lid === "underpasses-anchors-dots" ||
+              lid === "underpasses-anchors-labels" ||
+              lid === "underpasses-portals-3d" ||
+              lid === "underpasses-line"
+            ) {
+              const underpass = getUiwangUnderpassById(String(propsObj.id ?? ""));
+              if (underpass) p.onSelectUnderpass?.(underpass);
               return;
             }
             if (lid === "data-pillars-3d") {
@@ -4155,16 +4462,19 @@ export default function Map3D(props: Map3DProps) {
       syncSolarShadowGeometry(map, celestial);
     }
 
-    // 2-1) 배경 지도를 모드 색으로 다시 칠한다 (모드가 바뀔 때만)
-    if (appliedBaseMoodRef.current !== moodSpec.id) {
-      applyBasePalette(map, moodSpec.base);
-      appliedBaseMoodRef.current = moodSpec.id;
+    const xray = Boolean(p.activeLayers.underpasses);
+
+    // 2-1) 배경 지도를 모드·X-Ray 조합 색으로 다시 칠한다 (조합이 바뀔 때만)
+    const baseMoodKey = `${moodSpec.id}:${xray ? "xray" : "std"}`;
+    if (appliedBaseMoodRef.current !== baseMoodKey) {
+      applyBasePalette(map, xray ? XRAY_BASE_PALETTE : moodSpec.base, xray);
+      appliedBaseMoodRef.current = baseMoodKey;
     }
 
     const terrainOn = p.activeLayers.terrain && spec.terrain;
     const terrainLiftM = terrainOn ? 3.5 : 0;
 
-    // 3) 3D 건물 가시성 · 줌 임계값 · 조명별 건축 팔레트
+    // 3) 3D 건물 가시성 · 줌 임계값 · 조명별 건축 팔레트 (X-Ray 모드에서는 반투명 유리 실루엣으로 전환)
     // MapLibre 는 건물 중심점(centroid) 고도 하나를 기준으로 지붕 높이를 계산한다.
     // 경사면 넓은 건물(시청·도서관·학교 등)이 오르막 지형에 파묻히지 않도록
     // 3D 지형 활성 시 지붕 여유고(+3.5m)를 두고 바닥 base=0 으로 -10m 스커트를 유지한다.
@@ -4220,11 +4530,15 @@ export default function Map3D(props: Map3DProps) {
         70,
         c4,
       ];
-      map.setPaintProperty("uiwang-buildings-3d", "fill-extrusion-color", colorExpr);
+      map.setPaintProperty(
+        "uiwang-buildings-3d",
+        "fill-extrusion-color",
+        xray ? "#24364e" : colorExpr,
+      );
       map.setPaintProperty(
         "uiwang-buildings-3d",
         "fill-extrusion-opacity",
-        moodSpec.outsideBuildingOpacity,
+        xray ? 0.08 : moodSpec.outsideBuildingOpacity,
       );
     }
     if (map.getLayer("uiwang-overture-buildings-3d")) {
@@ -4265,14 +4579,12 @@ export default function Map3D(props: Map3DProps) {
       map.setPaintProperty(
         "uiwang-overture-buildings-3d",
         "fill-extrusion-color",
-        buildArchitecturalColorExpr(moodSpec.id),
+        xray ? "#385478" : buildArchitecturalColorExpr(moodSpec.id),
       );
-      // 벽 무늬 (무늬가 있으면 색 대신 무늬로 칠한다)
-      //   야경    창문 불빛
-      //   낮·노을 용도별 외벽 (절전 화질에서는 단색 모형 그대로)
-      const nightWindows = moodSpec.id === "night";
+      // 벽 무늬 (무늬가 있으면 색 대신 무늬로 칠한다 — X-Ray 모드에서는 유리 실루엣을 위해 끈다)
+      const nightWindows = !xray && moodSpec.id === "night";
       const facades =
-        (moodSpec.id === "day" || moodSpec.id === "sunset") && spec.id !== "low";
+        !xray && (moodSpec.id === "day" || moodSpec.id === "sunset") && spec.id !== "low";
       const wallPattern = nightWindows || facades;
       map.setPaintProperty(
         "uiwang-overture-buildings-3d",
@@ -4283,7 +4595,7 @@ export default function Map3D(props: Map3DProps) {
         map.setLayoutProperty(
           "uiwang-overture-roof-cap",
           "visibility",
-          wallPattern && p.activeLayers.buildings ? "visible" : "none",
+          !xray && wallPattern && p.activeLayers.buildings ? "visible" : "none",
         );
         // 옥상은 무늬 없이 — 낮에는 지금까지의 건물 색(흰 모형)이 위에서 보인다
         map.setPaintProperty(
@@ -4305,15 +4617,15 @@ export default function Map3D(props: Map3DProps) {
         map.setPaintProperty("uiwang-overture-roof-cap", "fill-extrusion-height", grow(["+", ovHeight, 0.15]));
         map.setPaintProperty("uiwang-overture-roof-cap", "fill-extrusion-base", grow(["-", ovHeight, 0.6]));
       }
-      // 트윈은 살짝 비치는 유리 매스로
+      // X-Ray는 반투명 투시 유리 매스, 트윈은 살짝 비치는 유리 매스
       map.setPaintProperty(
         "uiwang-overture-buildings-3d",
         "fill-extrusion-opacity",
-        moodSpec.twin ? 0.93 : 1,
+        xray ? 0.18 : moodSpec.twin ? 0.93 : 1,
       );
     }
     if (map.getLayer("uiwang-overture-roofs-3d")) {
-      const showRoofs = p.activeLayers.buildings && spec.id !== "low";
+      const showRoofs = !xray && p.activeLayers.buildings && spec.id !== "low";
       map.setLayoutProperty(
         "uiwang-overture-roofs-3d",
         "visibility",
@@ -4341,7 +4653,10 @@ export default function Map3D(props: Map3DProps) {
     }
     if (map.getLayer("uiwang-solar-shadow-fill")) {
       const showCast =
-        p.activeLayers.buildings && celestial.castShadowOpacity > 0.005 && celestial.shadowLengthRatio > 0.04;
+        !xray &&
+        p.activeLayers.buildings &&
+        celestial.castShadowOpacity > 0.005 &&
+        celestial.shadowLengthRatio > 0.04;
       map.setLayoutProperty("uiwang-solar-shadow-fill", "visibility", showCast ? "visible" : "none");
       map.setPaintProperty("uiwang-solar-shadow-fill", "fill-color", celestial.shadowColor);
       map.setPaintProperty("uiwang-solar-shadow-fill", "fill-opacity", [
@@ -4356,6 +4671,7 @@ export default function Map3D(props: Map3DProps) {
     }
     if (map.getLayer("uiwang-solar-shadow-penumbra")) {
       const showPenumbra =
+        !xray &&
         p.activeLayers.buildings &&
         spec.id !== "low" &&
         celestial.penumbraOpacity > 0.005 &&
@@ -4382,7 +4698,7 @@ export default function Map3D(props: Map3DProps) {
       map.setLayoutProperty(
         "uiwang-overture-contact-shadow",
         "visibility",
-        p.activeLayers.buildings ? "visible" : "none",
+        !xray && p.activeLayers.buildings ? "visible" : "none",
       );
       map.setPaintProperty("uiwang-overture-contact-shadow", "fill-color", celestial.shadowColor);
       map.setPaintProperty(
@@ -4406,7 +4722,11 @@ export default function Map3D(props: Map3DProps) {
         "visibility",
         p.activeLayers.buildings ? "visible" : "none",
       );
-      map.setPaintProperty("uiwang-overture-footprint", "fill-color", moodSpec.footprintFill);
+      map.setPaintProperty(
+        "uiwang-overture-footprint",
+        "fill-color",
+        xray ? "#102138" : moodSpec.footprintFill,
+      );
     }
     if (map.getLayer("uiwang-overture-outline")) {
       map.setLayoutProperty(
@@ -4414,11 +4734,15 @@ export default function Map3D(props: Map3DProps) {
         "visibility",
         p.activeLayers.buildings && spec.id !== "low" ? "visible" : "none",
       );
-      map.setPaintProperty("uiwang-overture-outline", "line-color", moodSpec.footprintOutline);
+      map.setPaintProperty(
+        "uiwang-overture-outline",
+        "line-color",
+        xray ? "rgba(56, 189, 248, 0.34)" : moodSpec.footprintOutline,
+      );
       map.setPaintProperty(
         "uiwang-overture-outline",
         "line-width",
-        moodSpec.twin
+        xray || moodSpec.twin
           ? ["interpolate", ["linear"], ["zoom"], 13.4, 0.9, 16.5, 1.8]
           : ["interpolate", ["linear"], ["zoom"], 13.4, 0.6, 16.5, 1.3],
       );
@@ -4427,17 +4751,17 @@ export default function Map3D(props: Map3DProps) {
       map.setLayoutProperty(
         "uiwang-twin-edge-glow",
         "visibility",
-        moodSpec.twin && p.activeLayers.buildings && spec.id !== "low" ? "visible" : "none",
+        !xray && moodSpec.twin && p.activeLayers.buildings && spec.id !== "low" ? "visible" : "none",
       );
     }
     if (map.getLayer("traffic-flow")) {
-      map.setLayoutProperty("traffic-flow", "visibility", moodSpec.twin ? "visible" : "none");
+      map.setLayoutProperty("traffic-flow", "visibility", !xray && moodSpec.twin ? "visible" : "none");
     }
     setNightLightsVisible(
       map,
-      moodSpec.id === "night" ? "night" : moodSpec.id === "sunset" ? "dusk" : "off",
+      xray ? "off" : moodSpec.id === "night" ? "night" : moodSpec.id === "sunset" ? "dusk" : "off",
     );
-    const showTrees = p.activeLayers.buildings && spec.id !== "low";
+    const showTrees = !xray && p.activeLayers.buildings && spec.id !== "low";
     if (map.getLayer("uiwang-urban-trees-3d")) {
       map.setLayoutProperty("uiwang-urban-trees-3d", "visibility", showTrees ? "visible" : "none");
       map.setPaintProperty(
@@ -4473,11 +4797,22 @@ export default function Map3D(props: Map3DProps) {
         Number((celestial.castShadowOpacity * 0.72).toFixed(3)),
       ]);
     }
+    if (map.getLayer("underpasses-portals-3d")) {
+      map.setLayerZoomRange("underpasses-portals-3d", xray ? 11.4 : 13.4, 24);
+      map.setPaintProperty("underpasses-portals-3d", "fill-extrusion-opacity", xray ? 0.96 : 0.9);
+    }
+    if (map.getLayer("underpasses-throats")) {
+      map.setLayerZoomRange("underpasses-throats", xray ? 11.4 : 13.4, 24);
+      map.setPaintProperty("underpasses-throats", "fill-opacity", xray ? 0.42 : 0.34);
+    }
+    if (map.getLayer("vehicles-3d-underground")) {
+      map.setPaintProperty("vehicles-3d-underground", "fill-extrusion-opacity", xray ? 0.85 : 0.42);
+    }
     if (map.getLayer("uiwang-water-shoreline")) {
       map.setPaintProperty(
         "uiwang-water-shoreline",
         "line-color",
-        moodSpec.id === "night" || moodSpec.id === "twin"
+        xray || moodSpec.id === "night" || moodSpec.id === "twin"
           ? "rgba(56, 189, 248, 0.34)"
           : moodSpec.id === "sunset"
             ? "rgba(255, 224, 184, 0.52)"
@@ -4488,19 +4823,21 @@ export default function Map3D(props: Map3DProps) {
       map.setPaintProperty(
         "uiwang-highway-divider",
         "line-color",
-        moodSpec.id === "night" || moodSpec.id === "twin"
-          ? "rgba(203, 213, 225, 0.22)"
-          : "rgba(255, 255, 255, 0.68)",
+        xray
+          ? "rgba(148, 163, 184, 0.14)"
+          : moodSpec.id === "night" || moodSpec.id === "twin"
+            ? "rgba(203, 213, 225, 0.22)"
+            : "rgba(255, 255, 255, 0.68)",
       );
     }
     if (map.getLayer("twin-road-flow")) {
-      map.setLayoutProperty("twin-road-flow", "visibility", moodSpec.twin ? "visible" : "none");
+      map.setLayoutProperty("twin-road-flow", "visibility", !xray && moodSpec.twin ? "visible" : "none");
     }
     if (map.getLayer("gits-traffic-layer")) {
-      map.setPaintProperty("gits-traffic-layer", "raster-opacity", moodSpec.twin ? 0.6 : 0.9);
+      map.setPaintProperty("gits-traffic-layer", "raster-opacity", xray || moodSpec.twin ? 0.6 : 0.9);
     }
     if (map.getLayer("traffic-casing")) {
-      map.setLayoutProperty("traffic-casing", "visibility", moodSpec.twin ? "none" : "visible");
+      map.setLayoutProperty("traffic-casing", "visibility", xray || moodSpec.twin ? "none" : "visible");
     }
     if (map.getLayer("traffic-line")) {
       const k = moodSpec.twin ? 0.55 : 1;
@@ -4557,15 +4894,15 @@ export default function Map3D(props: Map3DProps) {
       );
     }
     if (map.getLayer("building")) {
-      map.setPaintProperty("building", "fill-color", moodSpec.outsideFootprintFill);
-      map.setPaintProperty("building", "fill-opacity", 0.42);
+      map.setPaintProperty("building", "fill-color", xray ? "#102036" : moodSpec.outsideFootprintFill);
+      map.setPaintProperty("building", "fill-opacity", xray ? 0.22 : 0.42);
       map.setPaintProperty("building", "fill-outline-color", moodSpec.outsideFootprintOutline);
     }
     if (map.getLayer("uiwang-buildings-shadow")) {
       map.setLayoutProperty(
         "uiwang-buildings-shadow",
         "visibility",
-        p.activeLayers.buildings ? "visible" : "none",
+        !xray && p.activeLayers.buildings ? "visible" : "none",
       );
       map.setPaintProperty("uiwang-buildings-shadow", "fill-color", celestial.shadowColor);
       map.setPaintProperty("uiwang-buildings-shadow", "fill-translate", celestial.shadowTranslate);
@@ -4582,14 +4919,18 @@ export default function Map3D(props: Map3DProps) {
     if (map.getLayer("vehicles-shadow")) {
       map.setPaintProperty("vehicles-shadow", "fill-color", celestial.shadowColor);
       map.setPaintProperty("vehicles-shadow", "fill-translate", celestial.vehicleShadowTranslate);
-      map.setPaintProperty("vehicles-shadow", "fill-opacity", celestial.vehicleShadowOpacity);
+      map.setPaintProperty(
+        "vehicles-shadow",
+        "fill-opacity",
+        xray ? 0.08 : celestial.vehicleShadowOpacity,
+      );
     }
     if (map.getLayer("aircraft-shadow")) {
       const airShadowAlpha =
         celestial.activeBody === "sun" && celestial.activeAltitudeDeg > 1
           ? Number((0.46 * celestial.skyClearness).toFixed(3))
           : 0.14;
-      map.setPaintProperty("aircraft-shadow", "icon-opacity", airShadowAlpha);
+      map.setPaintProperty("aircraft-shadow", "icon-opacity", xray ? 0.08 : airShadowAlpha);
     }
 
     // 4) 산악 3D 지형(Terrain) & 실시간 태양 방위·고도 결합 음영(Hillshade)
@@ -4616,31 +4957,46 @@ export default function Map3D(props: Map3DProps) {
       map.setPaintProperty(
         "uiwang-hillshade",
         "hillshade-exaggeration",
-        celestial.hillshadeExaggeration,
+        xray ? 0.22 : celestial.hillshadeExaggeration,
       );
       map.setPaintProperty("uiwang-hillshade", "hillshade-highlight-color", [
-        celestial.hillshadeHighlight,
+        xray ? "#1e3a5f" : celestial.hillshadeHighlight,
       ]);
       map.setPaintProperty("uiwang-hillshade", "hillshade-shadow-color", [
-        celestial.hillshadeShadow,
+        xray ? "#060e1c" : celestial.hillshadeShadow,
       ]);
-      map.setPaintProperty("uiwang-hillshade", "hillshade-accent-color", moodSpec.hillshadeAccent);
+      map.setPaintProperty(
+        "uiwang-hillshade",
+        "hillshade-accent-color",
+        xray ? "#0f2947" : moodSpec.hillshadeAccent,
+      );
     }
 
     // 5) 실시간 태양 고도·날씨·미세먼지를 연속 보간한 대기 원근감 & 스카이 톤
     try {
       if (spec.sky) {
-        const isDayLike = moodSpec.id === "day" || moodSpec.id === "sunset";
-        const badAir = isDayLike && (p.airGrade === "나쁨" || p.airGrade === "매우나쁨");
-        const rainy = isDayLike && !!p.weatherPrecip && p.weatherPrecip !== "없음";
-        map.setSky({
-          "sky-color": rainy ? "#8fa1b3" : badAir ? "#c9b89c" : celestial.skyColor,
-          "horizon-color": rainy ? "#cfd8e3" : badAir ? "#e8d6b9" : celestial.horizonColor,
-          "fog-color": rainy ? "#d8e0e8" : badAir ? "#ede0cb" : celestial.fogColor,
-          "sky-horizon-blend": moodSpec.twin ? 0.5 : 0.62,
-          "horizon-fog-blend": 0.72,
-          "fog-ground-blend": moodSpec.fogGroundBlend,
-        });
+        if (xray) {
+          map.setSky({
+            "sky-color": "#060f1e",
+            "horizon-color": "#112847",
+            "fog-color": "#0b1a30",
+            "sky-horizon-blend": 0.45,
+            "horizon-fog-blend": 0.65,
+            "fog-ground-blend": 0.52,
+          });
+        } else {
+          const isDayLike = moodSpec.id === "day" || moodSpec.id === "sunset";
+          const badAir = isDayLike && (p.airGrade === "나쁨" || p.airGrade === "매우나쁨");
+          const rainy = isDayLike && !!p.weatherPrecip && p.weatherPrecip !== "없음";
+          map.setSky({
+            "sky-color": rainy ? "#8fa1b3" : badAir ? "#c9b89c" : celestial.skyColor,
+            "horizon-color": rainy ? "#cfd8e3" : badAir ? "#e8d6b9" : celestial.horizonColor,
+            "fog-color": rainy ? "#d8e0e8" : badAir ? "#ede0cb" : celestial.fogColor,
+            "sky-horizon-blend": moodSpec.twin ? 0.5 : 0.62,
+            "horizon-fog-blend": 0.72,
+            "fog-ground-blend": moodSpec.fogGroundBlend,
+          });
+        }
       } else {
         map.setSky({ "atmosphere-blend": 0 });
       }
@@ -5480,6 +5836,7 @@ export default function Map3D(props: Map3DProps) {
               crowded: item.crowded,
               lowPlate: item.lowPlate,
               nodeName: item.nodeName,
+              underground: isPointInRoadUnderpass(item.shown[0], item.shown[1]),
             },
             zoomScale,
             compactFleet,
@@ -5680,7 +6037,7 @@ export default function Map3D(props: Map3DProps) {
     }
   };
 
-  // 품질·조명·환경·레이어 가시성 변경 반영
+  // 품질·조명·환경·레이어 가시성·지하 투시(X-Ray) 변경 반영
   useEffect(() => {
     if (!mapReady) return;
     applyQualityAndEnv();
@@ -5690,6 +6047,7 @@ export default function Map3D(props: Map3DProps) {
     lightingMood,
     activeLayers.buildings,
     activeLayers.terrain,
+    activeLayers.underpasses,
     airGrade,
     weatherPrecip,
     weatherNow?.sky,
@@ -5721,11 +6079,13 @@ export default function Map3D(props: Map3DProps) {
     return () => window.clearInterval(timer);
   }, [mapReady, lightingMood, activeLayers.traffic]);
 
-  // 미래 철도망(GTX-C·인동선·월판선) 및 4대 산·2대 호수 등산·산책로 가시성·선택 강조·야간 라벨 대비 동기화
+  // 미래 철도망(GTX-C·인동선·월판선) · 지하 투시(X-Ray) · 개발지구 · 등산/산책로 가시성 및 선택 강조 동기화
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapReady) return;
-    const railVis = activeLayers.futureRail ? "visible" : "none";
+    // 지하 투시(X-Ray) 모드에서는 대심도 미래철도망(GTX-C·인동선·월판선)도 함께 투시한다
+    const railVis =
+      activeLayers.futureRail || activeLayers.underpasses ? "visible" : "none";
     for (const lid of [
       "future-rail-glow",
       "future-rail-casing",
@@ -5760,6 +6120,36 @@ export default function Map3D(props: Map3DProps) {
       if (map.getLayer(lid)) map.setLayoutProperty(lid, "visibility", devZonesVis);
     }
 
+    const underpassesVis = activeLayers.underpasses ? "visible" : "none";
+    for (const lid of [
+      "underpasses-glow",
+      "underpasses-casing",
+      "underpasses-line",
+      "underpasses-anchors-halo",
+      "underpasses-anchors-dots",
+      "underpasses-anchors-labels",
+    ]) {
+      if (map.getLayer(lid)) map.setLayoutProperty(lid, "visibility", underpassesVis);
+    }
+
+    const floodLevel = getUnderpassFloodStatus(weatherNow).level;
+    const portals = buildUnderpassPortals3DGeoJSON(
+      selectedUnderpassId,
+      Boolean(activeLayers.underpasses),
+    );
+    (map.getSource("underpasses-lines-src") as GeoJSONSource | undefined)?.setData(
+      buildUnderpassLinesGeoJSON(selectedUnderpassId, floodLevel),
+    );
+    (map.getSource("underpasses-portals-3d-src") as GeoJSONSource | undefined)?.setData(
+      portals.structures,
+    );
+    (map.getSource("underpasses-throats-src") as GeoJSONSource | undefined)?.setData(
+      portals.throats,
+    );
+    (map.getSource("underpasses-anchors-src") as GeoJSONSource | undefined)?.setData(
+      buildUnderpassAnchorsGeoJSON(selectedUnderpassId, floodLevel),
+    );
+
     (map.getSource("future-rail-lines-src") as GeoJSONSource | undefined)?.setData(
       buildFutureRailLinesGeoJSON(selectedFutureRailLineId),
     );
@@ -5780,7 +6170,8 @@ export default function Map3D(props: Map3DProps) {
     );
 
     const resolvedMood = resolveLightingMood(lightingMood);
-    const isDark = resolvedMood === "night" || resolvedMood === "twin";
+    const isDark =
+      activeLayers.underpasses || resolvedMood === "night" || resolvedMood === "twin";
     const halo = isDark ? "rgba(15, 23, 42, 0.94)" : "rgba(255, 255, 255, 0.96)";
     if (map.getLayer("future-rail-stations-labels")) {
       map.setPaintProperty(
@@ -5807,10 +6198,13 @@ export default function Map3D(props: Map3DProps) {
     activeLayers.futureRail,
     activeLayers.trails,
     activeLayers.devZones,
+    activeLayers.underpasses,
     selectedFutureRailLineId,
     selectedFutureRailStationId,
     selectedTrailId,
     selectedDevZoneId,
+    selectedUnderpassId,
+    weatherNow,
     lightingMood,
   ]);
 
@@ -6143,6 +6537,8 @@ export default function Map3D(props: Map3DProps) {
     return () => clearTimeout(t);
   }, [sheetOpen]);
 
+  const xrayFlood = activeLayers.underpasses ? getUnderpassFloodStatus(weatherNow) : null;
+
   return (
     <div className="relative h-full w-full">
       <div
@@ -6152,15 +6548,55 @@ export default function Map3D(props: Map3DProps) {
       />
       <UiwangWeatherOverlay
         map={mapInstance}
-        enabled={activeLayers.weatherFx}
+        enabled={activeLayers.weatherFx && !activeLayers.underpasses}
         weather={weatherNow ?? null}
         resolvedMood={
-          // 날씨 연출은 트윈을 밤과 같이 그린다
-          resolveLightingMood(lightingMood) === "twin" ? "night" : resolveLightingMood(lightingMood)
+          // 날씨 연출은 트윈·X-Ray를 밤과 같이 그린다
+          activeLayers.underpasses || resolveLightingMood(lightingMood) === "twin"
+            ? "night"
+            : resolveLightingMood(lightingMood)
         }
         lightingMood={lightingMood}
         sheetOpen={sheetOpen}
       />
+      {activeLayers.underpasses && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="pointer-events-none absolute inset-x-0 top-[calc(140px+env(safe-area-inset-top,0px))] z-20 flex justify-center px-3 sm:top-[106px]"
+        >
+          <div className="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 rounded-full border border-cyan-400/35 bg-slate-950/82 px-3.5 py-1.5 text-[11px] font-bold text-cyan-50 shadow-lg backdrop-blur-md">
+            <span className="inline-flex items-center gap-1.5 font-extrabold text-cyan-300">
+              <span className="h-2 w-2 animate-pulse rounded-full bg-cyan-400" aria-hidden />
+              지하 투시 X-Ray
+            </span>
+            <span className="text-slate-400" aria-hidden>
+              |
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="h-2 w-2 rounded-full bg-cyan-400" aria-hidden />
+              지하차도 {UNDERPASS_COUNTS.underpass}
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="h-2 w-2 rounded-full bg-sky-400" aria-hidden />
+              터널 {UNDERPASS_COUNTS.tunnel}
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="h-2 w-2 rounded-full bg-emerald-400" aria-hidden />
+              지하보도 {UNDERPASS_COUNTS.pedestrian}
+            </span>
+            <span className="hidden items-center gap-1 sm:inline-flex">
+              <span className="h-2 w-2 rounded-full bg-violet-400" aria-hidden />
+              대심도 철도 3
+            </span>
+            {xrayFlood && xrayFlood.level !== "normal" && (
+              <span className="rounded-full bg-amber-500/25 px-2 py-0.5 text-[10.5px] font-extrabold text-amber-300">
+                🌧 {xrayFlood.label}
+              </span>
+            )}
+          </div>
+        </div>
+      )}
       {hoverTip && (
         <div
           aria-hidden

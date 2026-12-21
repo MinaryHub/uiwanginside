@@ -209,6 +209,16 @@ export const DATASET_GROUPS: DatasetGroup[] = [
         mode: "transit",
         kind: "snapshot",
       },
+      {
+        id: "underpasses-xray",
+        name: "의왕 지하차도 · 도로 터널 · 보행 지하보도 (지하 투시 X-Ray)",
+        provider: "OpenFreeMap/OSM · 경기도교통정보센터(GITS) · 기상청",
+        link: "https://gits.gg.go.kr",
+        refresh: "실시간 CCTV·기상 연계",
+        shows: "지하차도 5 · 도로 터널 7 · 보행 지하보도 3의 3D 입·출구, 통과높이 제한, 우천 시 침수 주의 및 터널 CCTV 연계",
+        mode: "transit",
+        kind: "live",
+      },
     ],
   },
   {

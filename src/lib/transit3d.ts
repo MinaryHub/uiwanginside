@@ -227,6 +227,8 @@ export interface Bus3DInput {
   crowded?: number | null;
   lowPlate?: boolean;
   nodeName?: string;
+  /** 지하차도·터널 구간 주행 여부 (반투명 지하 통과 연출용) */
+  underground?: boolean;
 }
 
 export interface Vehicle3DBatch {
@@ -260,17 +262,20 @@ export function appendBus3D(
     nodeName: b.nodeName ?? "",
     heading: headingRounded,
     key: b.key,
+    underground: b.underground ? 1 : 0,
   };
 
-  // 1) 노면 그림자
-  batch.shadows.push({
-    type: "Feature",
-    properties: meta,
-    geometry: {
-      type: "Polygon",
-      coordinates: [orientedBoxRing(b.lat, b.lng, b.heading, L * 1.08, W * 1.18, -0.5 * s, 0.7 * s)],
-    },
-  });
+  // 1) 노면 그림자 (지하차도·터널 통과 중에는 지면 그림자를 생략한다)
+  if (!b.underground) {
+    batch.shadows.push({
+      type: "Feature",
+      properties: meta,
+      geometry: {
+        type: "Polygon",
+        coordinates: [orientedBoxRing(b.lat, b.lng, b.heading, L * 1.08, W * 1.18, -0.5 * s, 0.7 * s)],
+      },
+    });
+  }
 
   // 2) 하부 휠베이스/범퍼 스커트 (근접 줌 또는 추적 모드)
   if (!compact) {
