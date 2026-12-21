@@ -413,6 +413,7 @@ export type MapFilterId =
   | "transit"
   | "futureRail"
   | "devZones"
+  | "underpasses"
   | "trails"
   | "traffic"
   | "cctv"
@@ -435,6 +436,7 @@ export const MAP_FILTERS: MapFilterMeta[] = [
   { id: "transit", label: "대중교통", color: "#0284c7" },
   { id: "futureRail", label: "미래철도", color: "#8b5cf6" },
   { id: "devZones", label: "지역개발", color: "#ec4899" },
+  { id: "underpasses", label: "지하 투시", color: "#06b6d4" },
   { id: "trails", label: "등산·산책", color: "#16a34a" },
   { id: "traffic", label: "교통상황", color: "#d97706" },
   { id: "cctv", label: "CCTV", color: "#0891b2" },
@@ -467,6 +469,7 @@ export type PublicLayerId =
   | "transit"
   | "futureRail"
   | "devZones"
+  | "underpasses"
   | "trails"
   | "medical"
   | "library"
@@ -560,6 +563,15 @@ export const PUBLIC_LAYERS: PublicLayerMeta[] = [
     desc: "의왕·군포·안산 3기 신도시, 오전·왕곡, 고천·월암·초평·청계2, 백운밸리, 포일2·테크노파크 구역",
   },
   {
+    id: "underpasses",
+    label: "지하 투시 (X-Ray)",
+    shortLabel: "지하 투시",
+    emoji: "🚇",
+    color: "#06b6d4",
+    source: "OSM·GITS CCTV·국토부",
+    desc: "지하차도·도로 터널·보행 지하보도·대심도 지하철도 X-Ray 투시 및 3D 입·출구·침수주의",
+  },
+  {
     id: "trails",
     label: "등산·호수 산책로",
     shortLabel: "등산·산책",
@@ -644,6 +656,7 @@ export const DEFAULT_LAYERS_3D: PublicLayerState = {
   transit: true,
   futureRail: false,
   devZones: false,
+  underpasses: false,
   trails: false,
   medical: false,
   library: false,

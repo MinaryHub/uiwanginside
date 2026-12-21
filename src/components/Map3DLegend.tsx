@@ -86,6 +86,19 @@ export default function Map3DLegend({
     });
   }
 
+  if (layers.underpasses) {
+    sections.push({
+      key: "underpasses",
+      title: "지하 투시 (X-Ray)",
+      items: [
+        { color: "#06b6d4", label: "지하차도", shape: "bar" },
+        { color: "#38bdf8", label: "도로 터널", shape: "bar" },
+        { color: "#10b981", label: "보행 지하보도", shape: "bar" },
+        { color: "#a78bfa", label: "대심도 지하철도", shape: "bar" },
+      ],
+    });
+  }
+
   if (layers.trails) {
     sections.push({
       key: "trails",

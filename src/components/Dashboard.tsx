@@ -92,6 +92,7 @@ import BuildingCard from "@/components/BuildingCard";
 import FutureRailCard from "@/components/FutureRailCard";
 import TrailCard from "@/components/TrailCard";
 import DevZoneCard from "@/components/DevZoneCard";
+import UnderpassCard from "@/components/UnderpassCard";
 import LayerControl3D from "@/components/LayerControl3D";
 import QuickLayerBar from "@/components/QuickLayerBar";
 import Map3DLegend from "@/components/Map3DLegend";
@@ -104,6 +105,11 @@ import {
 } from "@/lib/futureRail";
 import { UIWANG_TRAILS, type UiwangTrail } from "@/lib/uiwang-trails";
 import { UIWANG_DEV_ZONES, type UiwangDevZone } from "@/lib/uiwang-dev-zones";
+import {
+  UIWANG_UNDERPASSES,
+  getUnderpassCenter,
+  type UiwangUnderpass,
+} from "@/lib/underpasses";
 import PlacesPanel from "@/components/panels/PlacesPanel";
 import WeatherPanel from "@/components/panels/WeatherPanel";
 import AirPanel from "@/components/panels/AirPanel";
@@ -403,6 +409,7 @@ function DashboardInner({
     | { kind: "futureRail"; station?: FutureRailStation | null; lineId?: FutureRailLineId | null }
     | { kind: "trail"; trail: UiwangTrail }
     | { kind: "devZone"; zone: UiwangDevZone }
+    | { kind: "underpass"; underpass: UiwangUnderpass }
     | null
   >(null);
   const [activeDong, setActiveDong] = useState<string | null>(initial.dong);
@@ -613,6 +620,7 @@ function DashboardInner({
       transit: activeFilters.includes("transit") || !!busAlert,
       futureRail: activeFilters.includes("futureRail"),
       devZones: activeFilters.includes("devZones"),
+      underpasses: activeFilters.includes("underpasses"),
       trails: activeFilters.includes("trails"),
       traffic: activeFilters.includes("traffic"),
       cctv: activeFilters.includes("cctv"),
@@ -1515,13 +1523,16 @@ function DashboardInner({
     swrFetcher,
     { revalidateOnFocus: false, revalidateIfStale: false, dedupingInterval: 6 * 60 * 60_000 },
   );
+  const needCctvCatalog =
+    showCctvLayer || effectiveLayers.underpasses || marker?.kind === "underpass";
   const cctv = useSWR<ApiEnvelope<CctvPayload>>(
-    showCctvLayer ? "/api/cctv" : null,
+    needCctvCatalog ? "/api/cctv" : null,
     swrFetcher,
     // 카메라 위치는 바뀌지 않는다. 영상만 카드에서 따로 갱신한다.
     { revalidateOnFocus: false, dedupingInterval: 30 * 60_000 },
   );
-  const mapCctvs = showCctvLayer ? (cctv.data?.data.cameras ?? NO_CCTVS) : NO_CCTVS;
+  const allCctvs = cctv.data?.data.cameras ?? NO_CCTVS;
+  const mapCctvs = showCctvLayer ? allCctvs : NO_CCTVS;
 
   const trafficSegments = useMemo(() => {
     if (!showTrafficLayer) return NO_SEGMENTS;
@@ -1668,6 +1679,7 @@ function DashboardInner({
       transit: liveBuses > 0 ? liveBuses : mapStops.length,
       futureRail: UIWANG_FUTURE_STATION_COUNT,
       devZones: UIWANG_DEV_ZONES.length,
+      underpasses: UIWANG_UNDERPASSES.length,
       trails: UIWANG_TRAILS.length,
       traffic: trafficSegments.length + mapIncidents.length,
       cctv: mapCctvs.length,
@@ -1730,6 +1742,9 @@ function DashboardInner({
       }
       if (turningOff && id === "devZones") {
         setMarker((m) => (m?.kind === "devZone" ? null : m));
+      }
+      if (turningOff && id === "underpasses") {
+        setMarker((m) => (m?.kind === "underpass" ? null : m));
       }
       return turningOff ? cur.filter((x) => x !== id) : [...cur, id];
     });
@@ -1820,6 +1835,33 @@ function DashboardInner({
           zoom: zone.camera.zoom,
           pitch: zone.camera.pitch,
           bearing: zone.camera.bearing,
+        },
+        seq: (cur?.seq ?? 0) + 1,
+      }));
+      revealMap();
+    },
+    [enableFilter, revealMap],
+  );
+
+  const handleSelectUnderpass = useCallback(
+    (underpass: UiwangUnderpass) => {
+      enableFilter("underpasses");
+      setSelectedPlaceId(null);
+      setMarker({ kind: "underpass", underpass });
+      setLayerPanelOpen(false);
+      const center = getUnderpassCenter(underpass);
+      const targetZoom = underpass.lengthM >= 800 ? 14.5 : underpass.lengthM >= 250 ? 15.5 : 16.2;
+      const latOffset = underpass.lengthM >= 800 ? 0.0022 : underpass.lengthM >= 250 ? 0.0011 : 0.0006;
+      setCameraPreset((cur) => ({
+        preset: {
+          id: `underpass-${underpass.id}`,
+          label: underpass.shortName,
+          emoji: "🚇",
+          lat: center.lat - latOffset,
+          lng: center.lng,
+          zoom: targetZoom,
+          pitch: 52,
+          bearing: -18,
         },
         seq: (cur?.seq ?? 0) + 1,
       }));
@@ -2165,6 +2207,7 @@ function DashboardInner({
             }
             selectedTrailId={marker?.kind === "trail" ? marker.trail.id : null}
             selectedDevZoneId={marker?.kind === "devZone" ? marker.zone.id : null}
+            selectedUnderpassId={marker?.kind === "underpass" ? marker.underpass.id : null}
             onSelectPlace={handleSelectPlace}
             onSelectMedical={selectMedical}
             onSelectEmergency={selectEmergency}
@@ -2185,6 +2228,7 @@ function DashboardInner({
             onSelectFutureRailLine={handleSelectFutureRailLine}
             onSelectTrail={handleSelectTrail}
             onSelectDevZone={handleSelectDevZone}
+            onSelectUnderpass={handleSelectUnderpass}
             onClearTrack={clearTracked}
             onSelectStop={selectStop}
             onSelectIncident={selectIncident}
@@ -2327,6 +2371,7 @@ function DashboardInner({
             onSelectFutureRailLine={handleSelectFutureRailLine}
             onSelectTrail={handleSelectTrail}
             onSelectDevZone={handleSelectDevZone}
+            onSelectUnderpass={handleSelectUnderpass}
             onPickPlace={pickSearched}
           />
 
@@ -3108,6 +3153,18 @@ function DashboardInner({
           zone={marker.zone}
           onSelectZone={handleSelectDevZone}
           onSelectLinkedStation={handleSelectFutureRailStation}
+          onClose={() => setMarker(null)}
+        />
+      )}
+
+      {marker?.kind === "underpass" && (
+        <UnderpassCard
+          key={marker.underpass.id}
+          underpass={marker.underpass}
+          weatherNow={weather.data?.ok ? (weather.data.data.now ?? null) : null}
+          cctvs={allCctvs}
+          onSelectUnderpass={handleSelectUnderpass}
+          onSelectCctv={selectCctv}
           onClose={() => setMarker(null)}
         />
       )}

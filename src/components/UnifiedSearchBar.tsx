@@ -20,6 +20,7 @@ import {
 } from "@/lib/futureRail";
 import { UIWANG_TRAILS, type UiwangTrail } from "@/lib/uiwang-trails";
 import { UIWANG_DEV_ZONES, type UiwangDevZone } from "@/lib/uiwang-dev-zones";
+import { UIWANG_UNDERPASSES, type UiwangUnderpass } from "@/lib/underpasses";
 import { UIWANG_BUS_ROUTES } from "@/lib/uiwangTransitData";
 import { pushRecent } from "@/components/SearchOverlay";
 import type { Cctv } from "@/lib/cctvTypes";
@@ -199,6 +200,16 @@ type UnifiedHit =
       zone: UiwangDevZone;
     }
   | {
+      kind: "underpass";
+      cat: SearchCategory;
+      key: string;
+      title: string;
+      subtitle: string;
+      badge?: string;
+      icon: IconName;
+      underpass: UiwangUnderpass;
+    }
+  | {
       kind: "place";
       cat: SearchCategory;
       key: string;
@@ -220,7 +231,7 @@ const ROUTE_CAT_LABEL: Record<string, string> = {
 /**
  * 지도 좌상단 통합 검색 + 메뉴 허브.
  *
- * - 검색어 입력 시 의왕 전 정보(버스·정류소·미래철도·지역개발·등산/산책로·CCTV·병원·충전소·장소)를 0ms 매칭하고,
+ * - 검색어 입력 시 의왕 전 정보(버스·정류소·미래철도·지역개발·지하차도/터널·등산/산책로·CCTV·병원·충전소·장소)를 0ms 매칭하고,
  *   결과 상단 카테고리 칩으로 원하는 종류만 즉시 좁혀 볼 수 있다.
  * - 검색어가 없을 때는 의왕 정보 메뉴와 지역 이동 바로가기를 깔끔하게 보여준다.
  */
@@ -250,6 +261,7 @@ export default function UnifiedSearchBar({
   onSelectFutureRailLine,
   onSelectTrail,
   onSelectDevZone,
+  onSelectUnderpass,
   onPickPlace,
 }: {
   center: { lat: number; lng: number };
@@ -277,6 +289,7 @@ export default function UnifiedSearchBar({
   onSelectFutureRailLine?: (id: FutureRailLineId) => void;
   onSelectTrail?: (trail: UiwangTrail) => void;
   onSelectDevZone?: (zone: UiwangDevZone) => void;
+  onSelectUnderpass?: (underpass: UiwangUnderpass) => void;
   onPickPlace: (place: Place) => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -451,6 +464,21 @@ export default function UnifiedSearchBar({
           badge: z.categoryLabel,
           icon: "city",
           zone: z,
+        });
+      }
+    }
+    for (const u of UIWANG_UNDERPASSES) {
+      const hay = `${u.name} ${u.shortName} ${u.dong} ${u.road} ${u.kindLabel} ${u.highlights.join(" ")} 지하도 지하차도 터널 지하보도 지하투시 xray`.toLowerCase();
+      if (hay.includes(ql)) {
+        out.push({
+          kind: "underpass",
+          cat: "place",
+          key: `underpass:${u.id}`,
+          title: u.name,
+          subtitle: `${u.dong} · ${u.road} · ${u.lengthM}m`,
+          badge: u.kindLabel,
+          icon: "tunnel",
+          underpass: u,
         });
       }
     }
@@ -713,6 +741,9 @@ export default function UnifiedSearchBar({
         case "devZone":
           onSelectDevZone?.(hit.zone);
           break;
+        case "underpass":
+          onSelectUnderpass?.(hit.underpass);
+          break;
         case "place":
           pushRecent(hit.place);
           onPickPlace(hit.place);
@@ -736,6 +767,7 @@ export default function UnifiedSearchBar({
       onSelectFutureRailLine,
       onSelectTrail,
       onSelectDevZone,
+      onSelectUnderpass,
       onPickPlace,
     ],
   );
