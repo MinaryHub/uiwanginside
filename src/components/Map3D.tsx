@@ -105,6 +105,7 @@ import {
 } from "@/lib/buildings3d";
 import { resolveCelestialScene, type CelestialScene } from "@/lib/astronomy";
 import { buildSolarShadowsGeoJSON } from "@/lib/solarShadows";
+import { buildTreeCanopyColorExpr, buildUrbanTreesGeoJSON } from "@/lib/urbanNature";
 import {
   buildTrafficSpeedGrid,
   computeCalibratedBusPos,
@@ -1507,6 +1508,12 @@ export default function Map3D(props: Map3DProps) {
             maxzoom: 16,
             tolerance: 0.5,
           });
+          map.addSource("uiwang-urban-trees-src", {
+            type: "geojson",
+            data: emptyFC(),
+            maxzoom: 16,
+            tolerance: 0.4,
+          });
           map.addSource("uiwang-mask-src", { type: "geojson", data: buildMaskGeoJSON() });
           map.addSource("uiwang-border-src", { type: "geojson", data: buildCityBorderGeoJSON() });
           map.addSource("dong-polys-src", { type: "geojson", data: emptyFC() });
@@ -1865,13 +1872,98 @@ export default function Map3D(props: Map3DProps) {
             beforeBuildings,
           );
 
+          // ── 도시 카토그래피 디테일 (호수 연안 수심선 · 간선/고속도로 중앙선 · 3D 수목 바닥 그림자) ──
+          const uiwangUrbanPoly: GeoJSON.Feature<GeoJSON.Polygon> = {
+            type: "Feature",
+            properties: {},
+            geometry: { type: "Polygon", coordinates: [ringToLngLat(UIWANG_BOUNDARY)] },
+          };
+          const inUiwangClip: ExpressionSpecification = ["within", uiwangUrbanPoly];
+          map.addLayer(
+            {
+              id: "uiwang-water-shoreline",
+              type: "line",
+              source: "openmaptiles",
+              "source-layer": "water",
+              filter: inUiwangClip,
+              minzoom: 11.4,
+              paint: {
+                "line-color":
+                  initMoodId === "night" || initMoodId === "twin"
+                    ? "rgba(56, 189, 248, 0.34)"
+                    : initMoodId === "sunset"
+                      ? "rgba(255, 224, 184, 0.52)"
+                      : "rgba(226, 245, 255, 0.62)",
+                "line-width": ["interpolate", ["linear"], ["zoom"], 11.4, 1.0, 14.5, 2.4, 17, 4.2],
+                "line-blur": ["interpolate", ["linear"], ["zoom"], 11.4, 0.8, 15, 2.2],
+              },
+            },
+            beforeBuildings,
+          );
+          map.addLayer(
+            {
+              id: "uiwang-highway-divider",
+              type: "line",
+              source: "openmaptiles",
+              "source-layer": "transportation",
+              minzoom: 13.4,
+              filter: [
+                "all",
+                ["in", ["get", "class"], ["literal", ["motorway", "trunk", "primary"]]],
+                inUiwangClip,
+              ],
+              layout: { "line-cap": "butt", "line-join": "round" },
+              paint: {
+                "line-color":
+                  initMoodId === "night" || initMoodId === "twin"
+                    ? "rgba(203, 213, 225, 0.22)"
+                    : "rgba(255, 255, 255, 0.68)",
+                "line-width": ["interpolate", ["linear"], ["zoom"], 13.4, 0.7, 15.5, 1.15, 17.5, 1.7],
+                "line-dasharray": [5, 6],
+              },
+            },
+            beforeBuildings,
+          );
+          map.addLayer(
+            {
+              id: "uiwang-urban-trees-shadow",
+              type: "fill",
+              source: "uiwang-urban-trees-src",
+              minzoom: 13.4,
+              layout: {
+                visibility:
+                  latestRef.current.activeLayers.buildings && initSpec.id !== "low"
+                    ? "visible"
+                    : "none",
+              },
+              paint: {
+                "fill-color": initCelestial.shadowColor,
+                "fill-opacity": [
+                  "interpolate",
+                  ["linear"],
+                  ["zoom"],
+                  13.4,
+                  0,
+                  14.4,
+                  Number((initCelestial.castShadowOpacity * 0.72).toFixed(3)),
+                ],
+                "fill-translate": initCelestial.vehicleShadowTranslate,
+                "fill-translate-anchor": "map",
+              },
+            },
+            beforeBuildings,
+          );
+
           // ── 의왕시 전역 Overture 3D 건축물 본체 & 고층 옥탑 코어 (LoD 1.5, 의왕 시내는 항상 100% 불투명) ──
           map.addLayer({
             id: "uiwang-overture-buildings-3d",
             type: "fill-extrusion",
             source: "uiwang-overture-buildings-src",
             minzoom: initSpec.buildingMinZoom,
-            layout: { visibility: initBldVis },
+            layout: {
+              visibility: initBldVis,
+              "fill-extrusion-rounded-corner-distance": 0.45,
+            },
             paint: {
               "fill-extrusion-color": buildArchitecturalColorExpr(
                 resolveLightingMood(latestRef.current.lightingMood),
@@ -1905,7 +1997,10 @@ export default function Map3D(props: Map3DProps) {
             type: "fill-extrusion",
             source: "uiwang-overture-buildings-src",
             minzoom: initSpec.buildingMinZoom,
-            layout: { visibility: "none" },
+            layout: {
+              visibility: "none",
+              "fill-extrusion-rounded-corner-distance": 0.45,
+            },
             paint: {
               "fill-extrusion-color": NIGHT_ROOF_COLOR,
               "fill-extrusion-opacity": 1,
@@ -1917,7 +2012,10 @@ export default function Map3D(props: Map3DProps) {
             type: "fill-extrusion",
             source: "uiwang-overture-roofs-src",
             minzoom: 13.8,
-            layout: { visibility: initBldVis },
+            layout: {
+              visibility: initBldVis,
+              "fill-extrusion-rounded-corner-distance": 0.4,
+            },
             paint: {
               "fill-extrusion-color": buildRoofColorExpr(
                 resolveLightingMood(latestRef.current.lightingMood),
@@ -1928,6 +2026,43 @@ export default function Map3D(props: Map3DProps) {
               "fill-extrusion-vertical-gradient": true,
             },
           });
+          // ── 의왕 공원 · 호수 수변 · 하천 3D 입체 수목(둥근 보태니컬 수관) ──
+          map.addLayer({
+            id: "uiwang-urban-trees-3d",
+            type: "fill-extrusion",
+            source: "uiwang-urban-trees-src",
+            minzoom: 13.4,
+            layout: {
+              visibility:
+                latestRef.current.activeLayers.buildings && initSpec.id !== "low"
+                  ? "visible"
+                  : "none",
+              "fill-extrusion-rounded-corner-distance": 1.6,
+            },
+            paint: {
+              "fill-extrusion-color": buildTreeCanopyColorExpr(initMoodId),
+              "fill-extrusion-base": [
+                "interpolate",
+                ["linear"],
+                ["zoom"],
+                13.4,
+                0,
+                14.2,
+                ["coalesce", ["get", "b"], 2.2],
+              ],
+              "fill-extrusion-height": [
+                "interpolate",
+                ["linear"],
+                ["zoom"],
+                13.4,
+                0,
+                14.2,
+                ["coalesce", ["get", "h"], 8.5],
+              ],
+              "fill-extrusion-opacity": initMoodId === "twin" ? 0.78 : 0.94,
+              "fill-extrusion-vertical-gradient": true,
+            },
+          });
 
           // Overture 건축물 데이터 주입 및 의왕 경계 내부 openmaptiles 중복 건물 제거(Z-fighting 차단)
           let overtureFallbackActive = false;
@@ -1935,6 +2070,8 @@ export default function Map3D(props: Map3DProps) {
             if (cancelled || !map) return;
             if (!decoded) {
               overtureFallbackActive = true;
+              const tSrc = map.getSource("uiwang-urban-trees-src") as GeoJSONSource | undefined;
+              tSrc?.setData(buildUrbanTreesGeoJSON(null));
               // Overture 데이터를 못 불러온 예외 상황에는 의왕 내부 건물이 비지 않도록 기본 OSM 건물을 불투명으로 복원
               if (map.getLayer("uiwang-buildings-3d")) {
                 map.setFilter("uiwang-buildings-3d", [
@@ -1954,8 +2091,10 @@ export default function Map3D(props: Map3DProps) {
             }
             const bSrc = map.getSource("uiwang-overture-buildings-src") as GeoJSONSource | undefined;
             const rSrc = map.getSource("uiwang-overture-roofs-src") as GeoJSONSource | undefined;
+            const tSrc = map.getSource("uiwang-urban-trees-src") as GeoJSONSource | undefined;
             bSrc?.setData(decoded.buildings);
             rSrc?.setData(decoded.roofs);
+            tSrc?.setData(buildUrbanTreesGeoJSON(decoded.buildings));
             decodedBuildingsRef.current = decoded.buildings;
             const curCelestial =
               celestialSceneRef.current ??
@@ -1966,7 +2105,7 @@ export default function Map3D(props: Map3DProps) {
                 latestRef.current.weatherNow,
               );
             syncSolarShadowGeometry(map, curCelestial, true);
-            // 야경 — 멀리서도 보이는 건물 불빛 점
+            // 야경 — 멀리서도 보이는 건물 불빛 점 & 20층+ 타워 항공장애등
             setNightBuildingLights(map, decoded.buildings);
 
             const outsideClipFilter = ["!", ["within", decoded.clipPolygon]] as ExpressionSpecification;
@@ -4294,7 +4433,66 @@ export default function Map3D(props: Map3DProps) {
     if (map.getLayer("traffic-flow")) {
       map.setLayoutProperty("traffic-flow", "visibility", moodSpec.twin ? "visible" : "none");
     }
-    setNightLightsVisible(map, moodSpec.id === "night");
+    setNightLightsVisible(
+      map,
+      moodSpec.id === "night" ? "night" : moodSpec.id === "sunset" ? "dusk" : "off",
+    );
+    const showTrees = p.activeLayers.buildings && spec.id !== "low";
+    if (map.getLayer("uiwang-urban-trees-3d")) {
+      map.setLayoutProperty("uiwang-urban-trees-3d", "visibility", showTrees ? "visible" : "none");
+      map.setPaintProperty(
+        "uiwang-urban-trees-3d",
+        "fill-extrusion-color",
+        buildTreeCanopyColorExpr(moodSpec.id),
+      );
+      map.setPaintProperty(
+        "uiwang-urban-trees-3d",
+        "fill-extrusion-opacity",
+        moodSpec.twin ? 0.78 : 0.94,
+      );
+    }
+    if (map.getLayer("uiwang-urban-trees-shadow")) {
+      map.setLayoutProperty(
+        "uiwang-urban-trees-shadow",
+        "visibility",
+        showTrees && celestial.castShadowOpacity > 0.01 ? "visible" : "none",
+      );
+      map.setPaintProperty("uiwang-urban-trees-shadow", "fill-color", celestial.shadowColor);
+      map.setPaintProperty(
+        "uiwang-urban-trees-shadow",
+        "fill-translate",
+        celestial.vehicleShadowTranslate,
+      );
+      map.setPaintProperty("uiwang-urban-trees-shadow", "fill-opacity", [
+        "interpolate",
+        ["linear"],
+        ["zoom"],
+        13.4,
+        0,
+        14.4,
+        Number((celestial.castShadowOpacity * 0.72).toFixed(3)),
+      ]);
+    }
+    if (map.getLayer("uiwang-water-shoreline")) {
+      map.setPaintProperty(
+        "uiwang-water-shoreline",
+        "line-color",
+        moodSpec.id === "night" || moodSpec.id === "twin"
+          ? "rgba(56, 189, 248, 0.34)"
+          : moodSpec.id === "sunset"
+            ? "rgba(255, 224, 184, 0.52)"
+            : "rgba(226, 245, 255, 0.62)",
+      );
+    }
+    if (map.getLayer("uiwang-highway-divider")) {
+      map.setPaintProperty(
+        "uiwang-highway-divider",
+        "line-color",
+        moodSpec.id === "night" || moodSpec.id === "twin"
+          ? "rgba(203, 213, 225, 0.22)"
+          : "rgba(255, 255, 255, 0.68)",
+      );
+    }
     if (map.getLayer("twin-road-flow")) {
       map.setLayoutProperty("twin-road-flow", "visibility", moodSpec.twin ? "visible" : "none");
     }
@@ -4429,16 +4627,16 @@ export default function Map3D(props: Map3DProps) {
       map.setPaintProperty("uiwang-hillshade", "hillshade-accent-color", moodSpec.hillshadeAccent);
     }
 
-    // 5) 실시간 날씨·미세먼지·시간대 조명을 반영한 대기 스카이 톤
+    // 5) 실시간 태양 고도·날씨·미세먼지를 연속 보간한 대기 원근감 & 스카이 톤
     try {
       if (spec.sky) {
-        const isDay = moodSpec.id === "day";
-        const badAir = isDay && (p.airGrade === "나쁨" || p.airGrade === "매우나쁨");
-        const rainy = isDay && !!p.weatherPrecip && p.weatherPrecip !== "없음";
+        const isDayLike = moodSpec.id === "day" || moodSpec.id === "sunset";
+        const badAir = isDayLike && (p.airGrade === "나쁨" || p.airGrade === "매우나쁨");
+        const rainy = isDayLike && !!p.weatherPrecip && p.weatherPrecip !== "없음";
         map.setSky({
-          "sky-color": rainy ? "#8fa1b3" : badAir ? "#c9b89c" : moodSpec.skyColor,
-          "horizon-color": rainy ? "#cfd8e3" : badAir ? "#e8d6b9" : moodSpec.horizonColor,
-          "fog-color": rainy ? "#d8e0e8" : badAir ? "#ede0cb" : moodSpec.fogColor,
+          "sky-color": rainy ? "#8fa1b3" : badAir ? "#c9b89c" : celestial.skyColor,
+          "horizon-color": rainy ? "#cfd8e3" : badAir ? "#e8d6b9" : celestial.horizonColor,
+          "fog-color": rainy ? "#d8e0e8" : badAir ? "#ede0cb" : celestial.fogColor,
           "sky-horizon-blend": moodSpec.twin ? 0.5 : 0.62,
           "horizon-fog-blend": 0.72,
           "fog-ground-blend": moodSpec.fogGroundBlend,

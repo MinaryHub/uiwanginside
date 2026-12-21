@@ -11,6 +11,7 @@ import {
   type MoonPosition,
 } from "@/lib/astronomy";
 import { beaufortFromMps } from "@/lib/wind";
+import { UIWANG_LAKE_SHIMMER_ZONES } from "@/lib/urbanNature";
 import type { LightingMood, ResolvedMood } from "@/lib/map3d";
 import type { WeatherNow } from "@/lib/types";
 
@@ -747,6 +748,53 @@ export default function UiwangWeatherOverlay({
             Math.min(cssH, bMaxY + 4) - Math.max(0, bMinY - 4),
           );
         }
+      }
+
+      // 2-C) 백운호수 · 왕송호수 수면 윤슬 (실시간 해·달 반사 광택)
+      if (
+        zoom >= 12.2 &&
+        mood !== "twin" &&
+        celestial.skyClearness > 0.48 &&
+        celestial.activeAltitudeDeg > 1
+      ) {
+        const lakeFade = clamp((zoom - 12.2) / 2.2, 0, 1) * celestial.skyClearness;
+        const glintColor =
+          mood === "night"
+            ? "224, 242, 254"
+            : mood === "sunset" || celestial.activeAltitudeDeg < 14
+              ? "255, 224, 168"
+              : "255, 255, 255";
+        const baseGlintAlpha =
+          mood === "night"
+            ? (0.14 + 0.16 * celestial.effMoon.fraction) * lakeFade
+            : 0.24 * lakeFade;
+        ctx.save();
+        for (let zi = 0; zi < UIWANG_LAKE_SHIMMER_ZONES.length; zi++) {
+          const z = UIWANG_LAKE_SHIMMER_ZONES[zi];
+          const cPt = map.project([z.lng, z.lat]);
+          if (cPt.x < -120 || cPt.x > cssW + 120 || cPt.y < -120 || cPt.y > cssH + 120) {
+            continue;
+          }
+          // 호수 위 미세한 잔물결 반짝임(윤슬)
+          for (let k = 0; k < 18; k++) {
+            const ang = k * 2.39996 + zi * 1.7;
+            const dist = Math.sqrt((k + 0.5) / 18) * 0.64;
+            const gLng = z.lng + Math.cos(ang) * z.rxDeg * dist;
+            const gLat = z.lat + Math.sin(ang) * z.ryDeg * dist;
+            const pt = map.project([gLng, gLat]);
+            if (pt.x < 0 || pt.x > cssW || pt.y < 0 || pt.y > cssH) continue;
+            const pulse = 0.5 + 0.5 * Math.sin(elapsedTotal * (1.8 + (k % 5) * 0.35) + k * 2.1 + zi * 3.1);
+            const a = baseGlintAlpha * (0.18 + 0.82 * pulse * pulse * pulse);
+            if (a < 0.03) continue;
+            const w = (1.6 + (k % 3) * 0.9) * clamp(zoomScale, 0.7, 1.35);
+            const h = Math.max(0.65, w * 0.2);
+            ctx.fillStyle = `rgba(${glintColor}, ${a.toFixed(3)})`;
+            ctx.beginPath();
+            ctx.ellipse(pt.x, pt.y, w, h, 0, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+        ctx.restore();
       }
 
       // 3) 지면 구름 그림자 (실제 해·달의 반대 방향으로 투사, 지평선 아래에서는 자연스럽게 감쇠)

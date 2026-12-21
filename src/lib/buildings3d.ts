@@ -250,36 +250,36 @@ export function buildArchitecturalColorExpr(mood: ResolvedMood): ExpressionSpeci
       "match",
       ["get", "c"],
       "a",
-      ["interpolate", ["linear"], ["get", "h"], 15, "#ece4e2", 40, "#dbe0ed", 75, "#b3c9ea"],
+      ["interpolate", ["linear"], ["get", "h"], 15, "#f5efec", 40, "#e7ebf4", 75, "#c4d7f0"],
       "r",
-      ["interpolate", ["linear"], ["get", "h"], 4, "#f0e3dc", 18, "#e3d6d4"],
+      ["interpolate", ["linear"], ["get", "h"], 4, "#f7eee8", 18, "#ece2df"],
       "c",
-      ["interpolate", ["linear"], ["get", "h"], 8, "#cfe2f2", 35, "#a4c8e8", 70, "#7ab0e0"],
+      ["interpolate", ["linear"], ["get", "h"], 8, "#d9eaf7", 35, "#b3d3ee", 70, "#8abbe6"],
       "s",
-      ["interpolate", ["linear"], ["get", "h"], 6, "#ddece8", 24, "#c5ded9"],
+      ["interpolate", ["linear"], ["get", "h"], 6, "#e6f2ed", 24, "#cfe5df"],
       "i",
-      ["interpolate", ["linear"], ["get", "h"], 5, "#d2dae3", 20, "#bcc9d9"],
-      ["interpolate", ["linear"], ["get", "h"], 4, "#ede5e0", 22, "#d8dfeb", 60, "#a8c1e3"],
+      ["interpolate", ["linear"], ["get", "h"], 5, "#dde4ec", 20, "#c8d4e3"],
+      ["interpolate", ["linear"], ["get", "h"], 4, "#f4eee9", 22, "#e4eaf4", 60, "#b8cee9"],
     ];
   }
 
-  // 낮(day): 화이트 건축 모형. 흰색 한 계열에 높이만큼 아이스블루가 스민다.
-  // 용도별 색 차이는 가까이 봐야 느껴질 만큼만 남긴다 — 색이 많으면 도시가 지저분해 보인다.
+  // 낮(day): 밝은 포슬린 화이트 + 고층 쿨 아이스블루 + 공공·학교 은은한 에코 쿨루프
   return [
     "match",
     ["get", "c"],
     "a",
-    ["interpolate", ["linear"], ["get", "h"], 15, "#f7f9fc", 40, "#eaf1f8", 80, "#d3e3f3"],
+    ["interpolate", ["linear"], ["get", "h"], 15, "#ffffff", 42, "#f3f7fc", 80, "#dceaf7"],
     "r",
-    ["interpolate", ["linear"], ["get", "h"], 4, "#fafbfd", 20, "#eff3f8"],
-    // 상업·오피스: 유리 느낌으로 조금 더 푸르게
+    ["interpolate", ["linear"], ["get", "h"], 4, "#fcfdff", 20, "#f3f6fa"],
+    // 상업·오피스: 하늘빛 유리 옥상·외장
     "c",
-    ["interpolate", ["linear"], ["get", "h"], 8, "#f1f6fb", 30, "#dcebf7", 70, "#bcd8f0"],
+    ["interpolate", ["linear"], ["get", "h"], 8, "#f0f7fd", 30, "#d8ebfa", 70, "#b4d6f4"],
+    // 학교·공공청사: 밝은 친환경 옥상녹화(세이지 민트) 포인트
     "s",
-    ["interpolate", ["linear"], ["get", "h"], 6, "#f3f8f7", 24, "#e4efee"],
+    ["interpolate", ["linear"], ["get", "h"], 6, "#eaf5ef", 24, "#dceee4"],
     "i",
-    ["interpolate", ["linear"], ["get", "h"], 5, "#eef1f5", 20, "#e1e6ec"],
-    ["interpolate", ["linear"], ["get", "h"], 4, "#f8fafc", 25, "#ecf1f7", 60, "#d6e4f2"],
+    ["interpolate", ["linear"], ["get", "h"], 5, "#f2f5f9", 20, "#e5ebf2"],
+    ["interpolate", ["linear"], ["get", "h"], 4, "#fafcfe", 25, "#eff4fa", 60, "#dae7f5"],
   ];
 }
 
@@ -290,18 +290,20 @@ export function buildRoofColorExpr(mood: ResolvedMood): ExpressionSpecification 
   }
   if (mood === "night") {
     // 옥탑(계단실·기계실)은 밤에 어둡다 — 밝은 하늘색 상자로 튀지 않게 옥상 판보다 한 톤 밝게만
-    return ["match", ["get", "c"], "c", "#36435f", "a", "#313d57", "#2d3851"];
+    return ["match", ["get", "c"], "c", "#3a4968", "a", "#34415e", "#2f3b56"];
   }
   if (mood === "sunset") {
     return [
       "match",
       ["get", "c"],
       "c",
-      "#94bee6",
+      "#9ec6eb",
       "a",
-      "#cfd9eb",
-      "#dce0e8",
+      "#dce4f2",
+      "s",
+      "#d5e6df",
+      "#e8ecf2",
     ];
   }
-  return ["match", ["get", "c"], "c", "#d4e6f6", "a", "#ffffff", "s", "#eef6f4", "#f7f9fc"];
+  return ["match", ["get", "c"], "c", "#cfe5f8", "a", "#f8fbff", "s", "#d8ede2", "#f2f6fb"];
 }

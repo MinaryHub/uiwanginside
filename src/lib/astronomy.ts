@@ -124,6 +124,10 @@ export interface CelestialScene {
   hillshadeExaggeration: number;
   hillshadeHighlight: string;
   hillshadeShadow: string;
+  /** 실시간 태양 고도·운량 연속 보간 대기 원근감(하늘·지평선·원경 안개) */
+  skyColor: string;
+  horizonColor: string;
+  fogColor: string;
   /** 수동 모드 미리보기 보정 여부 및 라벨 */
   isPreview: boolean;
   previewLabel: string | null;
@@ -430,6 +434,57 @@ function computeShadowLengthRatio(altDeg: number, maxRatio: number): number {
   return round2(maxRatio * Math.tanh(raw / maxRatio));
 }
 
+function lerpHex(a: string, b: string, t: number): string {
+  const k = clamp(t, 0, 1);
+  const pa = parseInt(a.slice(1), 16);
+  const pb = parseInt(b.slice(1), 16);
+  const r = Math.round(((pa >> 16) & 255) + (((pb >> 16) & 255) - ((pa >> 16) & 255)) * k);
+  const g = Math.round(((pa >> 8) & 255) + (((pb >> 8) & 255) - ((pa >> 8) & 255)) * k);
+  const bl = Math.round((pa & 255) + ((pb & 255) - (pa & 255)) * k);
+  return `#${((1 << 24) | (r << 16) | (g << 8) | bl).toString(16).slice(1)}`;
+}
+
+function interpolateDayAtmosphere(
+  altDeg: number,
+  isSunsetMood: boolean,
+  skyClearness: number,
+): { skyColor: string; horizonColor: string; fogColor: string } {
+  const effAlt = isSunsetMood ? Math.min(altDeg, 9) : altDeg;
+  // 태양 고도 구간별 연속 대기 원근감: 박명(-4°~2°) → 골든아워(2°~12°) → 아침/오후(12°~28°) → 맑은 한낮(28°+)
+  let sky: string;
+  let horizon: string;
+  let fog: string;
+  if (effAlt < 2) {
+    const t = clamp((effAlt + 4) / 6, 0, 1);
+    sky = lerpHex("#192954", "#344e8a", t);
+    horizon = lerpHex("#997396", "#f2a47a", t);
+    fog = lerpHex("#5b5978", "#f1dad0", t);
+  } else if (effAlt < 12) {
+    const t = (effAlt - 2) / 10;
+    sky = lerpHex("#344e8a", "#5292d6", t);
+    horizon = lerpHex("#f2a47a", "#f2e5d8", t);
+    fog = lerpHex("#f1dad0", "#edf0f4", t);
+  } else if (effAlt < 28) {
+    const t = (effAlt - 12) / 16;
+    sky = lerpHex("#5292d6", "#4da3ec", t);
+    horizon = lerpHex("#f2e5d8", "#d9eeff", t);
+    fog = lerpHex("#edf0f4", "#e8f2fa", t);
+  } else {
+    sky = "#4da3ec";
+    horizon = "#d9eeff";
+    fog = "#e8f2fa";
+  }
+
+  // 흐림·강수 시 채도를 자연스럽게 낮춰 대기 습도감 반영
+  if (skyClearness < 0.85) {
+    const haze = clamp((0.85 - skyClearness) * 1.15, 0, 0.72);
+    sky = lerpHex(sky, "#8ea0b4", haze);
+    horizon = lerpHex(horizon, "#cfd9e4", haze);
+    fog = lerpHex(fog, "#dbe3ec", haze);
+  }
+  return { skyColor: sky, horizonColor: horizon, fogColor: fog };
+}
+
 /**
  * 3D 지도 광원·실측 투사 그림자·반음영·지형 음영과 캔버스 오버레이용 천체 장면 계산.
  * - `auto` 모드에서는 현재 의왕시 실측 위치 그대로 사용한다.
@@ -575,6 +630,8 @@ export function resolveCelestialScene(
           ? "rgba(30, 46, 74, 0.46)"
           : "rgba(38, 56, 84, 0.42)";
 
+    const atmo = interpolateDayAtmosphere(rawAlt, moodId === "sunset", skyClearness);
+
     return {
       real,
       effSun,
@@ -606,6 +663,9 @@ export function resolveCelestialScene(
       hillshadeExaggeration,
       hillshadeHighlight,
       hillshadeShadow,
+      skyColor: atmo.skyColor,
+      horizonColor: atmo.horizonColor,
+      fogColor: atmo.fogColor,
       isPreview,
       previewLabel,
     };
@@ -666,6 +726,9 @@ export function resolveCelestialScene(
       hillshadeExaggeration: moodId === "twin" ? 0.48 : round2(0.42 + 0.22 * illum),
       hillshadeHighlight: moodId === "twin" ? "#1e4b72" : "#2d4368",
       hillshadeShadow: moodId === "twin" ? "#030a16" : "#050b18",
+      skyColor: moodId === "twin" ? "#020617" : lerpHex("#0b1630", "#132345", illum * 0.65),
+      horizonColor: moodId === "twin" ? "#0b243b" : lerpHex("#4c4370", "#61568a", illum * 0.55),
+      fogColor: moodId === "twin" ? "#04101d" : "#242b50",
       isPreview,
       previewLabel,
     };
@@ -703,6 +766,9 @@ export function resolveCelestialScene(
     hillshadeExaggeration: 0.36,
     hillshadeHighlight: moodId === "twin" ? "#163b5c" : "#1f3250",
     hillshadeShadow: "#040914",
+    skyColor: moodId === "twin" ? "#020617" : "#0a142c",
+    horizonColor: moodId === "twin" ? "#0b243b" : "#443c66",
+    fogColor: moodId === "twin" ? "#04101d" : "#202648",
     isPreview,
     previewLabel,
   };
