@@ -3,7 +3,8 @@ import { createTtlCache } from "@/lib/fetcher";
 
 export const dynamic = "force-dynamic";
 
-const BOT = /bot|crawler|spider|crawling|preview|facebookexternalhit|slurp|monitor|lighthouse|headless/i;
+const BOT =
+  /bot|crawler|spider|crawling|linkpreview|slackbot|discordbot|telegrambot|whatsapp|kakaotalk-scrap|facebookexternalhit|slurp|monitor|lighthouse|headless/i;
 
 const DEVICES = ["mobile", "tablet", "desktop"] as const;
 type Device = (typeof DEVICES)[number];
@@ -43,13 +44,13 @@ const NO_CONTENT = { status: 204, headers: { "Cache-Control": "no-store" } } as 
 /**
  * 화면 구석에 보여 줄 방문자 수 (오늘·누적, 서로 다른 방문자 기준).
  *
- * 누구나 부를 수 있는 공개 값이라 개수만 내보낸다. 매 요청 DB 를 세면
- * 표가 커질수록 느려지므로 인스턴스마다 1분 묶어 둔다.
+ * 누구나 부를 수 있는 공개 값이라 개수만 내보낸다. GET 은 짧은 TTL(15초)로 DB 부하를
+ * 줄이되, POST 로 새 방문이 기록되면 캐시를 즉시 무효화하고 최신 값을 바로 돌려준다.
  */
 type VisitorCount = { today: number; total: number };
 /** 집계를 시작하기 전까지의 누적 방문자 — 누적 값은 이 수부터 센다 */
 const TOTAL_BASELINE = 2861;
-const COUNT_TTL_MS = 60_000;
+const COUNT_TTL_MS = 15_000;
 let countCache: { at: number; value: VisitorCount } | null = null;
 let counting: Promise<VisitorCount | null> | null = null;
 
@@ -77,12 +78,15 @@ async function countVisitors(): Promise<VisitorCount | null> {
   }
 }
 
-export async function GET() {
-  const headers = { "Cache-Control": "public, max-age=60, stale-while-revalidate=300" };
-  if (!hasDb()) return Response.json(null, { headers });
-
-  if (countCache && Date.now() - countCache.at < COUNT_TTL_MS) {
-    return Response.json(countCache.value, { headers });
+async function refreshVisitorCount(force = false): Promise<VisitorCount | null> {
+  if (!force && countCache && Date.now() - countCache.at < COUNT_TTL_MS) {
+    return countCache.value;
+  }
+  if (force) {
+    countCache = null;
+    const value = await countVisitors();
+    if (value) countCache = { at: Date.now(), value };
+    return value;
   }
   // 동시에 몰린 요청이 같은 집계를 겹쳐 돌리지 않게 한다
   counting ??= countVisitors().finally(() => {
@@ -90,7 +94,17 @@ export async function GET() {
   });
   const value = await counting;
   if (value) countCache = { at: Date.now(), value };
-  return Response.json(value ?? countCache?.value ?? null, { headers });
+  return value ?? countCache?.value ?? null;
+}
+
+export async function GET() {
+  const headers = {
+    "Cache-Control": "public, max-age=15, s-maxage=15, stale-while-revalidate=30",
+  };
+  if (!hasDb()) return Response.json(null, { headers });
+
+  const value = await refreshVisitorCount(false);
+  return Response.json(value, { headers });
 }
 
 export async function POST(req: Request) {
@@ -130,7 +144,12 @@ export async function POST(req: Request) {
 
   const mode = clamp(body.mode, 20);
   const throttleKey = `${visitorId}|${path}|${mode ?? ""}`;
-  if (recentVisits.get(throttleKey)) return new Response(null, NO_CONTENT);
+  if (recentVisits.get(throttleKey)) {
+    const cur = await refreshVisitorCount(false);
+    return cur
+      ? Response.json(cur, { status: 200, headers: { "Cache-Control": "no-store" } })
+      : new Response(null, NO_CONTENT);
+  }
   recentVisits.set(throttleKey, 1);
 
   // 리퍼러는 호스트만 남긴다. 리버스 프록시 뒤에서도 자기 도메인을 정확히 제외한다.
@@ -154,6 +173,14 @@ export async function POST(req: Request) {
               ${isDevice(body.device) ? body.device : "unknown"},
               ${visitorId}, ${sessionId})
     `;
+    // 방금 기록된 방문이 배지에 즉시 반영되도록 서버 캐시를 무효화하고 최신 값을 응답한다
+    const fresh = await refreshVisitorCount(true);
+    if (fresh) {
+      return Response.json(fresh, {
+        status: 200,
+        headers: { "Cache-Control": "no-store" },
+      });
+    }
   } catch (e) {
     console.error("[visit]", e);
   }

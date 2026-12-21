@@ -80,9 +80,18 @@ export default function VisitTracker() {
       headers: { "Content-Type": "application/json" },
       body: payload,
       keepalive: true,
-    }).catch(() => {
-      /* 통계 때문에 사용자 화면이 흔들릴 이유는 없다 */
-    });
+    })
+      .then((r) => (r.ok && r.status === 200 ? r.json() : null))
+      .then((v: { today?: unknown; total?: unknown } | null) => {
+        if (v && typeof v.today === "number" && typeof v.total === "number") {
+          const detail = { today: v.today, total: v.total };
+          (window as unknown as Record<string, unknown>).__uiwangVisitCount = detail;
+          window.dispatchEvent(new CustomEvent("uiwang:visit-count", { detail }));
+        }
+      })
+      .catch(() => {
+        /* 통계 때문에 사용자 화면이 흔들릴 이유는 없다 */
+      });
   }, [pathname, mode]);
 
   return null;

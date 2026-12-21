@@ -38,12 +38,35 @@ export default function BuildBadge({ className = "" }: { className?: string }) {
 
   useEffect(() => {
     let alive = true;
+    const applyCount = (v: VisitorCount) => {
+      if (!alive || !v || typeof v.total !== "number") return;
+      setCount((prev) => {
+        // 방금 POST 로 받은 더 최신 값이 초기 GET 의 지연 응답으로 되감기지 않게 보호
+        if (prev && v.total < prev.total) return prev;
+        return v;
+      });
+    };
+
+    const cached = (window as unknown as Record<string, unknown>).__uiwangVisitCount as
+      | VisitorCount
+      | undefined;
+    if (cached && typeof cached.total === "number") {
+      applyCount(cached);
+    }
+
+    const onVisitCount = (e: Event) => {
+      const detail = (e as CustomEvent<VisitorCount>).detail;
+      if (detail && typeof detail.total === "number") {
+        // POST 직후 서버가 방금 재집계한 값이므로 무조건 최신으로 반영
+        if (alive) setCount(detail);
+      }
+    };
+    window.addEventListener("uiwang:visit-count", onVisitCount);
+
     const load = () => {
-      fetch("/api/visit")
+      fetch("/api/visit", { cache: "no-store" })
         .then((r) => (r.ok ? (r.json() as Promise<VisitorCount>) : null))
-        .then((v) => {
-          if (alive && v && typeof v.total === "number") setCount(v);
-        })
+        .then(applyCount)
         .catch(() => {
           /* 숫자 하나 못 받았다고 화면이 흔들릴 이유는 없다 */
         });
@@ -52,6 +75,7 @@ export default function BuildBadge({ className = "" }: { className?: string }) {
     const t = window.setInterval(load, REFRESH_MS);
     return () => {
       alive = false;
+      window.removeEventListener("uiwang:visit-count", onVisitCount);
       window.clearInterval(t);
     };
   }, []);
