@@ -1,6 +1,17 @@
 import type { NextConfig } from "next";
 import { execSync } from "node:child_process";
-import pkg from "./package.json";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+
+function appVersion(): string {
+  try {
+    const raw = readFileSync(path.join(process.cwd(), "package.json"), "utf8");
+    const parsed = JSON.parse(raw) as { version?: string };
+    return parsed.version?.trim() || "1.0.0";
+  } catch {
+    return "1.0.0";
+  }
+}
 
 /**
  * 화면 구석에 작게 찍을 빌드 버전.
@@ -22,7 +33,7 @@ function buildSha(): string {
 const nextConfig: NextConfig = {
   // 클라이언트 번들에 빌드 시점 값으로 박힌다
   env: {
-    NEXT_PUBLIC_APP_VERSION: pkg.version,
+    NEXT_PUBLIC_APP_VERSION: appVersion(),
     NEXT_PUBLIC_BUILD_SHA: buildSha(),
     NEXT_PUBLIC_BUILT_AT: new Date().toISOString(),
   },

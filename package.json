@@ -1,10 +1,12 @@
 {
   "name": "uiwanginside-1",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "build": "next build",
+    "build": "node scripts/bump-version.mjs && next build",
+    "build:no-bump": "SKIP_VERSION_BUMP=1 next build",
+    "version:bump": "node scripts/bump-version.mjs",
     "start": "next start",
     "lint": "eslint",
     "verify:geo": "node scripts/verify-geo.mjs",
