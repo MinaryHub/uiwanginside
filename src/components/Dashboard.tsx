@@ -414,7 +414,7 @@ function DashboardInner({
   >(null);
   const [activeDong, setActiveDong] = useState<string | null>(initial.dong);
   const [mapEngine, setMapEngine] = useState<MapEngineMode>("3d");
-  /** 초기 화면에는 대중교통 필터만 켜 두고, 나머지 카테고리는 사용자가 자유롭게 추가 선택한다. */
+  /** 초기 화면에서 지하 투시를 제외한 주요 지도 정보 필터를 기본 켜진 상태로 시작한다. */
   const [activeFilters, setActiveFilters] = useState<MapFilterId[]>(DEFAULT_MAP_FILTERS);
   const enableFilter = useCallback((id: MapFilterId) => {
     setActiveFilters((cur) => (cur.includes(id) ? cur : [...cur, id]));

@@ -451,8 +451,22 @@ export const MAP_FILTERS: MapFilterMeta[] = [
 
 export const ALL_MAP_FILTER_IDS: MapFilterId[] = MAP_FILTERS.map((f) => f.id);
 
-/** 초기 화면 기본 활성 필터 — 대중교통 정보만 깔끔하게 표시한다 */
-export const DEFAULT_MAP_FILTERS: MapFilterId[] = ["transit"];
+/** 초기 화면 기본 활성 필터 — 지하 투시(X-Ray)를 제외한 주요 생활·교통·도시 정보를 모두 켠 상태로 시작한다 */
+export const DEFAULT_MAP_FILTERS: MapFilterId[] = [
+  "transit",
+  "futureRail",
+  "devZones",
+  "trails",
+  "traffic",
+  "cctv",
+  "food",
+  "cafe",
+  "hospital",
+  "gov",
+  "school",
+  "mart",
+  "library",
+];
 
 export const MAP_FILTER_MAP = Object.fromEntries(
   MAP_FILTERS.map((f) => [f.id, f]),
@@ -651,15 +665,15 @@ export const DEFAULT_LAYERS_3D: PublicLayerState = {
   weatherFx: true,
   flights: true,
   dong3d: false,
-  traffic: false,
-  cctv: false,
+  traffic: true,
+  cctv: true,
   transit: true,
-  futureRail: false,
-  devZones: false,
+  futureRail: true,
+  devZones: true,
   underpasses: false,
-  trails: false,
-  medical: false,
-  library: false,
+  trails: true,
+  medical: true,
+  library: true,
   ev: false,
   factories: false,
   civic: false,
