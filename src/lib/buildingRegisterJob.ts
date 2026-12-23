@@ -174,14 +174,33 @@ function loadFootprints(): Promise<Footprints> {
 
 /* ── 외부 API ────────────────────────────────────────────────── */
 
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** 카카오가 호출량을 이유로 거절했다 — 429 말고 400 에 code -10 으로 답하기도 한다 */
+const isKakaoLimit = (status: number, body: string) =>
+  status === 429 || /"code"\s*:\s*-10\b|limit.*exceed|RequestThrottled/i.test(body);
+
+/** 호출량과 무관하게 이 요청 자체를 거절했다 (HTTP 400) */
+class KakaoRejected extends Error {}
+
 async function kakao<T>(pathAndQuery: string): Promise<T[]> {
-  const res = await timedFetch(
-    `https://dapi.kakao.com/v2/local/geo/${pathAndQuery}`,
-    { headers: { Authorization: `KakaoAK ${process.env.KAKAO_REST_KEY}` } },
-    6_000,
-  );
-  if (!res.ok) throw new Error(`카카오 좌표→주소 HTTP ${res.status}`);
-  return ((await res.json()) as { documents?: T[] }).documents ?? [];
+  for (let attempt = 0; ; attempt++) {
+    const res = await timedFetch(
+      `https://dapi.kakao.com/v2/local/geo/${pathAndQuery}`,
+      { headers: { Authorization: `KakaoAK ${process.env.KAKAO_REST_KEY}` } },
+      6_000,
+    );
+    if (res.ok) return ((await res.json()) as { documents?: T[] }).documents ?? [];
+    const body = await res.text();
+    // 초당 한도라면 잠깐 쉬면 풀린다
+    if (attempt < 3 && isKakaoLimit(res.status, body)) {
+      await sleep(700 * 2 ** attempt);
+      continue;
+    }
+    const api = pathAndQuery.split(".")[0];
+    const message = `카카오 ${api} HTTP ${res.status} — ${body.slice(0, 120)}`;
+    throw res.status === 400 && !isKakaoLimit(res.status, body) ? new KakaoRejected(message) : new Error(message);
+  }
 }
 
 async function lookupLot([lng, lat]: [number, number]): Promise<BuildingLot | null> {
@@ -198,13 +217,6 @@ async function lookupLot([lng, lat]: [number, number]): Promise<BuildingLot | nu
     lot: `${a.mountain_yn === "Y" ? 1 : 0}|${Number(a.main_address_no) || 0}|${Number(a.sub_address_no) || 0}`,
     road: r?.road_name ? `${squash(r.road_name)}|${Number(r.main_building_no) || 0}${sub ? `-${sub}` : ""}` : "",
   };
-}
-
-/** 법정동 코드(시군구 뒤 5자리). 의왕시가 아니면 빈 문자열 */
-async function lookupBjdong([lng, lat]: [number, number]): Promise<string> {
-  const docs = await kakao<{ region_type: string; code: string }>(`coord2regioncode.json?x=${lng}&y=${lat}`);
-  const code = docs.find((d) => d.region_type === "B")?.code ?? "";
-  return code.startsWith(SIGUNGU) ? code.slice(5, 10) : "";
 }
 
 export async function fetchRegisterPage(
@@ -236,6 +248,24 @@ export async function fetchRegisterPage(
   }, "building-register");
 }
 
+/** 카카오 조회 간격 — 여덟 갈래가 각각 이만큼은 쉬어 초당 60번 안팎을 넘지 않는다 */
+const KAKAO_GAP_MS = 110;
+
+/** 법정동 이름 → 코드(시군구 뒤 5자리). 의왕시 법정동은 10100 부터 100 씩 이어진다 */
+async function loadBjdongCodes(): Promise<Record<string, string>> {
+  const saved = await load<Record<string, string>>("bjdong");
+  if (saved) return saved;
+  const codes: Record<string, string> = {};
+  for (let n = 10100; n <= 11500; n += 100) {
+    const { items } = await fetchRegisterPage(String(n), 1, 1);
+    const name = /의왕시\s+(\S+동)(?=\s|$)/.exec(String(items[0]?.platPlc ?? ""))?.[1];
+    if (name) codes[name] = String(n);
+  }
+  if (Object.keys(codes).length === 0) throw new Error("건축물대장에서 의왕시 법정동을 찾지 못했습니다");
+  await save("bjdong", codes);
+  return codes;
+}
+
 /** 순서대로 나눠 주되 한꺼번에 limit 개까지만. 마감이 지나면 새로 시작하지 않는다 */
 async function pool<T>(items: readonly T[], limit: number, deadline: number, work: (item: T) => Promise<void>) {
   let next = 0;
@@ -264,7 +294,6 @@ interface JobStatus {
 }
 type LotTable = Record<string, BuildingLot | null>;
 interface DongRegister {
-  code: string;
   at: number;
   rows: RegisterRow[];
 }
@@ -285,41 +314,40 @@ async function runStep(deadline: number): Promise<void> {
   if (todo.length > 0) {
     // 몇 건 놓친 것은 다음 차례에 다시 묻는다. 잇따라 막히면 한도 초과로 보고 멈춘다
     let streak = 0;
+    const rejected: number[] = [];
     const { failure } = await pool(todo, 8, deadline, async (i) => {
       try {
-        lots[i] = await lookupLot(fp.points[i]);
+        [lots[i]] = await Promise.all([lookupLot(fp.points[i]), sleep(KAKAO_GAP_MS)]);
         streak = 0;
       } catch (e) {
+        if (e instanceof KakaoRejected) rejected.push(i);
         if (++streak >= 12) throw e;
       }
     });
+    // 거의 다 됐는데 몇 곳만 계속 거절되면 그 건물은 주소 없이 둔다. 처음부터 거절되면 설정 문제라 멈춘다
+    if (Object.keys(lots).length >= total * 0.97) for (const i of rejected) lots[i] = null;
     await save(lotKey, lots);
-    if (failure) throw failure;
+    if (failure && !(failure instanceof KakaoRejected && Object.keys(lots).length >= total * 0.97)) {
+      const why = failure instanceof Error ? failure.message : String(failure);
+      throw new Error(`주소 확인 ${Object.keys(lots).length}/${total}동에서 멈춤: ${why}`);
+    }
     if (Object.keys(lots).length < total) return setStatus(`주소 확인 ${Object.keys(lots).length}/${total}동`);
   }
 
-  const dongs = new Map<string, number>();
-  for (let i = 0; i < total; i++) {
-    const d = lots[i]?.dong;
-    if (d && !dongs.has(d)) dongs.set(d, i);
-  }
+  const codes = await loadBjdongCodes();
+  // 시 경계에 걸쳐 옆 시의 지번이 나온 건물은 의왕시 대장에 없다 — 코드가 없는 동은 건너뛴다
+  const dongs = [...new Set(Object.values(lots).map((l) => l?.dong ?? ""))].filter((d) => codes[d]);
   const rows: RegisterRow[] = [];
   let finished = 0;
-  for (const [dong, sample] of dongs) {
+  for (const dong of dongs) {
     const saved = await load<DongRegister>(`rows:${dong}`);
     if (saved && Date.now() - saved.at < REGISTER_TTL) {
       rows.push(...saved.rows);
       finished++;
       continue;
     }
-    if (Date.now() >= deadline) return setStatus(`대장 수집 ${finished}/${dongs.size}개 동`);
-    const code = saved?.code ?? (await lookupBjdong(fp.points[sample]));
-    if (!code) {
-      // 시 경계에 걸쳐 옆 시의 지번이 나온 건물 — 의왕시 대장에는 없다
-      await save(`rows:${dong}`, { code, at: Date.now(), rows: [] } satisfies DongRegister);
-      finished++;
-      continue;
-    }
+    if (Date.now() >= deadline) return setStatus(`대장 수집 ${finished}/${dongs.length}개 동`);
+    const code = codes[dong];
     const first = await fetchRegisterPage(code, 1);
     const pages: RegisterRow[][] = [first.items.map((it) => parseRegisterItem(dong, it))];
     const rest = Array.from({ length: Math.max(0, Math.ceil(first.total / PAGE_SIZE) - 1) }, (_, i) => i + 2);
@@ -327,9 +355,9 @@ async function runStep(deadline: number): Promise<void> {
       pages[page - 1] = (await fetchRegisterPage(code, page)).items.map((it) => parseRegisterItem(dong, it));
     });
     if (failure) throw failure;
-    if (!done) return setStatus(`대장 수집 ${finished}/${dongs.size}개 동`);
+    if (!done) return setStatus(`대장 수집 ${finished}/${dongs.length}개 동`);
     const list = pages.flat();
-    await save(`rows:${dong}`, { code, at: Date.now(), rows: list } satisfies DongRegister);
+    await save(`rows:${dong}`, { at: Date.now(), rows: list } satisfies DongRegister);
     rows.push(...list);
     finished++;
   }
