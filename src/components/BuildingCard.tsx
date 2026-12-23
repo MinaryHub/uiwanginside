@@ -18,7 +18,7 @@ const CIVIC_ICON: Record<NearbyCivicItem["kind"], string> = {
 /**
  * 3D 지도에서 건물을 눌렀을 때 뜨는 상세 카드.
  *
- * 벡터 타일의 실측 높이·추정 층수·SRTM 해발고도와
+ * 벡터 타일의 높이·건축물대장 층수(없으면 추정)·SRTM 해발고도와
  * /api/building 역지오코딩(도로명주소·건물명) 및 반경 내 의왕시 공공시설을 함께 보여준다.
  */
 export default function BuildingCard({
@@ -78,10 +78,14 @@ export default function BuildingCard({
           </div>
         </div>
         <div className="rounded-[var(--radius)] bg-[var(--surface-2)] px-2.5 py-2 text-center">
-          <div className="text-[11px] font-bold text-[var(--text-faint)]">추정 층수</div>
+          <div className="text-[11px] font-bold text-[var(--text-faint)]">
+            {building.register ? "층수" : "추정 층수"}
+          </div>
           <div className="tnum mt-0.5 text-[length:var(--text-base)] font-extrabold">
             {building.estimatedFloors != null && building.estimatedFloors > 0
-              ? `약 ${building.estimatedFloors}층`
+              ? building.register
+                ? `${building.estimatedFloors}층`
+                : `약 ${building.estimatedFloors}층`
               : "미상"}
           </div>
         </div>
@@ -92,6 +96,18 @@ export default function BuildingCard({
           </div>
         </div>
       </div>
+
+      {building.register && (
+        <p className="mt-2 text-[length:var(--text-xs)] text-[var(--text-muted)]">
+          {[
+            `건축물대장 · 지상 ${building.estimatedFloors}층`,
+            building.register.underground > 0 ? `지하 ${building.register.underground}층` : null,
+            building.register.year ? `${building.register.year}년 사용승인` : null,
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+        </p>
+      )}
 
       {/* 지번 / 도로명 주소 */}
       {(info?.roadAddress || info?.lotAddress) && (

@@ -4352,6 +4352,10 @@ export default function Map3D(props: Map3DProps) {
                 heightM,
                 minHeightM,
                 estimatedFloors,
+                register:
+                  propsObj.ug != null
+                    ? { underground: Number(propsObj.ug), year: Number(propsObj.yr) || null }
+                    : null,
                 elevationM: typeof elev === "number" && Number.isFinite(elev) ? elev : null,
                 dong: dongFor(e.lngLat.lat, e.lngLat.lng),
                 osmName:

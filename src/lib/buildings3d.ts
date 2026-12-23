@@ -1,5 +1,7 @@
 import type { ExpressionSpecification } from "maplibre-gl";
+import { registeredHeight, type BuildingFloorsPayload } from "./buildingRegister";
 import type { ResolvedMood } from "./map3d";
+import type { ApiEnvelope } from "./types";
 
 /**
  * 의왕시 Overture Maps 3D 건축물 델타 인코딩 페이로드 디코더 및
@@ -245,32 +247,49 @@ function buildRoofStrips(
   return strips;
 }
 
-export function decodeBuildings3D(payload: CompactBuildingsPayload): DecodedBuildings3D {
-  const [ox, oy] = payload.origin;
-  const invScale = 1 / payload.scale;
+/** 델타로 줄인 좌표열을 닫힌 [lng, lat] 고리로 푼다 */
+export function decodeRing(
+  { origin: [ox, oy], scale }: Pick<CompactBuildingsPayload, "origin" | "scale">,
+  flat: readonly number[],
+): [number, number][] {
+  const invScale = 1 / scale;
+  let x = flat[0];
+  let y = flat[1];
+  const ring: [number, number][] = [[ox + x * invScale, oy + y * invScale]];
+  for (let i = 2; i < flat.length; i += 2) {
+    x += flat[i];
+    y += flat[i + 1];
+    ring.push([ox + x * invScale, oy + y * invScale]);
+  }
+  ring.push(ring[0]);
+  return ring;
+}
+
+/** @param register 건축물대장 층수 — 있으면 추정 층수·높이 대신 쓴다 */
+export function decodeBuildings3D(
+  payload: CompactBuildingsPayload,
+  register: BuildingFloorsPayload | null = null,
+): DecodedBuildings3D {
+  // 건물 순번으로 이어져 있어 자료의 판이 다르면 엉뚱한 건물에 붙는다
+  const registered =
+    register?.release === payload.release && register.count === payload.buildings.length
+      ? register.floors
+      : {};
   const buildings: GeoJSON.Feature[] = [];
   const roofs: GeoJSON.Feature[] = [];
 
   for (let idx = 0; idx < payload.buildings.length; idx++) {
     const tuple = payload.buildings[idx];
     const flat = tuple[0];
-    const h = tuple[1];
     const c = tuple[2];
-    const f = tuple[3];
+    const reg = registered[idx];
+    const f = reg ? reg[0] : tuple[3];
+    const h = reg ? registeredHeight(reg, c, { h: tuple[1], f: tuple[3] }) : tuple[1];
     const mh = tuple.length >= 5 ? (tuple[4] as number) : 0;
     const n = tuple.length >= 6 ? (tuple[5] as string) : "";
 
     if (!flat || flat.length < 6) continue;
-    const ring: [number, number][] = [];
-    let x = flat[0];
-    let y = flat[1];
-    ring.push([ox + x * invScale, oy + y * invScale]);
-    for (let i = 2; i < flat.length; i += 2) {
-      x += flat[i];
-      y += flat[i + 1];
-      ring.push([ox + x * invScale, oy + y * invScale]);
-    }
-    ring.push(ring[0]);
+    const ring = decodeRing(payload, flat);
 
     buildings.push({
       type: "Feature",
@@ -281,6 +300,8 @@ export function decodeBuildings3D(payload: CompactBuildingsPayload): DecodedBuil
         c,
         f,
         n,
+        // 건축물대장에서 온 값 — 지하층수와 사용승인 연도(0 = 기재 없음)
+        ...(reg ? { ug: reg[2], yr: reg[3] } : {}),
       },
       geometry: {
         type: "Polygon",
@@ -355,14 +376,27 @@ export function decodeBuildings3D(payload: CompactBuildingsPayload): DecodedBuil
 
 let cachedBuildingsPromise: Promise<DecodedBuildings3D> | null = null;
 
+/** 건축물대장 층수. 늦거나 실패하면 추정 층수로 그린다 — 건물이 늦게 뜨는 것보다 낫다 */
+async function loadRegisteredFloors(): Promise<BuildingFloorsPayload | null> {
+  try {
+    const res = await fetch("/api/building-floors", { signal: AbortSignal.timeout(4_000) });
+    const json = (await res.json()) as ApiEnvelope<BuildingFloorsPayload>;
+    return json.ok ? json.data : null;
+  } catch {
+    return null;
+  }
+}
+
 export function loadUiwangBuildings3D(): Promise<DecodedBuildings3D> {
   if (!cachedBuildingsPromise) {
-    cachedBuildingsPromise = fetch("/geo/uiwang-buildings.json")
-      .then((res) => {
+    cachedBuildingsPromise = Promise.all([
+      fetch("/geo/uiwang-buildings.json").then((res) => {
         if (!res.ok) throw new Error(`건축물 데이터 로드 실패 (${res.status})`);
         return res.json() as Promise<CompactBuildingsPayload>;
-      })
-      .then(decodeBuildings3D)
+      }),
+      loadRegisteredFloors(),
+    ])
+      .then(([payload, register]) => decodeBuildings3D(payload, register))
       .catch((err) => {
         cachedBuildingsPromise = null;
         throw err;

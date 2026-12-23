@@ -46,7 +46,7 @@
 ## 주요 기능
 
 ### 1. 3D WebGL 스마트시티 지도 (`MapLibre GL v6`)
-- **의왕 전역 정밀 3D 건축물 & 모던 외장**: Overture Maps 기반 건물 형상·층수·실제 높이에 모서리 라운딩(`fill-extrusion-rounded-corner-distance`)을 적용하고, **낮·노을**에는 포슬린 화이트·쿨 스톤·유리 커튼월 외벽과 에코 쿨루프를, **야경**에는 창문 불빛·가로등·호수 수변 산책로 조명을 입힙니다. 창 한 줄이 그 건물의 한 층이라 창 줄 수가 건물 카드의 층수와 같습니다(`src/lib/buildingWalls.ts`). 층수는 Overture(OSM) 기록이 있는 1,145동은 그 값을, 나머지는 높이나 바닥 면적으로 추정한 값을 씁니다.
+- **의왕 전역 정밀 3D 건축물 & 모던 외장**: Overture Maps 기반 건물 형상·층수·실제 높이에 모서리 라운딩(`fill-extrusion-rounded-corner-distance`)을 적용하고, **낮·노을**에는 포슬린 화이트·쿨 스톤·유리 커튼월 외벽과 에코 쿨루프를, **야경**에는 창문 불빛·가로등·호수 수변 산책로 조명을 입힙니다. 창 한 줄이 그 건물의 한 층이라 창 줄 수가 건물 카드의 층수와 같습니다(`src/lib/buildingWalls.ts`). 층수는 **국토교통부 건축물대장**의 지상층수를 쓰고(`/api/building-floors`), 대장과 이어지지 않은 건물만 Overture(OSM) 기록이나 추정값을 씁니다.
 - **3D 공원 수목 · 호수 윤슬 · 위계형 도로**: 의왕시 62개 공원·백운/왕송호수·학의천/안양천에 3D 입체 수관과 태양 방향 수목 그림자를 배치하고, 호수 연안 수심선·수면 윤슬(해/달 반사 광택)·고속/간선도로 중앙선 대비로 세련된 스마트시티 경관을 구현합니다.
 - **미래 도시 빛 레이어 (`cityLights`)**: 3D 건물과 깊이를 공유하는 WebGL2 커스텀 레이어로 지붕선·수직 모서리(낮 흰 모형선 / 야경 타워 크라운 / 트윈 홀로그램 와이어), 도로를 달리는 전조등·후미등, 20층+ 타워 옥상 항공장애등을 그립니다. 차량 불빛과 옥상 태양광·정원은 **실측 자료가 아닌 연출**이며, `절전` 화질에서는 빛 레이어를 끄고 '동작 줄이기' 설정에서는 움직임을 멈춥니다.
 - **디지털 트윈 모드**: 청록빛 발광 건축 매스와 100m 바닥 격자, 도시를 훑는 파동, 간선도로·실시간 소통 빛줄기가 흐르는 디지털 트윈 뷰를 지원합니다.
@@ -81,7 +81,7 @@
 
 ## 공공데이터 출처 및 갱신 주기
 
-전체 데이터 목록과 제공 기관은 서비스 내 **`/opendata`** (`src/lib/datasets.ts`), 19종 외부 API·DB 실시간 점검 상태는 **`/status`** (`/api/health`)에서 확인할 수 있습니다.
+전체 데이터 목록과 제공 기관은 서비스 내 **`/opendata`** (`src/lib/datasets.ts`), 20종 외부 API·DB 실시간 점검 상태는 **`/status`** (`/api/health`)에서 확인할 수 있습니다.
 
 | 분야 | 제공 데이터 | 주요 출처 | 클라이언트 갱신 주기 |
 | --- | --- | --- | --- |
@@ -140,6 +140,7 @@ npm run cctv:fetch       # 의왕시 방범 CCTV 스냅샷 갱신
 | `FACTORY_SERVICE_KEY` | data.go.kr (경기도 의왕시 공장 현황 `15126591`) | 제조업 현황·공장 마커 (미입력 시 폴백) |
 | `EV_CHARGER_SERVICE_KEY` | data.go.kr (한국환경공단 충전소 정보) | 전기차 충전소 실시간 상태 (미입력 시 폴백) |
 | `LIBRARY_SERVICE_KEY` | data.go.kr (전국도서관표준데이터) | 공공도서관 폴백 (미입력 시 폴백) |
+| `BUILDING_SERVICE_KEY` | data.go.kr (국토교통부 건축HUB 건축물대장정보) | 3D 건물 실제 층수·높이 (미입력 시 `KMA_SERVICE_KEY` 재사용, `KAKAO_REST_KEY`·`DATABASE_URL` 필요) |
 | `GBIS_SERVICE_KEY` | data.go.kr (경기도 버스도착·위치·노선) | 버스 도착·실시간 위치·경로 |
 | `TAGO_SERVICE_KEY` | data.go.kr (국토교통부 TAGO 버스위치) | 버스 위치 2차 보조 (미입력 시 `GBIS_SERVICE_KEY` 재사용) |
 | `GG_DATA_KEY` | [data.gg.go.kr](https://data.gg.go.kr) | 버스정류소·도서관·문화행사·의왕사랑상품권 |
@@ -172,7 +173,7 @@ uiwanginside/
    │  ├─ layout.tsx            # SEO(OG/JSON-LD) · PWA 매니페스트 · 뷰포트 설정
    │  ├─ globals.css           # 스마트시티 글래스 토큰 · Pretendard 타이포그래피
    │  ├─ opendata/             # 공공데이터 출처·갱신주기 안내 페이지
-   │  ├─ status/               # 19종 외부 API·DB 연동 상태 실시간 진단 페이지
+   │  ├─ status/               # 20종 외부 API·DB 연동 상태 실시간 진단 페이지
    │  ├─ stats/[token]/        # 비공개 접속 통계 페이지
    │  └─ api/                  # 28개 공공데이터 프록시·캐시·수집 Route Handlers
    ├─ components/
