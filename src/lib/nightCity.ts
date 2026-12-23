@@ -181,10 +181,10 @@ export const NIGHT_ROOF_COLOR: ExpressionSpecification = [
   "match",
   ["get", "c"],
   "c",
-  "#2c3854",
+  "#202b46",
   "a",
-  "#27324c",
-  "#243047",
+  "#1c263e",
+  "#1a2338",
 ];
 
 /** 야경에서 보이는 레이어 */
@@ -197,22 +197,18 @@ export const NIGHT_LIGHT_LAYERS = [
   "night-lakeside-glow",
   "night-lakeside-core",
   "night-bldg-sparkle",
-  "night-tower-beacons",
 ] as const;
 
-/** 노을(일몰) 시간대에도 은은하게 켜지는 수변·고층 항공장애등 레이어 */
+/** 노을(일몰) 시간대에도 은은하게 켜지는 수변 조명 레이어 */
 export const DUSK_ACCENT_LAYERS = [
   "night-lakeside-glow",
   "night-lakeside-core",
-  "night-tower-beacons",
 ] as const;
 
 /** 건물 불빛 점 소스 — 건물 자료를 받은 뒤 setNightBuildingLights 로 채운다 */
 export const NIGHT_BUILDING_LIGHTS_SOURCE = "night-bldg-lights-src";
 /** 백운·왕송호수 야간·노을 수변 산책로 조명 소스 */
 export const NIGHT_LAKESIDE_SOURCE = "night-lakeside-src";
-/** 20층+(58m+) 고층 타워 옥상 항공장애등 소스 */
-export const NIGHT_BEACONS_SOURCE = "night-beacons-src";
 
 const M_PER_LNG = 88_650;
 const M_PER_LAT = 111_132;
@@ -229,12 +225,8 @@ function hash01(x: number, y: number): number {
  *   s  0~1 고정 난수 — 반짝이는 점을 고르고 색을 정한다
  * 줌 아웃하면 지도 타일의 건물이 사라져 도시가 꺼져 보이므로, 이 점들이 멀리서도 야경을 만든다.
  */
-export function buildingLightPoints(fc: GeoJSON.FeatureCollection): {
-  lights: GeoJSON.FeatureCollection;
-  beacons: GeoJSON.FeatureCollection;
-} {
+export function buildingLightPoints(fc: GeoJSON.FeatureCollection): GeoJSON.FeatureCollection {
   const out: GeoJSON.Feature[] = [];
-  const beacons: GeoJSON.Feature[] = [];
   for (const f of fc.features) {
     if (f.geometry.type !== "Polygon") continue;
     const ring = f.geometry.coordinates[0];
@@ -262,32 +254,16 @@ export function buildingLightPoints(fc: GeoJSON.FeatureCollection): {
       properties: { w, s: hash01(cx * 1000, cy * 1000), c: props.c ?? "" },
       geometry: { type: "Point", coordinates: [cx, cy] },
     });
-    // 58m+(약 20층+) 초고층 타워 옥상 항공장애등 포인트
-    if (h >= 58) {
-      beacons.push({
-        type: "Feature",
-        properties: { h },
-        geometry: { type: "Point", coordinates: [cx, cy] },
-      });
-    }
   }
-  return {
-    lights: { type: "FeatureCollection", features: out },
-    beacons: { type: "FeatureCollection", features: beacons },
-  };
+  return { type: "FeatureCollection", features: out };
 }
 
-/** 건물 불빛 점과 초고층 항공장애등 소스를 채운다 */
+/** 건물 불빛 점 소스를 채운다 */
 export function setNightBuildingLights(map: MlMap, buildings: GeoJSON.FeatureCollection): void {
-  const { lights, beacons } = buildingLightPoints(buildings);
   const src = map.getSource(NIGHT_BUILDING_LIGHTS_SOURCE) as
     | { setData: (d: GeoJSON.FeatureCollection) => void }
     | undefined;
-  src?.setData(lights);
-  const bSrc = map.getSource(NIGHT_BEACONS_SOURCE) as
-    | { setData: (d: GeoJSON.FeatureCollection) => void }
-    | undefined;
-  bSrc?.setData(beacons);
+  src?.setData(buildingLightPoints(buildings));
 }
 
 /** 의왕시 경계 — 가로등·동네 불빛은 관내만 밝힌다 */
@@ -328,12 +304,6 @@ export function addNightLightLayers(
     map.addSource(NIGHT_LAKESIDE_SOURCE, {
       type: "geojson",
       data: buildLakesidePromenadeGeoJSON(),
-    });
-  }
-  if (!map.getSource(NIGHT_BEACONS_SOURCE)) {
-    map.addSource(NIGHT_BEACONS_SOURCE, {
-      type: "geojson",
-      data: { type: "FeatureCollection", features: [] },
     });
   }
 
@@ -619,39 +589,6 @@ export function addNightLightLayers(
       sparkleBeforeId(map),
     );
   }
-
-  // 5) 20층+(58m+) 초고층 타워 옥상 항공장애등 — 은은한 적색 점광으로 스카이라인 깊이 강조
-  if (!map.getLayer("night-tower-beacons")) {
-    map.addLayer(
-      {
-        id: "night-tower-beacons",
-        type: "heatmap",
-        source: NIGHT_BEACONS_SOURCE,
-        minzoom: 12.0,
-        layout: { visibility: "none" },
-        paint: {
-          "heatmap-weight": 1,
-          "heatmap-intensity": ["interpolate", ["linear"], ["zoom"], 12, 1.0, 15, 1.35],
-          "heatmap-radius": ["interpolate", ["linear"], ["zoom"], 12, 2.6, 14.5, 4.2, 16.5, 5.6],
-          "heatmap-color": [
-            "interpolate",
-            ["linear"],
-            ["heatmap-density"],
-            0,
-            "rgba(255,68,85,0)",
-            0.25,
-            "rgba(255,68,85,0.28)",
-            0.6,
-            "rgba(255,82,96,0.72)",
-            1,
-            "rgba(255,210,214,0.95)",
-          ],
-          "heatmap-opacity": 0.82,
-        },
-      },
-      sparkleBeforeId(map),
-    );
-  }
 }
 
 /** 반짝이는 불빛을 둘 자리 — 지금까지 쌓인 3D 건물 레이어 바로 위 */
@@ -666,8 +603,8 @@ function sparkleBeforeId(map: MlMap): string | undefined {
 
 /**
  * 야경·노을 도시 조명 가시성 전환.
- * - `"night"` 또는 `true`: 전체 야간 도시 불빛(가로등·광채·수변·타워 항공장애등) 점등
- * - `"dusk"`: 노을 시간대에 수변 산책로 조명과 고층 타워 항공장애등만 은은하게 점등
+ * - `"night"` 또는 `true`: 전체 야간 도시 불빛(가로등·광채·수변) 점등
+ * - `"dusk"`: 노을 시간대에 수변 산책로 조명만 은은하게 점등
  * - `"off"` 또는 `false`: 모두 소등
  */
 export function setNightLightsVisible(map: MlMap, mode: boolean | "off" | "dusk" | "night"): void {
@@ -683,8 +620,5 @@ export function setNightLightsVisible(map: MlMap, mode: boolean | "off" | "dusk"
   }
   if (map.getLayer("night-lakeside-core")) {
     map.setPaintProperty("night-lakeside-core", "line-opacity", resolved === "dusk" ? 0.52 : 0.85);
-  }
-  if (map.getLayer("night-tower-beacons")) {
-    map.setPaintProperty("night-tower-beacons", "heatmap-opacity", resolved === "dusk" ? 0.45 : 0.82);
   }
 }

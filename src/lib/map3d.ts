@@ -115,9 +115,10 @@ export const MOOD_SPECS: Record<ResolvedMood, MoodSpec> = {
     hillshadeHighlight: "#f8fcff",
     hillshadeShadow: "#354f6b",
     hillshadeAccent: "#506f8f",
-    maskColor: "#1b2a40",
-    maskOpacityDim: 0.5,
-    maskOpacitySoft: 0.34,
+    // 시 바깥은 회색으로 누르지 않고 밝은 안개로 지운다 — 건축 모형의 흰 받침처럼
+    maskColor: "#dbe7f3",
+    maskOpacityDim: 0.74,
+    maskOpacitySoft: 0.6,
     borderGlow: "#38bdf8",
     borderCore: "#0ea5e9",
     base: {
@@ -169,9 +170,9 @@ export const MOOD_SPECS: Record<ResolvedMood, MoodSpec> = {
     hillshadeHighlight: "#ffebd8",
     hillshadeShadow: "#43496b",
     hillshadeAccent: "#6e6b8a",
-    maskColor: "#1c1a33",
-    maskOpacityDim: 0.56,
-    maskOpacitySoft: 0.4,
+    maskColor: "#8d7f9d",
+    maskOpacityDim: 0.62,
+    maskOpacitySoft: 0.48,
     borderGlow: "#7dd3fc",
     borderCore: "#38bdf8",
     base: {

@@ -136,6 +136,7 @@ import {
   DEFAULT_LAYERS_3D,
   DEFAULT_MAP_FILTERS,
   MAP_FILTER_MAP,
+  resolveLightingMood,
   spanToZoom3D,
   type CameraPreset,
   type Dong3DMetric,
@@ -635,6 +636,24 @@ function DashboardInner({
     };
   }, [layers3d, activeFilters, busAlert, mode, dong3dMetric]);
   const is3d = mapEngine === "3d";
+
+  // 지도가 어두우면(야경·트윈·지하 투시) 패널과 버튼도 어두운 유리로 바꾼다
+  useEffect(() => {
+    const root = document.documentElement;
+    const sync = () => {
+      const mood = resolveLightingMood(lightingMood);
+      const dark = is3d && (effectiveLayers.underpasses || mood === "night" || mood === "twin");
+      if (dark) root.dataset.hud = "dark";
+      else delete root.dataset.hud;
+    };
+    sync();
+    // 자동 조명은 해가 지면 스스로 야경이 된다
+    const timer = window.setInterval(sync, 60_000);
+    return () => {
+      window.clearInterval(timer);
+      delete root.dataset.hud;
+    };
+  }, [is3d, lightingMood, effectiveLayers.underpasses]);
 
   const filterPlaceCategories = useMemo(
     () =>
