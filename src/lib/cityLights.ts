@@ -4,13 +4,23 @@ import type {
   Map as MlMap,
 } from "maplibre-gl";
 import type { ResolvedMood, ResolvedQuality } from "./map3d";
+import {
+  buildWalls,
+  createFacadeTexture,
+  WALL_FRAG,
+  WALL_STRIDE,
+  WALL_VERT,
+  type WallGeometry,
+} from "./buildingWalls";
+import { M, ORIGIN_X, ORIGIN_Y, toX, toY } from "./mapMeters";
 import { UIWANG_ROADS } from "./uiwang-roads";
 
 /**
  * 미래 도시 빛 레이어 — 지도와 같은 깊이 버퍼를 쓰는 WebGL2 커스텀 레이어.
  *
  * MapLibre 의 fill-extrusion 은 면만 칠할 수 있어 건물 모서리가 배경에 녹아들고,
- * line 레이어는 바닥에 붙어 있어 지붕선을 그릴 수 없다. 이 레이어가 그 둘을 메운다.
+ * line 레이어는 바닥에 붙어 있어 지붕선을 그릴 수 없고, 벽 무늬는 크기가 화면 픽셀에 묶여
+ * 층수를 나타낼 수 없다. 이 레이어가 그 셋을 메운다.
  *
  *   1. 모서리선  지붕 윤곽과 수직 모서리. 낮에는 건축 모형 같은 얇은 흰 선,
  *                밤에는 고층 타워의 크라운 조명, 트윈에서는 도시 전체가 홀로그램 와이어로 선다.
@@ -18,27 +28,12 @@ import { UIWANG_ROADS } from "./uiwang-roads";
  *                실시간 교통량이 아니라 연출이다 (소통 정보는 교통상황 필터가 따로 그린다).
  *
  *   3. 항공장애등 58m(약 20층)+ 타워의 지붕 모서리에서 천천히 깜빡이는 붉은 등.
+ *   4. 외벽      층수만큼 창 줄을 낸 벽면 (buildingWalls). 낮·노을·야경에 그린다.
  *
- * 선분마다 인스턴스 하나, 사각형 하나로 그려 전체가 드로우콜 두 번이다.
+ * 선분·벽면마다 인스턴스 하나, 사각형 하나로 그려 전체가 드로우콜 세 번이다.
  */
 
 export const CITY_LIGHTS_LAYER_ID = "uiwang-city-lights";
-
-const RAD = Math.PI / 180;
-const EARTH_CIRCUMFERENCE = 40_075_016.686;
-/** 기준점 — 좌표를 여기서부터의 미터로 저장해 float32 에서도 cm 정밀도를 지킨다 */
-const ORIGIN_LNG = 126.985;
-const ORIGIN_LAT = 37.355;
-const ORIGIN_X = (ORIGIN_LNG + 180) / 360;
-const ORIGIN_Y = mercY(ORIGIN_LAT);
-/** 1m 의 메르카토르 길이 */
-const M = 1 / (EARTH_CIRCUMFERENCE * Math.cos(ORIGIN_LAT * RAD));
-
-function mercY(lat: number): number {
-  return (180 - (180 / Math.PI) * Math.log(Math.tan(Math.PI / 4 + (lat * RAD) / 2))) / 360;
-}
-const toX = (lng: number) => ((lng + 180) / 360 - ORIGIN_X) / M;
-const toY = (lat: number) => (mercY(lat) - ORIGIN_Y) / M;
 
 /** 0~1 고정 난수 — 같은 건물·도로는 늘 같은 색과 박자를 갖는다 */
 function hash01(x: number, y: number): number {
@@ -150,6 +145,14 @@ export interface CityLightsState {
   liftM: number;
   growFrom: number;
   growTo: number;
+  /** Map3D 가 setLight 로 넘기는 값과 같은 방향광 — 외벽 밝기를 다른 건물과 맞춘다 */
+  light: { color: string; intensity: number; position: readonly [number, number, number] };
+}
+
+/** 창 있는 외벽을 그리는 조건. Map3D 가 옥상 덮개를 켤 때도 같은 조건을 쓴다 */
+export function showsWalls(mood: ResolvedMood, quality: ResolvedQuality, xray: boolean): boolean {
+  if (xray || mood === "twin") return false;
+  return mood === "night" || quality !== "low";
 }
 
 /* ── 셰이더 ─────────────────────────────────────────────────── */
@@ -351,12 +354,14 @@ interface EdgeGeometry {
   owner: Uint16Array;
   /** 건물 중심 [lng, lat, …] — fill-extrusion 과 같은 자리의 지형 고도를 쓴다 */
   centers: Float64Array;
+  walls: WallGeometry;
 }
 
 function buildEdges(fc: GeoJSON.FeatureCollection): EdgeGeometry {
   const out: number[] = [];
   const owner: number[] = [];
   const centers: number[] = [];
+  const footprints: Parameters<typeof buildWalls>[0][number][] = [];
   for (const f of fc.features) {
     if (f.geometry.type !== "Polygon") continue;
     const ring = f.geometry.coordinates[0];
@@ -374,6 +379,7 @@ function buildEdges(fc: GeoJSON.FeatureCollection): EdgeGeometry {
     const id = centers.length / 2;
     centers.push(cx, cy);
     const seed = hash01(cx * 1000, cy * 1000);
+    footprints.push({ ring: ring.slice(0, n), feature: f, seed });
     // 벽면에서 12cm 바깥으로 띄워 겹침 깜빡임을 막는다
     const ox = toX(cx);
     const oy = toY(cy);
@@ -418,6 +424,7 @@ function buildEdges(fc: GeoJSON.FeatureCollection): EdgeGeometry {
     count: owner.length,
     owner: new Uint16Array(owner),
     centers: new Float64Array(centers),
+    walls: buildWalls(footprints),
   };
 }
 
@@ -523,6 +530,19 @@ interface Pass {
 
 const TWEEN_MS = 700;
 
+/** MapLibre 와 같은 방식으로 광원의 구면 좌표를 벡터로 바꾼다 */
+function lightVector([r, azimuth, polar]: readonly [number, number, number]): RGB {
+  const a = ((azimuth + 90) * Math.PI) / 180;
+  const p = (polar * Math.PI) / 180;
+  return [r * Math.cos(a) * Math.sin(p), r * Math.sin(a) * Math.sin(p), r * Math.cos(p)];
+}
+
+/** "#rrggbb" → 0~1 */
+function hexToRgb(hex: string): RGB {
+  const v = /^#[0-9a-f]{6}$/i.test(hex) ? parseInt(hex.slice(1), 16) : 0xffffff;
+  return [(v >> 16) / 255, ((v >> 8) & 255) / 255, (v & 255) / 255];
+}
+
 export class CityLightsLayer implements CustomLayerInterface {
   readonly id = CITY_LIGHTS_LAYER_ID;
   readonly type = "custom" as const;
@@ -535,6 +555,9 @@ export class CityLightsLayer implements CustomLayerInterface {
   private ground: Float32Array | null = null;
   private edgePass: Pass | null = null;
   private roadPass: Pass | null = null;
+  private wallPass: Pass | null = null;
+  private wallGround: Float32Array | null = null;
+  private facades: { day?: WebGLTexture | null; night?: WebGLTexture | null } = {};
   private groundTimer: number | null = null;
   private frameTimer: number | null = null;
   /** 지형이 켜졌는데 고도를 아직 못 받았으면 선이 땅속에 뜬다 — 받을 때까지 그리지 않는다 */
@@ -553,6 +576,7 @@ export class CityLightsLayer implements CustomLayerInterface {
     this.startedAt = performance.now();
     this.reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
     this.roads ??= buildRoads();
+    this.facades = {};
     this.createPasses();
     map.on("sourcedata", this.onSourceData);
     map.on("terrain", this.queueGround);
@@ -571,7 +595,10 @@ export class CityLightsLayer implements CustomLayerInterface {
     this.groundTimer = this.frameTimer = null;
     this.destroyPass(gl, this.edgePass);
     this.destroyPass(gl, this.roadPass);
-    this.edgePass = this.roadPass = null;
+    this.destroyPass(gl, this.wallPass);
+    this.edgePass = this.roadPass = this.wallPass = null;
+    for (const t of Object.values(this.facades)) if (t) gl.deleteTexture(t);
+    this.facades = {};
     this.map = null;
     this.gl = null;
   }
@@ -579,9 +606,12 @@ export class CityLightsLayer implements CustomLayerInterface {
   setBuildings(fc: GeoJSON.FeatureCollection): void {
     this.edges = buildEdges(fc);
     this.ground = new Float32Array(this.edges.count);
+    this.wallGround = new Float32Array(this.edges.walls.count);
     if (this.gl) {
       this.destroyPass(this.gl, this.edgePass);
+      this.destroyPass(this.gl, this.wallPass);
       this.edgePass = this.createEdgePass(this.gl);
+      this.wallPass = this.createWallPass(this.gl);
     }
     this.queueGround();
     this.map?.triggerRepaint();
@@ -599,7 +629,9 @@ export class CityLightsLayer implements CustomLayerInterface {
   render(gl: WebGLRenderingContext | GL, args: CustomRenderMethodInput): void {
     const map = this.map;
     const state = this.state;
-    if (!map || !state || state.quality === "low") return;
+    if (!map || !state) return;
+    const walls = showsWalls(state.mood, state.quality, state.xray);
+    if (state.quality === "low" && !walls) return;
     const gl2 = gl as GL;
     const look = LOOKS[state.xray ? "xray" : state.mood];
     const now = performance.now();
@@ -628,6 +660,16 @@ export class CityLightsLayer implements CustomLayerInterface {
       return u;
     };
 
+    const grow = Math.min(1, Math.max(0, (zoom - state.growFrom) / (state.growTo - state.growFrom)));
+    if (walls && state.buildings && this.groundReady && grow > 0.02) {
+      this.drawWalls(gl2, state, grow, fadeIn);
+    }
+    if (state.quality === "low") {
+      gl2.depthMask(true);
+      if (fadeIn < 1) map.triggerRepaint();
+      return;
+    }
+
     if (this.roadPass && this.roads && look.traffic > 0) {
       const u = shared(this.roadPass);
       gl2.uniform1f(u.get("u_pxPerM")!, pxPerM);
@@ -642,7 +684,6 @@ export class CityLightsLayer implements CustomLayerInterface {
 
     if (this.edgePass && this.edges && state.buildings && this.groundReady) {
       const u = shared(this.edgePass);
-      const grow = Math.min(1, Math.max(0, (zoom - state.growFrom) / (state.growTo - state.growFrom)));
       // 전경에서는 선이 뭉쳐 하얗게 뜨므로 옅게, 동네로 들어올수록 또렷하게
       const zoomFade = 0.3 + 0.7 * Math.min(1, Math.max(0, (zoom - 12.6) / 2.4));
       const a = fadeIn * zoomFade;
@@ -667,6 +708,39 @@ export class CityLightsLayer implements CustomLayerInterface {
   }
 
   /* 내부 */
+
+  private drawWalls(gl: GL, state: CityLightsState, grow: number, alpha: number): void {
+    const pass = this.wallPass;
+    if (!pass || !this.edges) return;
+    const key = state.mood === "night" ? "night" : "day";
+    if (this.facades[key] === undefined) this.facades[key] = createFacadeTexture(gl, key === "night");
+    const texture = this.facades[key];
+    if (!texture) return;
+    gl.useProgram(pass.program);
+    const u = pass.uniforms;
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, texture);
+    gl.uniform1i(u.get("u_facades")!, 0);
+    gl.uniformMatrix4fv(u.get("u_matrix")!, false, this.matrix);
+    gl.uniform2f(u.get("u_depth")!, this.depth[0], this.depth[1]);
+    gl.uniform1f(u.get("u_grow")!, grow);
+    gl.uniform1f(u.get("u_lift")!, state.liftM);
+    // 지형을 켜면 MapLibre 도 건물 바닥을 10m 아래까지 내려 비탈의 틈을 막는다
+    gl.uniform1f(u.get("u_skirt")!, this.map?.getTerrain() ? 10 : 0);
+    gl.uniform1f(u.get("u_night")!, key === "night" ? 1 : 0);
+    gl.uniform1f(u.get("u_alpha")!, alpha);
+    gl.uniform3fv(u.get("u_lightPos")!, lightVector(state.light.position));
+    gl.uniform3fv(u.get("u_lightColor")!, hexToRgb(state.light.color));
+    gl.uniform1f(u.get("u_lightIntensity")!, state.light.intensity);
+    // 뒷벽이 지붕 가장자리로 비치지 않게 카메라를 향한 벽만 그린다
+    gl.enable(gl.CULL_FACE);
+    gl.frontFace(gl.CCW);
+    gl.cullFace(gl.BACK);
+    gl.bindVertexArray(pass.vao);
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.edges.walls.count);
+    gl.disable(gl.CULL_FACE);
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, null);
+  }
 
   /** 지도 행렬에 기준점 이동·미터 배율을 배정밀도로 곱해 둔다. 화면 중심의 w 를 돌려준다 */
   private updateMatrix(m: ArrayLike<number>, map: MlMap): number {
@@ -726,26 +800,30 @@ export class CityLightsLayer implements CustomLayerInterface {
       terrainOn ? (map.queryTerrainElevation([lng, lat]) ?? 0) : 0;
     let changed = false;
 
-    if (this.edges && this.ground && this.edgePass) {
-      const { centers, owner, count } = this.edges;
+    if (this.edges) {
+      const { centers, owner, walls } = this.edges;
       const perBuilding = new Float32Array(centers.length / 2);
       for (let i = 0; i < perBuilding.length; i++) {
         perBuilding[i] = at(centers[i * 2], centers[i * 2 + 1]);
       }
       this.groundReady = !terrainOn || perBuilding.some((z) => z !== 0);
-      let dirty = false;
-      for (let i = 0; i < count; i++) {
-        const z = perBuilding[owner[i]];
-        if (Math.abs(z - this.ground[i]) > 0.05) {
-          this.ground[i] = z;
-          dirty = true;
+      const sync = (pass: Pass | null, ground: Float32Array | null, owners: Uint16Array) => {
+        if (!pass || !ground) return;
+        let dirty = false;
+        for (let i = 0; i < ground.length; i++) {
+          const z = perBuilding[owners[i]];
+          if (Math.abs(z - ground[i]) > 0.05) {
+            ground[i] = z;
+            dirty = true;
+          }
         }
-      }
-      if (dirty) {
-        gl.bindBuffer(gl.ARRAY_BUFFER, this.edgePass.buffers[2]);
-        gl.bufferData(gl.ARRAY_BUFFER, this.ground, gl.DYNAMIC_DRAW);
+        if (!dirty) return;
+        gl.bindBuffer(gl.ARRAY_BUFFER, pass.buffers[2]);
+        gl.bufferData(gl.ARRAY_BUFFER, ground, gl.DYNAMIC_DRAW);
         changed = true;
-      }
+      };
+      sync(this.edgePass, this.ground, owner);
+      sync(this.wallPass, this.wallGround, walls.owner);
     }
     if (this.roads && this.roadPass) {
       const { data, ends, count } = this.roads;
@@ -777,6 +855,16 @@ export class CityLightsLayer implements CustomLayerInterface {
     if (!gl) return;
     this.edgePass = this.createEdgePass(gl);
     this.roadPass = this.createRoadPass(gl);
+    this.wallPass = this.createWallPass(gl);
+  }
+
+  private createWallPass(gl: GL): Pass | null {
+    if (!this.edges || !this.wallGround) return null;
+    const S = WALL_STRIDE * 4;
+    return this.createPass(gl, WALL_VERT, WALL_FRAG, [
+      { data: this.edges.walls.data, attrs: [["a_wall", 4, S, 0], ["a_dim", 4, S, 16], ["a_style", 2, S, 32]] },
+      { data: this.wallGround, attrs: [["a_ground", 1, 4, 0]] },
+    ]);
   }
 
   private createEdgePass(gl: GL): Pass | null {

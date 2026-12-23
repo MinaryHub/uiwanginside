@@ -8,7 +8,7 @@ import { buildLakesidePromenadeGeoJSON } from "@/lib/urbanNature";
  * 밤 모드는 건물과 바닥을 어둡게 칠하기만 해서 도시가 꺼진 것처럼 보였다.
  * 실제 야경을 이루는 빛 세 가지를 더한다.
  *
- *   1. 창문 불빛   건물 벽에 창 격자 무늬를 입힌다. 용도마다 켜진 창의 비율과 색이 다르다
+ *   1. 창문 불빛   건물 벽에 층수만큼 창 줄을 낸다. 용도마다 켜진 창의 비율과 색이 다르다
  *                  (아파트는 따뜻한 전구색, 상업·오피스는 밝은 흰빛, 학교·공장은 드문드문).
  *   2. 가로등      도로를 따라 나트륨·LED 가로등 빛이 번진다. 큰길일수록 넓고 밝다.
  *   3. 도시 광채   가게·시설이 모인 곳의 바닥이 은은하게 달아오른다 (빛 공해처럼).
@@ -18,15 +18,7 @@ import { buildLakesidePromenadeGeoJSON } from "@/lib/urbanNature";
  * 레이어는 모두 처음부터 만들어 두고 야경일 때만 보이게 한다.
  */
 
-/**
- * 창 무늬 한 장 — 무늬는 건물 벽을 따라 바둑판처럼 반복된다.
- *
- * 무늬는 하나만 쓴다. MapLibre 의 벽 무늬는 화면 픽셀 크기가 고정이라 줌에 따라
- * 한 칸이 나타내는 층 높이가 서서히 변하지만(줌 16 에서 6m, 17 에서 3m, 18 에서 1.5m),
- * 끊김 없이 변해 눈에 거슬리지 않는다. 줌 단계마다 무늬를 바꿔 끼우면 층 높이는 맞출 수
- * 있어도 바꿔 끼우는 순간 창이 한꺼번에 두 배로 튀어 더 부자연스러웠다.
- * 많이 보는 동네 줌(17 안팎)에서 한 칸이 한 층이 되게 잡았다.
- */
+/** 창 그림 한 벌. 벽에 입히는 일은 buildingWalls 가 한다 — 한 칸이 실제 한 층이다 */
 interface WindowStyle {
   id: string;
   /** 한 세대(창 두 칸)에 불이 켜져 있을 확률 */
@@ -53,13 +45,8 @@ const WINDOW_STYLES: WindowStyle[] = [
   { id: "win-mix", lit: 0.54, colors: ["#ffd896", "#f4f7ff", "#ffcf84", "#b8cfff"], wall: "#1c2943", dark: "#2b3955", seed: 131 },
 ];
 
-/** 무늬 한 장의 창 칸 수 (가로·세로) — 8층·8칸마다 반복 */
+/** 그림 한 장의 창 칸 수 (가로·세로) */
 const GRID = 8;
-/**
- * 무늬 크기(물리 픽셀, pixelRatio 2 → 화면 48px, 한 칸 6px).
- * 줌 z 에서 벽 1m ≈ 2^z / 65536 화면 픽셀 → 줌 17 에서 한 칸 ≈ 3m (한 층).
- */
-const SIZE = 96;
 
 /** 시드가 같으면 늘 같은 창 배치 — 새로고침마다 불이 바뀌지 않게 */
 function rng(seed: number) {
@@ -70,7 +57,7 @@ function rng(seed: number) {
   };
 }
 
-/** 칸마다 켜짐·색·밝기를 정한다 — 모든 크기의 무늬가 같은 배치를 쓴다 */
+/** 칸마다 켜짐·색·밝기를 정한다 */
 interface Cell {
   on: boolean;
   color: string;
@@ -117,7 +104,6 @@ function drawWindows(style: WindowStyle, cells: Cell[][], size: number): ImageDa
   // 한 칸 안의 창: 가로 60%, 세로 45% (층고 3m 에 창 높이 약 1.4m)
   const ww = Math.max(1, Math.round(cell * 0.6));
   const wh = Math.max(1, Math.round(cell * 0.45));
-  const detail = cell >= 8;
   for (let r = 0; r < GRID; r++) {
     for (let col = 0; col < GRID; col++) {
       const { on, color, level, curtain } = cells[r][col];
@@ -131,15 +117,13 @@ function drawWindows(style: WindowStyle, cells: Cell[][], size: number): ImageDa
       ctx.globalAlpha = level;
       ctx.fillStyle = color;
       ctx.fillRect(x, y, ww, wh);
-      if (detail) {
-        // 큰 무늬에서만: 창틀 가운데 살, 반쯤 친 커튼
-        ctx.globalAlpha = 0.35;
-        ctx.fillStyle = style.wall;
-        ctx.fillRect(x + Math.floor(ww / 2), y, Math.max(1, Math.round(cell / 16)), wh);
-        if (curtain) {
-          ctx.globalAlpha = 0.45;
-          ctx.fillRect(x, y, ww, Math.round(wh * 0.45));
-        }
+      // 창틀 가운데 살, 반쯤 친 커튼
+      ctx.globalAlpha = 0.35;
+      ctx.fillStyle = style.wall;
+      ctx.fillRect(x + Math.floor(ww / 2), y, Math.max(1, Math.round(cell / 16)), wh);
+      if (curtain) {
+        ctx.globalAlpha = 0.45;
+        ctx.fillRect(x, y, ww, Math.round(wh * 0.45));
       }
       ctx.globalAlpha = 1;
     }
@@ -147,34 +131,21 @@ function drawWindows(style: WindowStyle, cells: Cell[][], size: number): ImageDa
   return ctx.getImageData(0, 0, size, size);
 }
 
-export function registerWindowPatterns(map: MlMap): void {
-  for (const st of WINDOW_STYLES) {
-    if (map.hasImage(st.id)) continue;
-    const img = drawWindows(st, layout(st), SIZE);
-    if (!img) continue;
-    map.addImage(st.id, { width: SIZE, height: SIZE, data: new Uint8Array(img.data.buffer) }, { pixelRatio: 2 });
-  }
+/** 창 그림을 번호 순서대로 그린다 (번호는 nightFacadeIndex 가 고른다) */
+export function drawNightFacades(size: number): ImageData[] {
+  return WINDOW_STYLES.flatMap((st) => drawWindows(st, layout(st), size) ?? []);
 }
 
-/** 건물 높이로 만든 0/1 — 같은 용도라도 이웃 건물끼리 불빛 무늬가 달라 보이게 */
-const ALT: ExpressionSpecification = [
-  "%",
-  ["round", ["*", ["coalesce", ["get", "h"], 9], 7]],
-  2,
-];
-
-/** 건물 용도(c)별 창 무늬 */
-export const NIGHT_WINDOW_PATTERN: ExpressionSpecification = [
-  "match",
-  ["get", "c"],
-  ["a", "r"],
-  ["match", ALT, 0, "win-res-a", "win-res-b"],
-  "c",
-  ["match", ALT, 0, "win-com-a", "win-com-b"],
-  ["s", "i"],
-  "win-sparse",
-  ["match", ALT, 0, "win-mix", "win-res-b"],
-];
+/** 건물 용도(c)별 창 그림. 같은 용도라도 높이로 나눠 이웃 건물끼리 불빛이 달라 보이게 한다 */
+export function nightFacadeIndex(c: string, h: number): number {
+  const alt = Math.round(h * 7) % 2 === 1;
+  let style: string;
+  if (c === "a" || c === "r") style = alt ? "win-res-b" : "win-res-a";
+  else if (c === "c") style = alt ? "win-com-b" : "win-com-a";
+  else if (c === "s" || c === "i") style = "win-sparse";
+  else style = alt ? "win-res-b" : "win-mix";
+  return WINDOW_STYLES.findIndex((st) => st.id === style);
+}
 
 /** 야경 옥상 색 — 옥상에는 창이 없다. 어두운 슬래브에 용도별로 아주 약한 차이만 */
 export const NIGHT_ROOF_COLOR: ExpressionSpecification = [
@@ -245,9 +216,9 @@ export function buildingLightPoints(fc: GeoJSON.FeatureCollection): GeoJSON.Feat
     cx /= n;
     cy /= n;
     const area = (Math.abs(a2) / 2) * M_PER_LNG * M_PER_LAT;
-    const props = (f.properties ?? {}) as { h?: number; c?: string };
+    const props = (f.properties ?? {}) as { h?: number; f?: number; c?: string };
     const h = props.h ?? 6;
-    const floors = Math.max(1, h / 3);
+    const floors = Math.max(1, props.f || h / 3);
     const w = Math.min(1, Math.max(0.06, (area * floors) / 6000));
     out.push({
       type: "Feature",
