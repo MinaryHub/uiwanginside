@@ -31,6 +31,8 @@ export interface CompactBuildingsPayload {
   scale: number;
   clip: [number, number][];
   count: number;
+  /** 층수가 원본(OSM)에 기록된 건물 순번. 나머지 층수는 추정이다 */
+  recorded?: number[];
   buildings: CompactBuildingTuple[];
 }
 
