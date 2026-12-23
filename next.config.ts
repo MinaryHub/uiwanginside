@@ -31,6 +31,10 @@ function buildSha(): string {
 }
 
 const nextConfig: NextConfig = {
+  // 건축물대장 수집이 서버에서 건물 자료를 읽는다 (public 은 기본으로 함수에 담기지 않는다)
+  outputFileTracingIncludes: {
+    "/api/building-floors": ["./public/geo/uiwang-buildings.json"],
+  },
   // 클라이언트 번들에 빌드 시점 값으로 박힌다
   env: {
     NEXT_PUBLIC_APP_VERSION: appVersion(),

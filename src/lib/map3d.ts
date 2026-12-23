@@ -800,6 +800,8 @@ export interface PickedBuilding {
   heightM: number | null;
   minHeightM: number | null;
   estimatedFloors: number | null;
+  /** 건축물대장과 이어진 건물이면 그 값 (이때 estimatedFloors 도 대장의 지상층수다) */
+  register: { underground: number; year: number | null } | null;
   elevationM: number | null;
   dong: string | null;
   osmName: string | null;

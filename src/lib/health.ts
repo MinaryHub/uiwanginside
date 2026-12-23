@@ -5,6 +5,7 @@ import {
   createInFlight,
   kstDateParts,
 } from "./fetcher";
+import { fetchRegisterPage, readRegisterStatus, registerKey } from "./buildingRegisterJob";
 import { UIWANG } from "./uiwang";
 import { fetchAlerts } from "./alerts";
 import { tileSpec } from "./mapShim";
@@ -424,6 +425,22 @@ async function checkAir(): Promise<Partial<HealthCheck>> {
   return { status: "error", detail: `${h.resultCode}: ${h.resultMsg}`, latencyMs };
 }
 
+async function checkBuildingRegister(): Promise<Partial<HealthCheck>> {
+  const fallback = "Overture 기록·추정 층수";
+  if (!registerKey()) return { status: "missing", detail: "키 없음 — 3D 건물 층수를 추정합니다", fallback };
+  const [page, latencyMs, err] = await timed(() => fetchRegisterPage("10100", 1, 1));
+  if (err) return { status: "error", detail: msg(err), fallback, latencyMs };
+  if (!process.env.KAKAO_REST_KEY) {
+    return { status: "error", detail: "KAKAO_REST_KEY 가 없어 건물과 대장을 이을 수 없습니다", fallback, latencyMs };
+  }
+  const job = await readRegisterStatus().catch(() => null);
+  return {
+    status: "live",
+    detail: `정상 · 고천동 대장 ${page!.total}건 · ${job ? (job.error ?? job.stage) : "수집 대기"}`,
+    latencyMs,
+  };
+}
+
 async function checkNeis(): Promise<Partial<HealthCheck>> {
   const [res, latencyMs, err] = await timed(() =>
     timedFetch(
@@ -623,6 +640,13 @@ const SPECS: Spec[] = [
     howTo: "data.go.kr → 한국환경공단_에어코리아_대기오염정보 활용신청",
   },
   {
+    id: "building-register",
+    label: "건축물대장 (3D 건물 층수)",
+    envVars: ["BUILDING_SERVICE_KEY", "KMA_SERVICE_KEY"],
+    isConfigured: () => !!registerKey(),
+    howTo: "data.go.kr → 국토교통부_건축HUB_건축물대장정보 서비스 활용신청 (자동 승인)",
+  },
+  {
     id: "neis",
     label: "나이스 (학교 정보·급식)",
     envVars: ["NEIS_API_KEY"],
@@ -772,6 +796,7 @@ async function executeHealthChecks(origin: string): Promise<HealthReport> {
       emergency,
       emergencyRoom,
       air,
+      buildingRegister,
       neis,
       factories,
       evChargers,
@@ -792,6 +817,7 @@ async function executeHealthChecks(origin: string): Promise<HealthReport> {
       checkEmergency(),
       checkEmergencyRoom(),
       checkAir(),
+      checkBuildingRegister(),
       checkNeis(),
       checkFactories(),
       checkEvChargers(),
@@ -814,6 +840,7 @@ async function executeHealthChecks(origin: string): Promise<HealthReport> {
       emergency,
       "emergency-room": emergencyRoom,
       air,
+      "building-register": buildingRegister,
       neis,
       factories,
       "ev-chargers": evChargers,
