@@ -250,6 +250,9 @@ async function lookupRegionCode([lng, lat]: Point, dong: string): Promise<string
   return name === dong ? b.code : null;
 }
 
+/** 대장 서버가 호출량을 이유로 거절했다 (HTTP 429) */
+class RegisterLimited extends Error {}
+
 /** @param bjdong 시군구까지 붙인 법정동 코드 10자리 */
 export async function fetchRegisterPage(
   bjdong: string,
@@ -270,7 +273,11 @@ export async function fetchRegisterPage(
     if (res.status === 401 || res.status === 403 || /SERVICE_KEY_IS_NOT_REGISTERED|SERVICE_ACCESS_DENIED/.test(text)) {
       throw new Error(NOT_REGISTERED);
     }
-    if (!res.ok) throw new Error(`건축물대장 HTTP ${res.status}`);
+    if (!res.ok) {
+      const why = text.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, 120);
+      const message = `건축물대장 HTTP ${res.status}${why ? ` — ${why}` : ""}`;
+      throw res.status === 429 ? new RegisterLimited(message) : new Error(message);
+    }
     const body = (parseDataGoKr(text) as {
       response?: { body?: { totalCount?: number | string; items?: { item?: unknown } | "" } };
     })?.response?.body;
@@ -278,6 +285,21 @@ export async function fetchRegisterPage(
     const items = body.items ? asArray(body.items.item as Record<string, unknown> | Record<string, unknown>[]) : [];
     return { total: Number(body.totalCount) || 0, items };
   }, "building-register");
+}
+
+/** 대장 조회 간격 — 두 갈래가 이만큼씩 쉬어 초당 네댓 번을 넘지 않는다 */
+const REGISTER_GAP_MS = 400;
+
+/** 수집용 조회. 순간 한도에 걸렸으면 쉬었다 두 번까지 다시 묻는다 */
+async function collectPage(code: string, page: number) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return (await Promise.all([fetchRegisterPage(code, page), sleep(REGISTER_GAP_MS)]))[0];
+    } catch (e) {
+      if (!(e instanceof RegisterLimited) || attempt >= 2) throw e;
+      await sleep(2_000 * 2 ** attempt);
+    }
+  }
 }
 
 /** 카카오 조회 간격 — 여덟 갈래가 각각 이만큼은 쉬어 초당 60번 안팎을 넘지 않는다 */
@@ -344,6 +366,12 @@ interface JobStatus {
   stage: string;
   error: string | null;
   at: string;
+}
+/** 받다 만 법정동 — 한도에 걸려도 받은 페이지는 다시 받지 않는다 */
+interface DongPages {
+  at: number;
+  last: number;
+  pages: Record<string, RegisterRow[]>;
 }
 interface DongRegister {
   at: number;
@@ -433,15 +461,23 @@ async function runStep(deadline: number): Promise<void> {
     const code = codes[dong];
     const [city, name] = dong.split(" ");
     const parse = (items: Record<string, unknown>[]) => items.map((it) => parseRegisterItem(city, name, it));
-    const first = await fetchRegisterPage(code, 1);
-    const pages: RegisterRow[][] = [parse(first.items)];
-    const rest = Array.from({ length: Math.max(0, Math.ceil(first.total / PAGE_SIZE) - 1) }, (_, i) => i + 2);
-    const { done, failure } = await pool(rest, 4, deadline, async (page) => {
-      pages[page - 1] = parse((await fetchRegisterPage(code, page)).items);
+    const held = await load<DongPages>(`part:${dong}`);
+    const part: DongPages = held && Date.now() - held.at < DAY ? held : { at: Date.now(), last: 1, pages: {} };
+    if (!part.pages[1]) {
+      const first = await collectPage(code, 1);
+      part.pages[1] = parse(first.items);
+      part.last = Math.max(1, Math.ceil(first.total / PAGE_SIZE));
+    }
+    const rest = Array.from({ length: part.last }, (_, i) => i + 1).filter((page) => !part.pages[page]);
+    const { done, failure } = await pool(rest, 2, deadline, async (page) => {
+      part.pages[page] = parse((await collectPage(code, page)).items);
     });
-    if (failure) throw failure;
-    if (!done) return setStatus(`대장 수집 ${finished}/${dongs.length}개 동`);
-    const list = pages.flat();
+    if (failure || !done) {
+      await save(`part:${dong}`, part);
+      if (failure) throw failure;
+      return setStatus(`대장 수집 ${finished}/${dongs.length}개 동`);
+    }
+    const list = Object.values(part.pages).flat();
     await save(`rows:${dong}`, { at: Date.now(), rows: list } satisfies DongRegister);
     rows.push(...list);
     finished++;
@@ -501,7 +537,7 @@ export async function advanceBuildingRegister(budgetMs = 40_000): Promise<void> 
     const message = e instanceof Error ? e.message : String(e);
     console.warn("[building-register]", message);
     // 막힌 이유가 풀릴 때까지 계속 두드리지 않는다
-    rest = 600;
+    rest = e instanceof RegisterLimited ? 1_800 : 600;
     await setStatus("중단", message).catch(() => undefined);
   } finally {
     await release(rest).catch(() => undefined);
