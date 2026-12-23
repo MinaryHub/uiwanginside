@@ -5,7 +5,7 @@ import {
   createInFlight,
   kstDateParts,
 } from "./fetcher";
-import { fetchRegisterPage, readRegisterStatus, registerKey } from "./buildingRegisterJob";
+import { fetchRegisterPage, PROBE_BJDONG, readRegisterStatus, registerKey } from "./buildingRegisterJob";
 import { UIWANG } from "./uiwang";
 import { fetchAlerts } from "./alerts";
 import { tileSpec } from "./mapShim";
@@ -428,7 +428,7 @@ async function checkAir(): Promise<Partial<HealthCheck>> {
 async function checkBuildingRegister(): Promise<Partial<HealthCheck>> {
   const fallback = "Overture 기록·추정 층수";
   if (!registerKey()) return { status: "missing", detail: "키 없음 — 3D 건물 층수를 추정합니다", fallback };
-  const [page, latencyMs, err] = await timed(() => fetchRegisterPage("10100", 1, 1));
+  const [page, latencyMs, err] = await timed(() => fetchRegisterPage(PROBE_BJDONG, 1, 1));
   if (err) return { status: "error", detail: msg(err), fallback, latencyMs };
   if (!process.env.KAKAO_REST_KEY) {
     return { status: "error", detail: "KAKAO_REST_KEY 가 없어 건물과 대장을 이을 수 없습니다", fallback, latencyMs };

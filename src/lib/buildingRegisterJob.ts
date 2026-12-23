@@ -17,17 +17,19 @@ import { asArray, normalizeServiceKey, parseDataGoKr, retryTransient, timedFetch
  * 건축물대장 층수 수집 — 여러 요청에 나눠 이어 달린다.
  *
  *   1. 건물 5,800여 동의 지번·도로명을 카카오로 알아낸다 (건물 자료가 바뀌지 않는 한 한 번)
- *   2. 법정동마다 건축물대장 표제부를 모두 받는다 (한 달마다 새로)
- *   3. 짝지어 결과를 저장한다
+ *   2. 법정동마다 건축물대장 표제부를 모두 받는다 (한 달마다 새로). 지도에는 시 경계 밖 건물도
+ *      1,000여 동 있어, 그 건물이 선 안양·군포·수원 등의 법정동도 함께 받는다
+ *   3. 짝지어 보고, 못 이은 건물은 가장자리 네 곳의 지번을 더 알아내 다시 짝짓는다
  *
  * 전부 몇 분 걸려 한 요청에 끝낼 수 없다. /api/building-floors 응답을 보낸 뒤 한 구간씩 진행하고
  * 중간 결과를 DB 에 남긴다. 리스를 잡은 인스턴스 하나만 일해 공공 API 를 겹쳐 부르지 않는다.
  */
 
 const REGISTER_URL = "https://apis.data.go.kr/1613000/BldRgstHubService/getBrTitleInfo";
-const SIGUNGU = "41430";
-/** 고천동 — 활용신청 여부만 확인할 때 쓴다 */
-const PROBE_BJDONG = "10100";
+const UIWANG = "의왕시";
+const UIWANG_SIGUNGU = "41430";
+/** 의왕시 고천동 — 활용신청 여부만 확인할 때 쓴다 */
+export const PROBE_BJDONG = "4143010100";
 const DAY = 86_400_000;
 const REGISTER_TTL = 30 * DAY;
 const PAGE_SIZE = 100;
@@ -39,7 +41,9 @@ export const registerKey = () => process.env.BUILDING_SERVICE_KEY || process.env
 
 /* ── 저장소 ─────────────────────────────────────────────────── */
 
-const PREFIX = "bldg-register:v1:";
+const PREFIX = "bldg-register:v2:";
+/** 시·구를 가리지 않던 첫 판. 새 판을 다 모을 때까지 이 결과를 보여준다 */
+const OLD_RESULT = "bldg-register:v1:result";
 const memory = new Map<string, unknown>();
 
 async function load<T>(key: string): Promise<T | null> {
@@ -97,8 +101,11 @@ interface Footprints {
   release: string;
   info: FootprintInfo[];
   /** 건물 안쪽의 한 점 [lng, lat] */
-  points: [number, number][];
+  points: Point[];
+  /** 건물 가장자리 안쪽의 네 점 */
+  corners: Point[][];
 }
+type Point = [lng: number, lat: number];
 
 let footprints: Promise<Footprints> | null = null;
 
@@ -141,6 +148,18 @@ export function interiorPoint(ring: readonly [number, number][]): [number, numbe
   return best;
 }
 
+/** 네 방향으로 가장 먼 꼭짓점에서 안쪽으로 조금 들어온 점들. 윤곽이 옆 필지로 밀렸어도 하나쯤은 제 필지에 닿는다 */
+export function cornerPoints(ring: readonly [number, number][]): Point[] {
+  const [cx, cy] = interiorPoint(ring);
+  const far = [
+    [1, 1],
+    [1, -1],
+    [-1, -1],
+    [-1, 1],
+  ].map(([sx, sy]) => ring.reduce((a, b) => (sx * b[0] + sy * b[1] > sx * a[0] + sy * a[1] ? b : a)));
+  return [...new Set(far)].map(([x, y]) => [cx + (x - cx) * 0.8, cy + (y - cy) * 0.8]);
+}
+
 function ringAreaM2(ring: readonly [number, number][]): number {
   const [ox, oy] = ring[0];
   let a = 0;
@@ -155,15 +174,17 @@ function loadFootprints(): Promise<Footprints> {
     const file = path.join(process.cwd(), "public", "geo", "uiwang-buildings.json");
     const payload = JSON.parse(await readFile(file, "utf8")) as CompactBuildingsPayload;
     const rings = payload.buildings.map((b) => decodeRing(payload, b[0]));
+    const recorded = new Set(payload.recorded ?? []);
     return {
       release: payload.release,
       info: payload.buildings.map((b, i) => ({
         area: ringAreaM2(rings[i]),
         name: (b[5] as string | undefined) ?? "",
         floors: b[3],
-        apartment: b[2] === "a",
+        recorded: recorded.has(i),
       })),
       points: rings.map(interiorPoint),
+      corners: rings.map(cornerPoints),
     };
   })().catch((e) => {
     footprints = null;
@@ -203,7 +224,7 @@ async function kakao<T>(pathAndQuery: string): Promise<T[]> {
   }
 }
 
-async function lookupLot([lng, lat]: [number, number]): Promise<BuildingLot | null> {
+async function lookupLot([lng, lat]: Point): Promise<BuildingLot | null> {
   const [doc] = await kakao<{
     address?: Record<string, string> | null;
     road_address?: Record<string, string> | null;
@@ -212,13 +233,24 @@ async function lookupLot([lng, lat]: [number, number]): Promise<BuildingLot | nu
   if (!a?.region_3depth_name) return null;
   const r = doc?.road_address;
   const sub = Number(r?.sub_building_no) || 0;
+  const city = squash(a.region_2depth_name);
   return {
-    dong: a.region_3depth_name,
+    dong: `${city} ${squash(a.region_3depth_name)}`,
     lot: `${a.mountain_yn === "Y" ? 1 : 0}|${Number(a.main_address_no) || 0}|${Number(a.sub_address_no) || 0}`,
-    road: r?.road_name ? `${squash(r.road_name)}|${Number(r.main_building_no) || 0}${sub ? `-${sub}` : ""}` : "",
+    road: r?.road_name ? `${city}|${squash(r.road_name)}|${Number(r.main_building_no) || 0}${sub ? `-${sub}` : ""}` : "",
   };
 }
 
+/** 그 자리의 법정동 코드 10자리. 이름이 기대와 다르면 null */
+async function lookupRegionCode([lng, lat]: Point, dong: string): Promise<string | null> {
+  const docs = await kakao<Record<string, string>>(`coord2regioncode.json?x=${lng}&y=${lat}&input_coord=WGS84`);
+  const b = docs.find((d) => d.region_type === "B");
+  if (!b || !/^\d{10}$/.test(b.code)) return null;
+  const name = `${squash(b.region_2depth_name)} ${squash(b.region_3depth_name)}${squash(b.region_4depth_name)}`;
+  return name === dong ? b.code : null;
+}
+
+/** @param bjdong 시군구까지 붙인 법정동 코드 10자리 */
 export async function fetchRegisterPage(
   bjdong: string,
   page: number,
@@ -228,8 +260,8 @@ export async function fetchRegisterPage(
   if (!key) throw new Error("BUILDING_SERVICE_KEY / KMA_SERVICE_KEY 가 없습니다");
   return retryTransient(async () => {
     const res = await timedFetch(
-      `${REGISTER_URL}?serviceKey=${normalizeServiceKey(key)}&sigunguCd=${SIGUNGU}&bjdongCd=${bjdong}` +
-        `&numOfRows=${rows}&pageNo=${page}&_type=json`,
+      `${REGISTER_URL}?serviceKey=${normalizeServiceKey(key)}&sigunguCd=${bjdong.slice(0, 5)}` +
+        `&bjdongCd=${bjdong.slice(5)}&numOfRows=${rows}&pageNo=${page}&_type=json`,
       {},
       12_000,
     );
@@ -251,18 +283,39 @@ export async function fetchRegisterPage(
 /** 카카오 조회 간격 — 여덟 갈래가 각각 이만큼은 쉬어 초당 60번 안팎을 넘지 않는다 */
 const KAKAO_GAP_MS = 110;
 
-/** 법정동 이름 → 코드(시군구 뒤 5자리). 의왕시 법정동은 10100 부터 100 씩 이어진다 */
-async function loadBjdongCodes(): Promise<Record<string, string>> {
-  const saved = await load<Record<string, string>>("bjdong");
-  if (saved) return saved;
+/** 의왕시 법정동 이름 → 코드. 10100 부터 100 씩 이어진다 */
+async function uiwangCodes(): Promise<Record<string, string>> {
   const codes: Record<string, string> = {};
   for (let n = 10100; n <= 11500; n += 100) {
-    const { items } = await fetchRegisterPage(String(n), 1, 1);
+    const code = `${UIWANG_SIGUNGU}${n}`;
+    const { items } = await fetchRegisterPage(code, 1, 1);
     const name = /의왕시\s+(\S+동)(?=\s|$)/.exec(String(items[0]?.platPlc ?? ""))?.[1];
-    if (name) codes[name] = String(n);
+    if (name) codes[`${UIWANG} ${name}`] = code;
   }
   if (Object.keys(codes).length === 0) throw new Error("건축물대장에서 의왕시 법정동을 찾지 못했습니다");
-  await save("bjdong", codes);
+  return codes;
+}
+
+/** 건물이 선 법정동들의 코드. 이웃 시의 코드는 그 동에 선 건물 자리로 카카오에 묻는다 */
+async function loadBjdongCodes(samples: ReadonlyMap<string, Point[]>): Promise<Record<string, string>> {
+  const saved = await load<Record<string, string>>("bjdong");
+  const codes = saved ?? (await uiwangCodes());
+  let added = !saved;
+  for (const [dong, points] of samples) {
+    if (codes[dong] || dong.startsWith(`${UIWANG} `)) continue;
+    for (const p of points.slice(0, 3)) {
+      // 코드를 못 얻은 동의 건물은 추정으로 남을 뿐이라 전체를 멈추지 않는다
+      const code = await lookupRegionCode(p, dong).catch((e) => {
+        console.warn("[building-register]", dong, e instanceof Error ? e.message : e);
+        return null;
+      });
+      if (!code) continue;
+      codes[dong] = code;
+      added = true;
+      break;
+    }
+  }
+  if (added) await save("bjdong", codes);
   return codes;
 }
 
@@ -292,7 +345,6 @@ interface JobStatus {
   error: string | null;
   at: string;
 }
-type LotTable = Record<string, BuildingLot | null>;
 interface DongRegister {
   at: number;
   rows: RegisterRow[];
@@ -301,6 +353,49 @@ interface DongRegister {
 const setStatus = (stage: string, error: string | null = null) =>
   save("status", { stage, error, at: new Date().toISOString() } satisfies JobStatus);
 
+/**
+ * ids 마다 카카오에 물어 표를 채우고 저장한다. 아직 남았으면 진행 상황을 적고 null 을 돌려준다.
+ * @param refused 카카오가 그 자리를 계속 거절할 때 넣을 값
+ */
+async function fillTable<T>(opt: {
+  key: string;
+  label: string;
+  ids: number[];
+  deadline: number;
+  ask: (id: number) => Promise<T>;
+  refused: T;
+}): Promise<Record<string, T> | null> {
+  const table = (await load<Record<string, T>>(opt.key)) ?? {};
+  const todo = opt.ids.filter((i) => !(i in table));
+  if (todo.length === 0) return table;
+  const total = opt.ids.length;
+  const filled = () => opt.ids.filter((i) => i in table).length;
+
+  // 몇 건 놓친 것은 다음 차례에 다시 묻는다. 잇따라 막히면 한도 초과로 보고 멈춘다
+  let streak = 0;
+  const rejected: number[] = [];
+  const { failure } = await pool(todo, 8, opt.deadline, async (i) => {
+    try {
+      table[i] = await opt.ask(i);
+      streak = 0;
+    } catch (e) {
+      if (e instanceof KakaoRejected) rejected.push(i);
+      if (++streak >= 12) throw e;
+    }
+  });
+  // 거의 다 됐는데 몇 곳만 계속 거절되면 그 건물은 주소 없이 둔다. 처음부터 거절되면 설정 문제라 멈춘다
+  const nearlyDone = filled() >= total * 0.97;
+  if (nearlyDone) for (const i of rejected) table[i] = opt.refused;
+  await save(opt.key, table);
+  if (failure && !(failure instanceof KakaoRejected && nearlyDone)) {
+    const why = failure instanceof Error ? failure.message : String(failure);
+    throw new Error(`${opt.label} ${filled()}/${total}동에서 멈춤: ${why}`);
+  }
+  if (filled() === total) return table;
+  await setStatus(`${opt.label} ${filled()}/${total}동`);
+  return null;
+}
+
 async function runStep(deadline: number): Promise<void> {
   const fp = await loadFootprints();
   const total = fp.points.length;
@@ -308,35 +403,23 @@ async function runStep(deadline: number): Promise<void> {
   // 카카오 5,800번을 부르기 전에 대장을 받을 수 있는지부터 확인한다
   await fetchRegisterPage(PROBE_BJDONG, 1, 1);
 
-  const lotKey = `lots:${fp.release}:${total}`;
-  const lots = (await load<LotTable>(lotKey)) ?? {};
-  const todo = fp.points.map((_, i) => i).filter((i) => !(i in lots));
-  if (todo.length > 0) {
-    // 몇 건 놓친 것은 다음 차례에 다시 묻는다. 잇따라 막히면 한도 초과로 보고 멈춘다
-    let streak = 0;
-    const rejected: number[] = [];
-    const { failure } = await pool(todo, 8, deadline, async (i) => {
-      try {
-        [lots[i]] = await Promise.all([lookupLot(fp.points[i]), sleep(KAKAO_GAP_MS)]);
-        streak = 0;
-      } catch (e) {
-        if (e instanceof KakaoRejected) rejected.push(i);
-        if (++streak >= 12) throw e;
-      }
-    });
-    // 거의 다 됐는데 몇 곳만 계속 거절되면 그 건물은 주소 없이 둔다. 처음부터 거절되면 설정 문제라 멈춘다
-    if (Object.keys(lots).length >= total * 0.97) for (const i of rejected) lots[i] = null;
-    await save(lotKey, lots);
-    if (failure && !(failure instanceof KakaoRejected && Object.keys(lots).length >= total * 0.97)) {
-      const why = failure instanceof Error ? failure.message : String(failure);
-      throw new Error(`주소 확인 ${Object.keys(lots).length}/${total}동에서 멈춤: ${why}`);
-    }
-    if (Object.keys(lots).length < total) return setStatus(`주소 확인 ${Object.keys(lots).length}/${total}동`);
-  }
+  const lots = await fillTable<BuildingLot | null>({
+    key: `lots:${fp.release}:${total}`,
+    label: "주소 확인",
+    ids: fp.points.map((_, i) => i),
+    deadline,
+    ask: async (i) => (await Promise.all([lookupLot(fp.points[i]), sleep(KAKAO_GAP_MS)]))[0],
+    refused: null,
+  });
+  if (!lots) return;
+  const lotOf = fp.points.map((_, i) => lots[i]);
 
-  const codes = await loadBjdongCodes();
-  // 시 경계에 걸쳐 옆 시의 지번이 나온 건물은 의왕시 대장에 없다 — 코드가 없는 동은 건너뛴다
-  const dongs = [...new Set(Object.values(lots).map((l) => l?.dong ?? ""))].filter((d) => codes[d]);
+  const samples = new Map<string, Point[]>();
+  lotOf.forEach((l, i) => {
+    if (l) samples.set(l.dong, [...(samples.get(l.dong) ?? []), fp.points[i]]);
+  });
+  const codes = await loadBjdongCodes(samples);
+  const dongs = [...samples.keys()].filter((d) => codes[d]);
   const rows: RegisterRow[] = [];
   let finished = 0;
   for (const dong of dongs) {
@@ -348,11 +431,13 @@ async function runStep(deadline: number): Promise<void> {
     }
     if (Date.now() >= deadline) return setStatus(`대장 수집 ${finished}/${dongs.length}개 동`);
     const code = codes[dong];
+    const [city, name] = dong.split(" ");
+    const parse = (items: Record<string, unknown>[]) => items.map((it) => parseRegisterItem(city, name, it));
     const first = await fetchRegisterPage(code, 1);
-    const pages: RegisterRow[][] = [first.items.map((it) => parseRegisterItem(dong, it))];
+    const pages: RegisterRow[][] = [parse(first.items)];
     const rest = Array.from({ length: Math.max(0, Math.ceil(first.total / PAGE_SIZE) - 1) }, (_, i) => i + 2);
     const { done, failure } = await pool(rest, 4, deadline, async (page) => {
-      pages[page - 1] = (await fetchRegisterPage(code, page)).items.map((it) => parseRegisterItem(dong, it));
+      pages[page - 1] = parse((await fetchRegisterPage(code, page)).items);
     });
     if (failure) throw failure;
     if (!done) return setStatus(`대장 수집 ${finished}/${dongs.length}개 동`);
@@ -362,18 +447,47 @@ async function runStep(deadline: number): Promise<void> {
     finished++;
   }
 
-  const matched = matchRegister(fp.info, fp.points.map((_, i) => lots[i]), rows);
+  // 못 이은 건물만 가장자리 지번을 더 묻는다. 헛간·초소만 한 건물은 대장이 없는 게 보통이라 뺀다
+  const known = new Set(dongs);
+  const first = matchRegister(fp.info, lotOf, rows, {}, known);
+  const edges = await fillTable<BuildingLot[]>({
+    key: `edges:${fp.release}:${total}`,
+    label: "가장자리 주소 확인",
+    ids: fp.points.map((_, i) => i).filter((i) => !first.rows.has(i) && first.how[i] !== "c" && fp.info[i].area >= 30),
+    deadline,
+    ask: async (i) => {
+      const found = new Map<string, BuildingLot>();
+      for (const p of fp.corners[i]) {
+        const [lot] = await Promise.all([lookupLot(p), sleep(KAKAO_GAP_MS)]);
+        if (lot) found.set(`${lot.dong}|${lot.lot}|${lot.road}`, lot);
+      }
+      return [...found.values()];
+    },
+    refused: [],
+  });
+  if (!edges) return;
+
+  const matched = matchRegister(fp.info, lotOf, rows, edges, known);
+  // 층수가 기록된 건물을 기록을 모르는 척 이어 보아 나머지 건물의 정확도를 가늠한다
+  const blind = matchRegister(fp.info.map((f) => ({ ...f, recorded: false })), lotOf, rows, edges, known);
+  const tested = [...blind.rows].filter(([i]) => fp.info[i].recorded);
+  const same = tested.filter(([i, r]) => fp.info[i].floors === r.floors).length;
+
   const result: BuildingFloorsPayload = {
     release: fp.release,
     count: total,
     floors: Object.fromEntries(
-      [...matched].map(([i, r]) => [i, [r.floors, r.height, r.underground, r.year]]),
+      [...matched.rows].map(([i, r]) => [i, [r.floors, r.height, r.underground, r.year]]),
     ),
+    how: matched.how.join(""),
+    check: [tested.length, same],
     complete: true,
     updatedAt: new Date().toISOString(),
   };
   await save("result", result);
-  await setStatus(`완료 — 대장 ${rows.length}건 중 ${matched.size}동 연결`);
+  await setStatus(
+    `완료 — ${dongs.length}개 동 대장 ${rows.length}건 중 ${matched.rows.size}동 연결 (기록된 층수와 대조 ${same}/${tested.length} 일치)`,
+  );
 }
 
 /** 한 구간 진행한다. 다른 인스턴스가 하고 있거나 쉬는 중이면 아무것도 하지 않는다 */
@@ -395,7 +509,13 @@ export async function advanceBuildingRegister(budgetMs = 40_000): Promise<void> 
 }
 
 export async function readBuildingFloors(): Promise<BuildingFloorsPayload | null> {
-  return load<BuildingFloorsPayload>("result");
+  const result = await load<BuildingFloorsPayload>("result");
+  if (result || !hasDb()) return result;
+  const rows = (await getSql()`SELECT payload FROM api_cache WHERE key = ${OLD_RESULT}`) as {
+    payload: BuildingFloorsPayload;
+  }[];
+  // 새 판을 모으도록 "덜 됐다"고 표시한다
+  return rows[0] ? { ...rows[0].payload, complete: false } : null;
 }
 
 export async function readRegisterStatus(): Promise<JobStatus | null> {

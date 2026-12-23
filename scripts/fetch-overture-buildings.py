@@ -304,6 +304,7 @@ def main() -> None:
                 "known_h": known_h,
                 "min_h": min_h,
                 "floors": floors,
+                "recorded": raw_f is not None and floors == int(raw_f),
                 "name": (name or "").strip(),
                 "area": float(area_m2),
                 "elong": elong,
@@ -327,6 +328,8 @@ def main() -> None:
 
     # 2차 패스: 높이 미표기 건물의 현실적 층고·카테고리 추론
     records = []
+    # 층수가 원본에 기록된 건물 순번 — 건축물대장 짝짓기에서 오연결을 가려낸다
+    recorded: list[int] = []
     cat_counts: dict[str, int] = defaultdict(int)
     src_counts: dict[str, int] = defaultdict(int)
 
@@ -402,6 +405,8 @@ def main() -> None:
             rec.append(mh_round)
             if b["name"]:
                 rec.append(b["name"])
+        if b["recorded"]:
+            recorded.append(len(records))
         records.append(rec)
         cat_counts[cat] += 1
         src_counts[b["src"]] += 1
@@ -413,6 +418,7 @@ def main() -> None:
         "scale": SCALE,
         "clip": clip_ring,
         "count": len(records),
+        "recorded": recorded,
         "buildings": records,
     }
 
