@@ -28,6 +28,8 @@ import {
   setNightLightsVisible,
 } from "@/lib/nightCity";
 import { FACADE_PATTERN, registerFacadePatterns } from "@/lib/facades";
+import { CITY_LIGHTS_LAYER_ID, CityLightsLayer } from "@/lib/cityLights";
+import { buildHoloGridGeoJSON } from "@/lib/holoGrid";
 import {
   bearingDeg,
   collapseCenterlineForDisplay,
@@ -663,6 +665,20 @@ const PLACE_PIN_TEXT_PAINT: SymbolLayerSpecification["paint"] = {
   "text-halo-width": 2.1,
 };
 
+/** 바탕이 밝을 때의 이름표 글자색 — 어두운 지도에서는 밝은 글자와 짙은 테두리로 뒤집는다 */
+const LABEL_INK: Record<string, string> = {
+  "dong-3d-label": "#0f172a",
+  "dong-overview-labels": "#1e3a5f",
+  "shelters-labels": "#1e3a8a",
+  "libraries-labels": "#1e3a8a",
+  "medical-open-labels": "#23201c",
+  "stops-labels": "#0c4a6e",
+  "places-points": "#0f172a",
+  "places-points-key": "#0f172a",
+  "places-selected": "#0f172a",
+  "line1-stations-labels": "#003974",
+};
+
 /** 같은 대상을 다른 모양으로 그리는 레이어 — 클릭·호버는 원래 레이어처럼 다룬다 */
 const LAYER_ALIAS: Record<string, string> = {
   "vehicles-3d-underground": "vehicles-3d",
@@ -1143,6 +1159,7 @@ export default function Map3D(props: Map3DProps) {
   const solvingCameraRef = useRef(false);
   const sheetRef = useRef(sheetOpen);
   const decodedBuildingsRef = useRef<GeoJSON.FeatureCollection | null>(null);
+  const cityLightsRef = useRef<CityLightsLayer | null>(null);
   const shadowGeomKeyRef = useRef<string>("");
   const celestialSceneRef = useRef<CelestialScene | null>(null);
 
@@ -1856,6 +1873,33 @@ export default function Map3D(props: Map3DProps) {
             beforeBuildings,
           );
 
+          // 디지털 트윈 전용: 시 경계 안 바닥에 깔리는 100m 홀로그램 격자
+          map.addSource("twin-ground-grid-src", { type: "geojson", data: buildHoloGridGeoJSON() });
+          map.addLayer(
+            {
+              id: "twin-ground-grid",
+              type: "line",
+              source: "twin-ground-grid-src",
+              layout: { visibility: "none" },
+              paint: {
+                "line-color": "#38bdf8",
+                "line-width": ["case", ["==", ["get", "major"], 1], 1, 0.6],
+                "line-opacity": [
+                  "interpolate",
+                  ["linear"],
+                  ["zoom"],
+                  11.5,
+                  ["case", ["==", ["get", "major"], 1], 0.16, 0],
+                  13.5,
+                  ["case", ["==", ["get", "major"], 1], 0.24, 0.05],
+                  15.5,
+                  ["case", ["==", ["get", "major"], 1], 0.3, 0.14],
+                ],
+              },
+            },
+            beforeBuildings,
+          );
+
           // ── 의왕시 전역 Overture 3D 건축물 실시간 태양 투사 그림자(반음영·코어·접지) · 풋프린트 · 윤곽선 ──
           const initBldVis = latestRef.current.activeLayers.buildings ? "visible" : "none";
           map.addLayer(
@@ -2171,6 +2215,15 @@ export default function Map3D(props: Map3DProps) {
             },
           });
 
+          // ── 건물 모서리 발광 · 도로 차량 불빛 (3D 건물과 깊이를 공유하는 WebGL 레이어) ──
+          const cityLights = new CityLightsLayer();
+          cityLightsRef.current = cityLights;
+          map.addLayer(cityLights);
+          // GPU 컨텍스트를 잃으면 MapLibre 는 일반 레이어만 되살린다
+          map.on("webglcontextrestored", () => {
+            if (map && !map.getLayer(CITY_LIGHTS_LAYER_ID)) map.addLayer(cityLights);
+          });
+
           // Overture 건축물 데이터 주입 및 의왕 경계 내부 openmaptiles 중복 건물 제거(Z-fighting 차단)
           let overtureFallbackActive = false;
           overturePromise.then((decoded) => {
@@ -2203,6 +2256,7 @@ export default function Map3D(props: Map3DProps) {
             rSrc?.setData(decoded.roofs);
             tSrc?.setData(buildUrbanTreesGeoJSON(decoded.buildings));
             decodedBuildingsRef.current = decoded.buildings;
+            cityLights.setBuildings(decoded.buildings);
             const curCelestial =
               celestialSceneRef.current ??
               resolveCelestialScene(
@@ -4473,6 +4527,28 @@ export default function Map3D(props: Map3DProps) {
 
     const terrainOn = p.activeLayers.terrain && spec.terrain;
     const terrainLiftM = terrainOn ? 3.5 : 0;
+    const darkMap = xray || moodSpec.id === "night" || moodSpec.id === "twin";
+    for (const [id, ink] of Object.entries(LABEL_INK)) {
+      if (!map.getLayer(id)) continue;
+      map.setPaintProperty(id, "text-color", darkMap ? "#e6f1ff" : ink);
+      map.setPaintProperty(
+        id,
+        "text-halo-color",
+        darkMap ? "rgba(7, 14, 30, 0.88)" : "rgba(255, 255, 255, 0.96)",
+      );
+    }
+    if (map.getLayer("twin-ground-grid")) {
+      map.setLayoutProperty("twin-ground-grid", "visibility", !xray && moodSpec.twin ? "visible" : "none");
+    }
+    cityLightsRef.current?.setState({
+      mood: moodSpec.id,
+      quality: spec.id,
+      xray,
+      buildings: p.activeLayers.buildings,
+      liftM: terrainLiftM,
+      growFrom: spec.buildingMinZoom,
+      growTo: spec.buildingFadeZoom,
+    });
 
     // 3) 3D 건물 가시성 · 줌 임계값 · 조명별 건축 팔레트 (X-Ray 모드에서는 반투명 유리 실루엣으로 전환)
     // MapLibre 는 건물 중심점(centroid) 고도 하나를 기준으로 지붕 높이를 계산한다.
@@ -6546,6 +6622,7 @@ export default function Map3D(props: Map3DProps) {
         className="h-full w-full"
         aria-label="의왕시 3D 인터랙티브 지도"
       />
+      <div aria-hidden className="city-lens" />
       <UiwangWeatherOverlay
         map={mapInstance}
         enabled={activeLayers.weatherFx && !activeLayers.underpasses}
