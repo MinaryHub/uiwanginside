@@ -21,14 +21,11 @@ import { fadeSegments } from "@/lib/edgeFade";
 import { TRAFFIC_FADE_PROTOCOL, registerTrafficFadeProtocol } from "@/lib/trafficTileFade";
 import {
   NIGHT_ROOF_COLOR,
-  NIGHT_WINDOW_PATTERN,
   addNightLightLayers,
-  registerWindowPatterns,
   setNightBuildingLights,
   setNightLightsVisible,
 } from "@/lib/nightCity";
-import { FACADE_PATTERN, registerFacadePatterns } from "@/lib/facades";
-import { CITY_LIGHTS_LAYER_ID, CityLightsLayer } from "@/lib/cityLights";
+import { CITY_LIGHTS_LAYER_ID, CityLightsLayer, showsWalls } from "@/lib/cityLights";
 import { buildHoloGridGeoJSON } from "@/lib/holoGrid";
 import {
   bearingDeg,
@@ -1408,10 +1405,6 @@ export default function Map3D(props: Map3DProps) {
           registerPinSprite("pin-LIB", "#2563eb"); // 도서관
           registerPinSprite("pin-default", "#0284c7");
           registerPinSprite("pin-selected", "#0284c7", "#38bdf8");
-          // 야경 창문 불빛 무늬
-          registerWindowPatterns(map);
-          // 낮·노을 외벽 무늬
-          registerFacadePatterns(map);
 
           // 버스 정류소 표지 — 장소 핀(둥근 점)과 모양부터 다르게: 둥근 사각 표지판 안에 버스
           if (!map.hasImage("stop-bus")) {
@@ -2141,8 +2134,8 @@ export default function Map3D(props: Map3DProps) {
               "fill-extrusion-vertical-gradient": true,
             },
           });
-          // 옥상 덮개 — 벽 무늬(야경 창문·낮 외벽)는 옥상 면에도 칠해지므로, 지붕 바로 위에
-          // 얇은 판을 얹어 가린다. 판의 옆면(0.75m)은 옥상 난간처럼 보인다. 벽 무늬가 있을 때만 보인다.
+          // 옥상 덮개 — 지붕에 얹는 얇은 판. 둥근 모서리로 옥상 난간처럼 보이게 하고,
+          // 창 있는 외벽(cityLights)과 지붕의 경계를 가린다. 외벽을 그릴 때만 보인다.
           map.addLayer({
             id: "uiwang-overture-roof-cap",
             type: "fill-extrusion",
@@ -4548,6 +4541,11 @@ export default function Map3D(props: Map3DProps) {
       liftM: terrainLiftM,
       growFrom: spec.buildingMinZoom,
       growTo: spec.buildingFadeZoom,
+      light: {
+        color: celestial.lightColor,
+        intensity: celestial.lightIntensity,
+        position: celestial.lightPosition,
+      },
     });
 
     // 3) 3D 건물 가시성 · 줌 임계값 · 조명별 건축 팔레트 (X-Ray 모드에서는 반투명 유리 실루엣으로 전환)
@@ -4655,29 +4653,25 @@ export default function Map3D(props: Map3DProps) {
       map.setPaintProperty(
         "uiwang-overture-buildings-3d",
         "fill-extrusion-color",
-        xray ? "#385478" : buildArchitecturalColorExpr(moodSpec.id),
+        xray
+          ? "#385478"
+          : moodSpec.id === "night"
+            ? NIGHT_ROOF_COLOR // 창 있는 외벽 아래로 비치는 바탕
+            : buildArchitecturalColorExpr(moodSpec.id),
       );
-      // 벽 무늬 (무늬가 있으면 색 대신 무늬로 칠한다 — X-Ray 모드에서는 유리 실루엣을 위해 끈다)
-      const nightWindows = !xray && moodSpec.id === "night";
-      const facades =
-        !xray && (moodSpec.id === "day" || moodSpec.id === "sunset") && spec.id !== "low";
-      const wallPattern = nightWindows || facades;
-      map.setPaintProperty(
-        "uiwang-overture-buildings-3d",
-        "fill-extrusion-pattern",
-        nightWindows ? NIGHT_WINDOW_PATTERN : facades ? FACADE_PATTERN : undefined,
-      );
+      // 창 있는 외벽은 cityLights 가 층수에 맞춰 이 벽 위에 그린다
+      const wallsOn = showsWalls(moodSpec.id, spec.id, xray);
       if (map.getLayer("uiwang-overture-roof-cap")) {
         map.setLayoutProperty(
           "uiwang-overture-roof-cap",
           "visibility",
-          !xray && wallPattern && p.activeLayers.buildings ? "visible" : "none",
+          wallsOn && p.activeLayers.buildings ? "visible" : "none",
         );
         // 옥상은 무늬 없이 — 낮에는 지금까지의 건물 색(흰 모형)이 위에서 보인다
         map.setPaintProperty(
           "uiwang-overture-roof-cap",
           "fill-extrusion-color",
-          nightWindows ? NIGHT_ROOF_COLOR : buildArchitecturalColorExpr(moodSpec.id),
+          moodSpec.id === "night" ? NIGHT_ROOF_COLOR : buildArchitecturalColorExpr(moodSpec.id),
         );
         map.setLayerZoomRange("uiwang-overture-roof-cap", spec.buildingMinZoom, 24);
         // 건물 높이 식을 그대로 따라 올라가야 줌인 중 솟아오를 때도 지붕을 덮는다

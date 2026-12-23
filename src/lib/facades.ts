@@ -1,10 +1,8 @@
-import type { ExpressionSpecification, Map as MlMap } from "maplibre-gl";
-
 /**
- * 낮·노을의 고해상도 모던 건축 외벽 텍스처 시스템 (192×192, pixelRatio 4).
+ * 낮·노을의 모던 건축 외벽 그림. 벽에 입히는 일은 buildingWalls 가 한다 —
+ * 그림의 한 칸이 건물의 실제 한 층에 맞춰진다.
  *
- * MapLibre `fill-extrusion-pattern` 은 방향광(`lightIntensity`)이 곱해져 실제보다
- * 20~30% 어둡게 렌더링된다. 기존 저채도 베이지·벽돌 톤이 누렇게 가라앉던 문제를
+ * 외벽에는 방향광(`lightIntensity`)이 곱해져 그림보다 20~30% 어둡게 보인다. 기존 저채도 베이지·벽돌 톤이 누렇게 가라앉던 문제를
  * 해결하기 위해 밝은 포슬린 화이트·쿨 스톤·반사 유리 커튼월·모던 다크 섀시 기반의
  * 고명도 현대 한국 스마트시티 건축 팔레트로 전면 재설계했다.
  *
@@ -17,7 +15,7 @@ import type { ExpressionSpecification, Map as MlMap } from "maplibre-gl";
 
 /** 무늬 한 장의 칸 수 (가로·세로) — 8층·8칸마다 반복 */
 const GRID = 8;
-/** 고해상도 텍스처(192px, pixelRatio 4 → 화면 논리 크기 48px, 줌 17에서 한 칸 ≈ 1층 3m) */
+/** 그림을 그리는 좌표계의 크기 — 실제 텍스처는 이 배수로 확대해 또렷하게 그린다 */
 const SIZE = 192;
 const CELL = SIZE / GRID; // 24px per floor cell
 
@@ -436,59 +434,32 @@ const FACADE_STYLES: FacadeStyle[] = [
   },
 ];
 
-export function registerFacadePatterns(map: MlMap): void {
-  for (const st of FACADE_STYLES) {
-    if (map.hasImage(st.id)) continue;
+/** 외벽 그림을 번호 순서대로 그린다 (번호는 dayFacadeIndex 가 고른다) */
+export function drawDayFacades(size: number): ImageData[] {
+  return FACADE_STYLES.flatMap((st) => {
     const c = document.createElement("canvas");
-    c.width = SIZE;
-    c.height = SIZE;
+    c.width = size;
+    c.height = size;
     const ctx = c.getContext("2d");
-    if (!ctx) continue;
+    if (!ctx) return [];
+    ctx.scale(size / SIZE, size / SIZE);
     st.draw(ctx, rng(st.seed));
-    const img = ctx.getImageData(0, 0, SIZE, SIZE);
-    map.addImage(
-      st.id,
-      { width: SIZE, height: SIZE, data: new Uint8Array(img.data.buffer) },
-      { pixelRatio: 4 },
-    );
-  }
+    return [ctx.getImageData(0, 0, size, size)];
+  });
 }
 
-/** 건물 번호 기반 0~4 / 0~1 분배 — 이웃 건물끼리 단조롭지 않은 건축 리듬 생성 */
-const MOD5: ExpressionSpecification = ["%", ["to-number", ["id"], 0], 5];
-const MOD2: ExpressionSpecification = ["%", ["to-number", ["id"], 0], 2];
+const APARTMENTS = ["fac-apt-1", "fac-apt-2", "fac-apt-3", "fac-apt-4", "fac-apt-5"];
 
-/** 건물 용도(c)·높이(h)별 모던 외벽 무늬 */
-export const FACADE_PATTERN: ExpressionSpecification = [
-  "match",
-  ["get", "c"],
-  "a",
-  [
-    "match",
-    MOD5,
-    0,
-    "fac-apt-1",
-    1,
-    "fac-apt-2",
-    2,
-    "fac-apt-3",
-    3,
-    "fac-apt-4",
-    "fac-apt-5",
-  ],
-  "r",
-  ["match", MOD2, 0, "fac-res-limestone", "fac-res-brick"],
+/** 건물 용도(c)·높이(h)별 외벽. 건물 번호로 나눠 이웃끼리 단조롭지 않게 한다 */
+export function dayFacadeIndex(c: string, h: number, id: number): number {
+  const odd = id % 2 === 1;
+  let style: string;
+  if (c === "a") style = APARTMENTS[id % 5];
+  else if (c === "r") style = odd ? "fac-res-brick" : "fac-res-limestone";
   // 고층 상업·업무는 스카이블루/에메랄드 커튼월 교차, 저층은 밝은 리테일 띠창과 조화
-  "c",
-  [
-    "case",
-    [">=", ["coalesce", ["get", "h"], 0], 28],
-    ["match", MOD2, 0, "fac-com-glass", "fac-com-emerald"],
-    ["match", MOD2, 0, "fac-com-shop", "fac-com-glass"],
-  ],
-  "s",
-  "fac-public",
-  "i",
-  "fac-ind",
-  "fac-mix",
-];
+  else if (c === "c") style = h >= 28 ? (odd ? "fac-com-emerald" : "fac-com-glass") : odd ? "fac-com-glass" : "fac-com-shop";
+  else if (c === "s") style = "fac-public";
+  else if (c === "i") style = "fac-ind";
+  else style = "fac-mix";
+  return FACADE_STYLES.findIndex((st) => st.id === style);
+}
