@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """
-의왕시 전역 3D 건축물 통합 데이터셋 추출기 (Overture Maps 2026-11-18.0).
+의왕시 전역 3D 건축물 통합 데이터셋 추출기 (Overture Maps 2026-12-16.0 + 실시간 OSM Overpass).
 
 OpenStreetMap + East Asia ML Building Footprints(Zenodo)가 통합·중복제거된
-Overture Maps S3 Parquet 에서 의왕시 경계(+280m 버퍼) 내 모든 건물을 추출하고,
-실측 높이·층수·용도·건물명을 보존하면서 누락된 높이는 주변 단지·면적·형태 기반으로
-현실적인 층고로 보정해 초경량 델타 인코딩 JSON(`public/geo/uiwang-buildings.json`)으로 저장한다.
+Overture Maps S3 Parquet 에서 의왕시 경계(+280m 버퍼) 내 건물을 추출하고,
+실시간 OpenStreetMap Overpass API 에서 Overture 컷오프 이후 신규 등록·수정된
+건물(예: 신축 대단지 아파트·최신 층수/건물명)을 병합한다.
+동시에 재개발·공사구역(`landuse=construction`) 및 신축 아파트 단지 내부에
+잔존하는 구형 2021 ML 풋프린트(`zenodo.8174931`) 유령 건물을 정리한 뒤
+초경량 델타 인코딩 JSON(`public/geo/uiwang-buildings.json`)으로 저장한다.
 
 실행:
   python3 scripts/fetch-overture-buildings.py
@@ -13,13 +16,17 @@ Overture Maps S3 Parquet 에서 의왕시 경계(+280m 버퍼) 내 모든 건물
 
 from __future__ import annotations
 
+import datetime
 import hashlib
 import json
 import math
 import os
 import re
+import socket
 import statistics
 import time
+import urllib.parse
+import urllib.request
 from collections import defaultdict
 from pathlib import Path
 
@@ -29,9 +36,14 @@ ROOT = Path(__file__).resolve().parent.parent
 BOUNDARY_TS = ROOT / "src" / "lib" / "uiwang-boundary.ts"
 OUT_PATH = ROOT / "public" / "geo" / "uiwang-buildings.json"
 
-OVERTURE_RELEASE = "2026-11-18.0"
+OVERTURE_RELEASE = "2026-12-16.0"
 OVERTURE_URL = (
     f"s3://overturemaps-us-west-2/release/{OVERTURE_RELEASE}/theme=buildings/type=building/*"
+)
+OVERPASS_MIRRORS = (
+    "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
+    "https://overpass.private.coffee/api/interpreter",
+    "https://overpass-api.de/api/interpreter",
 )
 
 ORIGIN_LNG = 126.92
@@ -56,6 +68,45 @@ RE_COMMERCIAL = re.compile(
 RE_INDUSTRIAL = re.compile(
     r"(공장|물류|창고|테크노|케미칼|산업|기지|차고지|철도|컨테이너|터미널|정비)"
 )
+
+
+def _enable_ipv4_only() -> None:
+    """IPv6 라우팅이 막힌 환경에서도 Overpass API 가 안정적으로 연결되도록 IPv4 고정."""
+    orig = socket.getaddrinfo
+
+    def _ipv4(host, port, family=0, type=0, proto=0, flags=0):
+        return orig(host, port, socket.AF_INET, type, proto, flags)
+
+    socket.getaddrinfo = _ipv4  # type: ignore[assignment]
+
+
+def fetch_overpass(query: str, timeout: int = 70) -> list[dict]:
+    """여러 Overpass 미러를 순회하며 실시간 OSM 요소를 조회한다."""
+    last_err: Exception | None = None
+    data = ("data=" + urllib.parse.quote(query)).encode("utf-8")
+    for mirror in OVERPASS_MIRRORS:
+        try:
+            req = urllib.request.Request(
+                mirror,
+                data=data,
+                headers={"User-Agent": "uiwanginside-buildings-sync/2.0"},
+            )
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                payload = json.loads(resp.read().decode("utf-8"))
+                els = payload.get("elements", [])
+                print(f"  Overpass OK ({mirror}): {len(els)} elements")
+                return els
+        except Exception as err:
+            print(f"  Overpass mirror failed ({mirror}): {err}")
+            last_err = err
+    raise RuntimeError(f"All Overpass mirrors failed: {last_err}")
+
+
+def parse_osm_number(raw: str | None) -> float | None:
+    if not raw:
+        return None
+    m = re.search(r"(\d+(?:\.\d+)?)", str(raw))
+    return float(m.group(1)) if m else None
 
 
 def load_uiwang_ring_lnglat() -> list[tuple[float, float]]:
@@ -147,7 +198,7 @@ def det_jitter(bid: str, amp: float) -> float:
 
 
 def ring_metrics(coords: list[list[float]]) -> tuple[float, float, float]:
-    """(bbox_area_m2, elongation, cx, cy) 계산용 지표 반환."""
+    """(bbox_area_m2, elongation, min_side) 계산용 지표 반환."""
     xs = [(p[0] - ORIGIN_LNG) * 88_650 for p in coords]
     ys = [(p[1] - ORIGIN_LAT) * 111_132 for p in coords]
     w = max(xs) - min(xs)
@@ -181,6 +232,7 @@ def encode_ring(coords: list[list[float]]) -> list[int] | None:
 
 def main() -> None:
     t0 = time.time()
+    _enable_ipv4_only()
     ring = load_uiwang_ring_lnglat()
     raw_wkt = "POLYGON((" + ", ".join(f"{x} {y}" for x, y in ring) + "))"
 
@@ -202,7 +254,6 @@ def main() -> None:
     ).fetchone()
     assert clip_row is not None
     clip_geojson = json.loads(clip_row[0])
-    clip_wkt = clip_row[1]
     clip_ring = [[round(p[0], 5), round(p[1], 5)] for p in clip_geojson["coordinates"][0]]
     # 반올림된 클립 링으로 WKT 를 다시 만들어 클라이언트 필터와 완벽히 일치시킨다
     clip_wkt_exact = "POLYGON((" + ", ".join(f"{p[0]} {p[1]}" for p in clip_ring) + "))"
@@ -213,9 +264,11 @@ def main() -> None:
     ymin = min(p[1] for p in clip_ring)
     ymax = max(p[1] for p in clip_ring)
 
+    # 1. Overture Maps 최신 릴리즈 로드
     print(f"Querying Overture Maps {OVERTURE_RELEASE} inside clip bbox...")
-    rows = con.execute(
+    con.execute(
         f"""
+        CREATE TABLE ov_raw AS
         WITH clip AS (SELECT ST_GeomFromText('{clip_wkt_exact}') AS g)
         SELECT
           id,
@@ -224,19 +277,255 @@ def main() -> None:
           min_height,
           num_floors,
           subtype,
-          class,
+          class AS cls,
           names.primary AS name,
           ST_Area_Spheroid(geometry) AS area_m2,
-          ST_X(ST_Centroid(geometry)) AS cx,
-          ST_Y(ST_Centroid(geometry)) AS cy,
-          ST_AsGeoJSON(ST_SimplifyPreserveTopology(geometry, 0.000006)) AS geom_json
+          geometry AS geom
         FROM read_parquet('{OVERTURE_URL}', filename=true, hive_partitioning=1), clip
         WHERE bbox.xmin <= {xmax} AND bbox.xmax >= {xmin}
           AND bbox.ymin <= {ymax} AND bbox.ymax >= {ymin}
           AND ST_Within(geometry, clip.g)
+          AND ST_Area_Spheroid(geometry) >= 14
+        """
+    )
+    ov_cnt = con.execute("SELECT COUNT(*) FROM ov_raw").fetchone()[0]
+    print(f"Fetched {ov_cnt} Overture buildings in {time.time() - t0:.1f}s")
+
+    # 2. 실시간 OSM Overpass 건물 + 재개발/주거 구역 조회
+    print("Querying live OpenStreetMap Overpass for newer buildings & redevelopment zones...")
+    osm_bldg_els = fetch_overpass(
+        f"""[out:json][timeout:60];
+(
+  way["building"]({ymin},{xmin},{ymax},{xmax});
+  relation["building"]({ymin},{xmin},{ymax},{xmax});
+);
+out tags geom;"""
+    )
+    osm_lu_els = fetch_overpass(
+        f"""[out:json][timeout:45];
+(
+  way["landuse"~"residential|construction"]({ymin},{xmin},{ymax},{xmax});
+);
+out tags geom;"""
+    )
+
+    osm_rows = []
+    for el in osm_bldg_els:
+        tags = el.get("tags", {})
+        btype = (tags.get("building") or "").strip()
+        if not btype or btype == "no":
+            continue
+        raw_h = parse_osm_number(tags.get("height"))
+        raw_mh = parse_osm_number(tags.get("min_height"))
+        raw_lv = parse_osm_number(tags.get("building:levels"))
+        floors_val = int(round(raw_lv)) if raw_lv is not None and 1 <= raw_lv <= 68 else None
+        name_val = (tags.get("name:ko") or tags.get("name") or "").strip() or None
+
+        if el["type"] == "way" and el.get("geometry") and len(el["geometry"]) >= 4:
+            pts = [(p["lon"], p["lat"]) for p in el["geometry"]]
+            if pts[0] != pts[-1]:
+                pts.append(pts[0])
+            if len(pts) >= 4:
+                wkt = "POLYGON((" + ", ".join(f"{x} {y}" for x, y in pts) + "))"
+                osm_rows.append((f"osm-w{el['id']}", raw_h, raw_mh, floors_val, btype, name_val, wkt))
+        elif el["type"] == "relation" and el.get("members"):
+            outers = [m for m in el["members"] if m.get("role") in ("outer", "") and m.get("geometry")]
+            for idx, m in enumerate(outers):
+                pts = [(p["lon"], p["lat"]) for p in m["geometry"]]
+                if len(pts) >= 4 and pts[0] == pts[-1]:
+                    wkt = "POLYGON((" + ", ".join(f"{x} {y}" for x, y in pts) + "))"
+                    osm_rows.append(
+                        (f"osm-r{el['id']}_{idx}", raw_h, raw_mh, floors_val, btype, name_val, wkt)
+                    )
+
+    con.execute(
+        """
+        CREATE TABLE osm_all (
+          id VARCHAR, height DOUBLE, min_height DOUBLE, num_floors INTEGER,
+          cls VARCHAR, name VARCHAR, wkt VARCHAR
+        )
+        """
+    )
+    con.executemany("INSERT INTO osm_all VALUES (?, ?, ?, ?, ?, ?, ?)", osm_rows)
+    con.execute(
+        f"""
+        CREATE TABLE osm_clip AS
+        WITH clip AS (SELECT ST_GeomFromText('{clip_wkt_exact}') AS g),
+             valid AS (
+               SELECT id, height, min_height, num_floors, cls, name,
+                      ST_MakeValid(ST_GeomFromText(wkt)) AS geom
+               FROM osm_all
+             )
+        SELECT id, height, min_height, num_floors, cls, name,
+               ST_Area_Spheroid(geom) AS area_m2, geom
+        FROM valid, clip
+        WHERE ST_IsValid(geom)
+          AND ST_Within(geom, clip.g)
+          AND ST_Area_Spheroid(geom) >= 14
+        """
+    )
+    osm_in_cnt = con.execute("SELECT COUNT(*) FROM osm_clip").fetchone()[0]
+    print(f"Live OSM valid buildings inside clip: {osm_in_cnt}")
+
+    # 3. 재개발/공사 구역 + 신축 아파트 단지 내 철거된 구형 ML(zenodo) 유령 건물 식별
+    lu_rows = []
+    for el in osm_lu_els:
+        g = el.get("geometry", [])
+        if len(g) < 4:
+            continue
+        pts = [(p["lon"], p["lat"]) for p in g]
+        if pts[0] != pts[-1]:
+            pts.append(pts[0])
+        wkt = "POLYGON((" + ", ".join(f"{x} {y}" for x, y in pts) + "))"
+        tags = el.get("tags", {})
+        lu_rows.append((el["id"], tags.get("landuse", ""), tags.get("name", ""), wkt))
+
+    con.execute("CREATE TABLE lu_all (id BIGINT, landuse VARCHAR, name VARCHAR, wkt VARCHAR)")
+    con.executemany("INSERT INTO lu_all VALUES (?, ?, ?, ?)", lu_rows)
+    con.execute(
+        """
+        CREATE TABLE lu_valid AS
+        SELECT id, landuse, name, ST_MakeValid(ST_GeomFromText(wkt)) AS geom
+        FROM lu_all
+        WHERE ST_IsValid(ST_MakeValid(ST_GeomFromText(wkt)))
+        """
+    )
+
+    # 구형 zenodo ML 유령 건물 제거 대상 폴리곤:
+    #  (a) landuse=construction (철거·공사 중 구역 — 예: 의왕센트라인데시앙·고천나구역·월암지구)
+    #  (b) landuse=residential 중 OSM 아파트 4개동 이상 + 구형 zenodo 가 25동 이상·아파트 수의 2.5배 이상
+    #      (재개발 완료 대단지 내 철거 전 구옥 잔재 — 예: 인덕원자이SK뷰 189채, 인덕원퍼스비엘 42채)
+    con.execute(
+        """
+        CREATE TABLE ghost_zones AS
+        WITH stats AS (
+          SELECT
+            l.id, l.landuse, l.name, l.geom,
+            (SELECT COUNT(*) FROM ov_raw v
+             WHERE v.src LIKE '%zenodo%' AND ST_Within(ST_Centroid(v.geom), l.geom)) AS z_cnt,
+            (SELECT COUNT(*) FROM osm_clip o
+             WHERE o.cls = 'apartments' AND ST_Within(ST_Centroid(o.geom), l.geom)) AS o_apt
+          FROM lu_valid l
+        )
+        SELECT id, landuse, name, z_cnt, o_apt, geom
+        FROM stats
+        WHERE (landuse = 'construction' AND z_cnt > 0)
+           OR (landuse = 'residential' AND o_apt >= 4 AND z_cnt >= 25 AND z_cnt >= o_apt * 2.5)
+        """
+    )
+    gz_list = con.execute(
+        "SELECT landuse, name, z_cnt, o_apt FROM ghost_zones ORDER BY z_cnt DESC"
+    ).fetchall()
+    print(f"Ghost ML cleanup zones ({len(gz_list)}):")
+    for gz in gz_list:
+        print(f"  [{gz[0]}] {gz[1] or '(unnamed)'}: zenodo={gz[2]}, osm_apt={gz[3]}")
+
+    # 4. Overture 에 실시간 OSM 최신 속성(층수·높이·건물명) 반영 + 신규 OSM 건물 병합 + 유령 ML 정리
+    con.execute(
+        """
+        CREATE TABLE ov_enriched AS
+        WITH best_osm AS (
+          SELECT
+            v.id AS vid,
+            o.height AS o_height,
+            o.min_height AS o_min_height,
+            o.num_floors AS o_floors,
+            o.cls AS o_cls,
+            o.name AS o_name,
+            ROW_NUMBER() OVER (
+              PARTITION BY v.id
+              ORDER BY ST_Area(ST_Intersection(v.geom, o.geom))
+                     / GREATEST(ST_Area(ST_Union(v.geom, o.geom)), 1e-12) DESC
+            ) AS rn
+          FROM ov_raw v
+          JOIN osm_clip o
+            ON ST_Intersects(v.geom, o.geom)
+           AND ST_Area(ST_Intersection(v.geom, o.geom))
+             / GREATEST(ST_Area(ST_Union(v.geom, o.geom)), 1e-12) >= 0.55
+        )
+        SELECT
+          v.id,
+          v.src,
+          COALESCE(v.height, b.o_height) AS height,
+          COALESCE(v.min_height, b.o_min_height) AS min_height,
+          COALESCE(b.o_floors, v.num_floors) AS num_floors,
+          v.subtype,
+          CASE WHEN b.o_cls IS NOT NULL AND b.o_cls != 'yes' THEN b.o_cls ELSE v.cls END AS cls,
+          COALESCE(NULLIF(b.o_name, ''), v.name) AS name,
+          v.area_m2,
+          v.geom
+        FROM ov_raw v
+        LEFT JOIN best_osm b ON b.vid = v.id AND b.rn = 1
+        WHERE NOT (
+          v.src LIKE '%zenodo%'
+          AND (
+            EXISTS (SELECT 1 FROM ghost_zones gz WHERE ST_Within(ST_Centroid(v.geom), gz.geom))
+            OR EXISTS (
+              SELECT 1 FROM osm_clip o
+              WHERE ST_Intersects(v.geom, o.geom)
+                AND ST_Area(ST_Intersection(v.geom, o.geom))
+                  / GREATEST(LEAST(ST_Area(v.geom), ST_Area(o.geom)), 1e-12) > 0.08
+            )
+          )
+        )
+        """
+    )
+
+    con.execute(
+        """
+        CREATE TABLE osm_added AS
+        SELECT
+          o.id,
+          'OpenStreetMap (live)' AS src,
+          o.height,
+          o.min_height,
+          o.num_floors,
+          NULL::VARCHAR AS subtype,
+          o.cls,
+          o.name,
+          o.area_m2,
+          o.geom
+        FROM osm_clip o
+        WHERE NOT EXISTS (
+          SELECT 1 FROM ov_enriched v
+          WHERE ST_Intersects(o.geom, v.geom)
+            AND ST_Area(ST_Intersection(o.geom, v.geom))
+              / GREATEST(ST_Area(ST_Union(o.geom, v.geom)), 1e-12) >= 0.55
+        )
+        """
+    )
+
+    kept_ov = con.execute("SELECT COUNT(*) FROM ov_enriched").fetchone()[0]
+    added_osm = con.execute("SELECT COUNT(*) FROM osm_added").fetchone()[0]
+    removed_ghosts = ov_cnt - kept_ov
+    print(
+        f"Merge summary: Overture kept={kept_ov} (removed {removed_ghosts} stale ML ghosts), "
+        f"Live OSM newly added={added_osm}"
+    )
+
+    rows = con.execute(
+        """
+        SELECT
+          id,
+          src,
+          height,
+          min_height,
+          num_floors,
+          subtype,
+          cls,
+          name,
+          area_m2,
+          ST_X(ST_Centroid(geom)) AS cx,
+          ST_Y(ST_Centroid(geom)) AS cy,
+          ST_AsGeoJSON(ST_SimplifyPreserveTopology(geom, 0.000006)) AS geom_json
+        FROM (
+          SELECT * FROM ov_enriched
+          UNION ALL
+          SELECT * FROM osm_added
+        ) merged
+        ORDER BY id
         """
     ).fetchall()
-    print(f"Fetched {len(rows)} buildings in {time.time() - t0:.1f}s")
 
     # 1차 패스: 레코드 파싱 및 실측 높이 보유 건물 공간 격자(~220m) 인덱싱
     CELL = 0.0022
@@ -265,7 +554,6 @@ def main() -> None:
         if gtype == "Polygon":
             outer = geom["coordinates"][0]
         elif gtype == "MultiPolygon":
-            # 가장 넓은 외곽 링 선택
             outer = max((poly[0] for poly in geom["coordinates"]), key=len)
         else:
             continue
@@ -411,9 +699,12 @@ def main() -> None:
         cat_counts[cat] += 1
         src_counts[b["src"]] += 1
 
+    today_str = datetime.date.today().isoformat()
+    release_tag = f"{OVERTURE_RELEASE}+osm-{today_str}"
+
     payload = {
         "v": 1,
-        "release": OVERTURE_RELEASE,
+        "release": release_tag,
         "origin": [ORIGIN_LNG, ORIGIN_LAT],
         "scale": SCALE,
         "clip": clip_ring,
@@ -429,9 +720,10 @@ def main() -> None:
     import gzip
 
     gz_size = len(gzip.compress(raw_text.encode("utf-8"), compresslevel=9))
-    print(f"Wrote {OUT_PATH} ({len(records)} buildings)")
+    print(f"Wrote {OUT_PATH} ({len(records)} buildings, release={release_tag})")
     print(f"  Raw size:  {len(raw_text) / 1024:.1f} KB")
     print(f"  Gzip size: {gz_size / 1024:.1f} KB")
+    print(f"  Recorded:  {len(recorded)} buildings with real floor counts")
     print(f"  By source: {dict(src_counts)}")
     print(f"  By cat:    {dict(cat_counts)}")
     print(f"  Total time: {time.time() - t0:.1f}s")

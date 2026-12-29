@@ -391,8 +391,12 @@ async function loadRegisteredFloors(): Promise<BuildingFloorsPayload | null> {
 
 export function loadUiwangBuildings3D(): Promise<DecodedBuildings3D> {
   if (!cachedBuildingsPromise) {
+    const buildVer = process.env.NEXT_PUBLIC_APP_VERSION;
+    const geoUrl = buildVer
+      ? `/geo/uiwang-buildings.json?v=${encodeURIComponent(buildVer)}`
+      : "/geo/uiwang-buildings.json";
     cachedBuildingsPromise = Promise.all([
-      fetch("/geo/uiwang-buildings.json").then((res) => {
+      fetch(geoUrl).then((res) => {
         if (!res.ok) throw new Error(`건축물 데이터 로드 실패 (${res.status})`);
         return res.json() as Promise<CompactBuildingsPayload>;
       }),
