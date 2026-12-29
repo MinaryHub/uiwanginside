@@ -254,18 +254,25 @@ export function buildUrbanTreesGeoJSON(
         if (overlaps) continue;
       }
     }
-    features.push({
-      type: "Feature",
-      properties: {
-        h: Number(t.heightM.toFixed(1)),
-        b: Number(t.baseM.toFixed(1)),
-        tone: t.tone,
-      },
-      geometry: {
-        type: "Polygon",
-        coordinates: [octagonRing(t.lat, t.lng, t.radiusM, t.rot)],
-      },
-    });
+    // 줄기 → 넓은 아래 수관 → 중간 → 좁은 우듬지. 원통 하나일 때보다 실루엣이 둥글게 읽힌다
+    const canopy = t.heightM - t.baseM;
+    const tiers: [radius: number, from: number, to: number, part: string][] = [
+      [0.42, 0, t.baseM + 0.4, "trunk"],
+      [t.radiusM * 0.86, t.baseM, t.baseM + canopy * 0.42, "low"],
+      [t.radiusM * 0.68, t.baseM + canopy * 0.42, t.baseM + canopy * 0.74, "mid"],
+      [t.radiusM * 0.4, t.baseM + canopy * 0.74, t.heightM, "top"],
+    ];
+    for (let j = 0; j < tiers.length; j++) {
+      const [radius, from, to, part] = tiers[j];
+      features.push({
+        type: "Feature",
+        properties: { h: Number(to.toFixed(1)), b: Number(from.toFixed(1)), tone: t.tone, part },
+        geometry: {
+          type: "Polygon",
+          coordinates: [octagonRing(t.lat, t.lng, radius, t.rot + j * 0.39)],
+        },
+      });
+    }
   }
 
   return { type: "FeatureCollection", features };
@@ -276,26 +283,79 @@ export function buildTreeCanopyColorExpr(
   mood: ResolvedMood,
   snowy = false,
 ): ExpressionSpecification {
-  if (snowy) {
-    if (mood === "night" || mood === "twin") {
-      return ["match", ["get", "tone"], 0, "#506e91", 1, "#6282a6", 2, "#425e80", "#7394b8"];
-    }
-    if (mood === "sunset") {
-      return ["match", ["get", "tone"], 0, "#e5dce3", 1, "#efe6ec", 2, "#d8ced8", "#f6eef2"];
-    }
-    return ["match", ["get", "tone"], 0, "#dde9f5", 1, "#eaf2fa", 2, "#cfdff0", "#f4f9fd"];
-  }
-  if (mood === "twin") {
-    return ["match", ["get", "tone"], 0, "#0f5958", 1, "#136b64", 2, "#0d4a4c", "#187a6e"];
-  }
-  if (mood === "night") {
-    return ["match", ["get", "tone"], 0, "#16382d", 1, "#1d4537", 2, "#122e25", "#224f3f"];
-  }
-  if (mood === "sunset") {
-    return ["match", ["get", "tone"], 0, "#5e8759", 1, "#6f9460", 2, "#4f7551", "#7f9e66"];
-  }
-  return ["match", ["get", "tone"], 0, "#529668", 1, "#63a877", 2, "#46855c", "#74b582"];
+  const palette = snowy ? SNOW_TREE_COLORS[mood] : TREE_COLORS[mood];
+  const { trunk, low, mid, top } = palette;
+  const tones = ([a, b, c, d]: Tones): ExpressionSpecification => [
+    "match",
+    ["get", "tone"],
+    0,
+    a,
+    1,
+    b,
+    2,
+    c,
+    d,
+  ];
+  return ["match", ["get", "part"], "trunk", trunk, "low", tones(low), "mid", tones(mid), tones(top)];
 }
+
+/** 강설 시 상고대·적설이 얹힌 3D 수관 팔레트 (우듬지로 갈수록 하얀 눈이 두껍다) */
+const SNOW_TREE_COLORS: Record<ResolvedMood, { trunk: string; low: Tones; mid: Tones; top: Tones }> = {
+  day: {
+    trunk: "#7b6c61",
+    low: ["#b7cde0", "#c3d7e8", "#abbfd4", "#cee0ee"],
+    mid: ["#d5e4f2", "#e1edf7", "#c9dbed", "#ebf4fb"],
+    top: ["#edf5fc", "#f5fafe", "#e3eef8", "#ffffff"],
+  },
+  sunset: {
+    trunk: "#6a5a50",
+    low: ["#c8bdc7", "#d3c8d1", "#bdb2bd", "#dcd2da"],
+    mid: ["#dfd5de", "#e9dfe7", "#d5cbd5", "#f0e7ee"],
+    top: ["#f2eaf0", "#f8f1f5", "#eae1e8", "#fcf7fa"],
+  },
+  night: {
+    trunk: "#282b38",
+    low: ["#3c5574", "#486384", "#324966", "#547194"],
+    mid: ["#506e91", "#607fa3", "#435e80", "#6f8fb3"],
+    top: ["#6d8db3", "#7e9ec4", "#5e7da3", "#90afd4"],
+  },
+  twin: {
+    trunk: "#113344",
+    low: ["#395b78", "#456a88", "#2f4e6a", "#527898"],
+    mid: ["#4e7496", "#5e86a8", "#426586", "#6f98ba"],
+    top: ["#6d96ba", "#7fa8cc", "#5e86aa", "#93badc"],
+  },
+};
+
+type Tones = readonly [string, string, string, string];
+
+/** 우듬지로 갈수록 햇빛을 받아 밝다 */
+const TREE_COLORS: Record<ResolvedMood, { trunk: string; low: Tones; mid: Tones; top: Tones }> = {
+  day: {
+    trunk: "#8a7461",
+    low: ["#4c9063", "#5aa06f", "#418058", "#69ab79"],
+    mid: ["#5da874", "#6cb581", "#529769", "#7cbf8a"],
+    top: ["#79c08d", "#88cb99", "#6db183", "#98d3a3"],
+  },
+  sunset: {
+    trunk: "#75604f",
+    low: ["#557a52", "#648758", "#496b4b", "#72905e"],
+    mid: ["#6b9260", "#7b9f67", "#5e8459", "#8aa86d"],
+    top: ["#95ad70", "#a5b878", "#869f69", "#b2c07f"],
+  },
+  night: {
+    trunk: "#2b2a35",
+    low: ["#143329", "#1a3f32", "#112b23", "#1f493a"],
+    mid: ["#1a4034", "#204c3d", "#17372d", "#265746"],
+    top: ["#225041", "#295d4c", "#1d4538", "#306855"],
+  },
+  twin: {
+    trunk: "#0b3340",
+    low: ["#0d4d4e", "#105d59", "#0b4144", "#146b62"],
+    mid: ["#11645f", "#15756c", "#0f5555", "#1a8576"],
+    top: ["#1a8779", "#1f9a88", "#17766c", "#27ab95"],
+  },
+};
 
 /** 백운호수 · 왕송호수 야간·노을 수변 산책로 경관 조명용 GeoJSON */
 export function buildLakesidePromenadeGeoJSON(): GeoJSON.FeatureCollection {

@@ -1,5 +1,7 @@
 import type { ExpressionSpecification } from "maplibre-gl";
+import { registeredHeight, type BuildingFloorsPayload } from "./buildingRegister";
 import type { ResolvedMood } from "./map3d";
+import type { ApiEnvelope } from "./types";
 
 /**
  * 의왕시 Overture Maps 3D 건축물 델타 인코딩 페이로드 디코더 및
@@ -29,6 +31,8 @@ export interface CompactBuildingsPayload {
   scale: number;
   clip: [number, number][];
   count: number;
+  /** 층수가 원본(OSM)에 기록된 건물 순번. 나머지 층수는 추정이다 */
+  recorded?: number[];
   buildings: CompactBuildingTuple[];
 }
 
@@ -105,32 +109,189 @@ function buildRooftopCoreRing(ring: [number, number][]): [number, number][] | nu
   return core;
 }
 
-export function decodeBuildings3D(payload: CompactBuildingsPayload): DecodedBuildings3D {
-  const [ox, oy] = payload.origin;
-  const invScale = 1 / payload.scale;
+/** 부호 있는 넓이 — 양수면 반시계 */
+function signedArea(pts: readonly (readonly [number, number])[]): number {
+  let a = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const [x0, y0] = pts[i];
+    const [x1, y1] = pts[(i + 1) % pts.length];
+    a += x0 * y1 - x1 * y0;
+  }
+  return a / 2;
+}
+
+/**
+ * 지붕 가장자리를 두르는 난간(파라펫) — 바깥 윤곽에서 안쪽으로 insetM 만큼 들인 고리.
+ * 들인 윤곽이 뒤집히거나 뾰족한 꼭짓점이 튀면 만들지 않는다.
+ */
+function buildParapet(ring: [number, number][], insetM: number): [number, number][][] | null {
+  const n = ring.length - 1;
+  if (n < 4 || n > 24) return null;
+  const [ox, oy] = ring[0];
+  const pts = ring
+    .slice(0, n)
+    .map(([x, y]) => [(x - ox) * METERS_PER_LNG, (y - oy) * METERS_PER_LAT] as [number, number]);
+  const area = signedArea(pts);
+  if (Math.abs(area) < 120) return null;
+  const dir = area > 0 ? 1 : -1;
+  const inner: [number, number][] = [];
+  for (let i = 0; i < n; i++) {
+    const p = pts[(i + n - 1) % n];
+    const c = pts[i];
+    const q = pts[(i + 1) % n];
+    const l1 = Math.hypot(c[0] - p[0], c[1] - p[1]);
+    const l2 = Math.hypot(q[0] - c[0], q[1] - c[1]);
+    if (l1 < insetM * 1.5 || l2 < insetM * 1.5) return null;
+    const n1 = [(-(c[1] - p[1]) / l1) * dir, ((c[0] - p[0]) / l1) * dir];
+    const n2 = [(-(q[1] - c[1]) / l2) * dir, ((q[0] - c[0]) / l2) * dir];
+    const k = 1 + n1[0] * n2[0] + n1[1] * n2[1];
+    if (k < 0.35) return null;
+    inner.push([
+      c[0] + ((n1[0] + n2[0]) / k) * insetM,
+      c[1] + ((n1[1] + n2[1]) / k) * insetM,
+    ]);
+  }
+  const innerArea = signedArea(inner);
+  if (innerArea * area <= 0 || Math.abs(innerArea) < Math.abs(area) * 0.5) return null;
+  const back = inner.map(
+    ([x, y]) => [ox + x / METERS_PER_LNG, oy + y / METERS_PER_LAT] as [number, number],
+  );
+  back.push(back[0]);
+  return [ring, back.reverse()];
+}
+
+function pointInRing(x: number, y: number, pts: readonly (readonly [number, number])[]): boolean {
+  let inside = false;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const [xi, yi] = pts[i];
+    const [xj, yj] = pts[j];
+    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
+/**
+ * 평지붕에 가장 긴 변과 나란한 패널 줄(태양광 또는 옥상정원 화단)을 놓는다.
+ * 실제 설치 여부를 조사한 자료가 아니라 스마트시티 연출이다.
+ */
+function buildRoofStrips(
+  ring: [number, number][],
+  rowM: number,
+  gapM: number,
+  marginM: number,
+  maxRows: number,
+): [number, number][][] {
+  const n = ring.length - 1;
+  const [ox, oy] = ring[0];
+  const pts = ring
+    .slice(0, n)
+    .map(([x, y]) => [(x - ox) * METERS_PER_LNG, (y - oy) * METERS_PER_LAT] as [number, number]);
+  let best = 0;
+  let ux = 1;
+  let uy = 0;
+  for (let i = 0; i < n; i++) {
+    const dx = pts[(i + 1) % n][0] - pts[i][0];
+    const dy = pts[(i + 1) % n][1] - pts[i][1];
+    const len = Math.hypot(dx, dy);
+    if (len > best) {
+      best = len;
+      ux = dx / len;
+      uy = dy / len;
+    }
+  }
+  if (best < 12) return [];
+  const uv = pts.map(([x, y]) => [x * ux + y * uy, -x * uy + y * ux] as [number, number]);
+  const us = uv.map((p) => p[0]);
+  const vs = uv.map((p) => p[1]);
+  const u0 = Math.min(...us) + marginM;
+  const u1 = Math.max(...us) - marginM;
+  const v0 = Math.min(...vs) + marginM;
+  const v1 = Math.max(...vs) - marginM;
+  const pitch = Math.max(rowM + gapM, (v1 - v0) / maxRows);
+  const strips: [number, number][][] = [];
+  for (let v = v0; v + rowM <= v1; v += pitch) {
+    // 줄을 따라가며 지붕 안에 온전히 들어가는 가장 긴 구간만 쓴다
+    let runStart: number | null = null;
+    let from = 0;
+    let to = 0;
+    const STEP = 2;
+    for (let u = u0; u <= u1 + 0.01; u += STEP) {
+      const ok =
+        pointInRing(u, v - marginM * 0.6, uv) && pointInRing(u, v + rowM + marginM * 0.6, uv);
+      if (ok) {
+        runStart ??= u;
+        if (u - runStart > to - from) {
+          from = runStart;
+          to = u;
+        }
+      } else {
+        runStart = null;
+      }
+    }
+    if (to - from < 6) continue;
+    const quad = (
+      [
+        [from, v],
+        [to, v],
+        [to, v + rowM],
+        [from, v + rowM],
+      ] as const
+    ).map(
+      ([a, b]) =>
+        [
+          ox + (a * ux - b * uy) / METERS_PER_LNG,
+          oy + (a * uy + b * ux) / METERS_PER_LAT,
+        ] as [number, number],
+    );
+    quad.push(quad[0]);
+    strips.push(quad);
+  }
+  return strips;
+}
+
+/** 델타로 줄인 좌표열을 닫힌 [lng, lat] 고리로 푼다 */
+export function decodeRing(
+  { origin: [ox, oy], scale }: Pick<CompactBuildingsPayload, "origin" | "scale">,
+  flat: readonly number[],
+): [number, number][] {
+  const invScale = 1 / scale;
+  let x = flat[0];
+  let y = flat[1];
+  const ring: [number, number][] = [[ox + x * invScale, oy + y * invScale]];
+  for (let i = 2; i < flat.length; i += 2) {
+    x += flat[i];
+    y += flat[i + 1];
+    ring.push([ox + x * invScale, oy + y * invScale]);
+  }
+  ring.push(ring[0]);
+  return ring;
+}
+
+/** @param register 건축물대장 층수 — 있으면 추정 층수·높이 대신 쓴다 */
+export function decodeBuildings3D(
+  payload: CompactBuildingsPayload,
+  register: BuildingFloorsPayload | null = null,
+): DecodedBuildings3D {
+  // 건물 순번으로 이어져 있어 자료의 판이 다르면 엉뚱한 건물에 붙는다
+  const registered =
+    register?.release === payload.release && register.count === payload.buildings.length
+      ? register.floors
+      : {};
   const buildings: GeoJSON.Feature[] = [];
   const roofs: GeoJSON.Feature[] = [];
 
   for (let idx = 0; idx < payload.buildings.length; idx++) {
     const tuple = payload.buildings[idx];
     const flat = tuple[0];
-    const h = tuple[1];
     const c = tuple[2];
-    const f = tuple[3];
+    const reg = registered[idx];
+    const f = reg ? reg[0] : tuple[3];
+    const h = reg ? registeredHeight(reg, c, { h: tuple[1], f: tuple[3] }) : tuple[1];
     const mh = tuple.length >= 5 ? (tuple[4] as number) : 0;
     const n = tuple.length >= 6 ? (tuple[5] as string) : "";
 
     if (!flat || flat.length < 6) continue;
-    const ring: [number, number][] = [];
-    let x = flat[0];
-    let y = flat[1];
-    ring.push([ox + x * invScale, oy + y * invScale]);
-    for (let i = 2; i < flat.length; i += 2) {
-      x += flat[i];
-      y += flat[i + 1];
-      ring.push([ox + x * invScale, oy + y * invScale]);
-    }
-    ring.push(ring[0]);
+    const ring = decodeRing(payload, flat);
 
     buildings.push({
       type: "Feature",
@@ -141,6 +302,8 @@ export function decodeBuildings3D(payload: CompactBuildingsPayload): DecodedBuil
         c,
         f,
         n,
+        // 건축물대장에서 온 값 — 지하층수와 사용승인 연도(0 = 기재 없음)
+        ...(reg ? { ug: reg[2], yr: reg[3] } : {}),
       },
       geometry: {
         type: "Polygon",
@@ -159,11 +322,39 @@ export function decodeBuildings3D(payload: CompactBuildingsPayload): DecodedBuil
             base: h,
             h: h + capAdd,
             c,
+            k: "core",
           },
           geometry: {
             type: "Polygon",
             coordinates: [coreRing],
           },
+        });
+      }
+    }
+
+    // 지붕 난간 — 판 하나로 끝나던 옥상에 두께와 그림자를 준다
+    if (h >= 12) {
+      const parapet = buildParapet(ring, 0.7);
+      if (parapet) {
+        roofs.push({
+          type: "Feature",
+          properties: { base: h, h: h + 1.2, c, k: "rim" },
+          geometry: { type: "Polygon", coordinates: parapet },
+        });
+      }
+    }
+
+    // 스마트시티 옥상 — 공장·물류·학교·상가의 넓은 평지붕에 태양광 줄, 일부에는 옥상정원
+    if ((c === "i" || c === "s" || c === "c") && h < 60) {
+      const garden = c !== "i" && idx % 3 === 0;
+      const strips = garden
+        ? buildRoofStrips(ring, 3.4, 2.2, 2.6, 5)
+        : buildRoofStrips(ring, 2.4, 1.7, 2.6, 9);
+      for (const strip of strips) {
+        roofs.push({
+          type: "Feature",
+          properties: { base: h, h: h + (garden ? 0.9 : 0.7), c, k: garden ? "green" : "solar" },
+          geometry: { type: "Polygon", coordinates: [strip] },
         });
       }
     }
@@ -187,14 +378,27 @@ export function decodeBuildings3D(payload: CompactBuildingsPayload): DecodedBuil
 
 let cachedBuildingsPromise: Promise<DecodedBuildings3D> | null = null;
 
+/** 건축물대장 층수. 늦거나 실패하면 추정 층수로 그린다 — 건물이 늦게 뜨는 것보다 낫다 */
+async function loadRegisteredFloors(): Promise<BuildingFloorsPayload | null> {
+  try {
+    const res = await fetch("/api/building-floors", { signal: AbortSignal.timeout(4_000) });
+    const json = (await res.json()) as ApiEnvelope<BuildingFloorsPayload>;
+    return json.ok ? json.data : null;
+  } catch {
+    return null;
+  }
+}
+
 export function loadUiwangBuildings3D(): Promise<DecodedBuildings3D> {
   if (!cachedBuildingsPromise) {
-    cachedBuildingsPromise = fetch("/geo/uiwang-buildings.json")
-      .then((res) => {
+    cachedBuildingsPromise = Promise.all([
+      fetch("/geo/uiwang-buildings.json").then((res) => {
         if (!res.ok) throw new Error(`건축물 데이터 로드 실패 (${res.status})`);
         return res.json() as Promise<CompactBuildingsPayload>;
-      })
-      .then(decodeBuildings3D)
+      }),
+      loadRegisteredFloors(),
+    ])
+      .then(([payload, register]) => decodeBuildings3D(payload, register))
       .catch((err) => {
         cachedBuildingsPromise = null;
         throw err;
@@ -283,7 +487,20 @@ export function buildArchitecturalColorExpr(mood: ResolvedMood): ExpressionSpeci
   ];
 }
 
+/** 옥상 구조물 색 — 난간·태양광·옥상정원·옥탑(기계실) */
 export function buildRoofColorExpr(mood: ResolvedMood): ExpressionSpecification {
+  const [rim, solar, green] = ROOF_DETAIL_COLORS[mood];
+  return ["match", ["get", "k"], "rim", rim, "solar", solar, "green", green, roofCoreColor(mood)];
+}
+
+const ROOF_DETAIL_COLORS: Record<ResolvedMood, [rim: string, solar: string, green: string]> = {
+  day: ["#ffffff", "#2f5f9e", "#6fb583"],
+  sunset: ["#fbf3ee", "#3d5288", "#7d9e6c"],
+  night: ["#33436a", "#1d3f78", "#1f4a3c"],
+  twin: ["#0f4a6b", "#0b6c9c", "#0f6d62"],
+};
+
+function roofCoreColor(mood: ResolvedMood): ExpressionSpecification {
   if (mood === "twin") {
     // 옥탑은 발광 포인트 — 트윈 장면에서 도시의 높낮이를 빛점으로 읽게 한다
     return ["match", ["get", "c"], "c", "#67e8f9", "a", "#38bdf8", "s", "#2dd4bf", "#22d3ee"];

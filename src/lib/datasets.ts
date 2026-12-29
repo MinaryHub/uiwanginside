@@ -374,6 +374,15 @@ export const DATASET_GROUPS: DatasetGroup[] = [
         kind: "live",
       },
       {
+        id: "building-register",
+        name: "국토교통부_건축HUB_건축물대장정보 서비스",
+        provider: "국토교통부",
+        link: dataGoKr("건축HUB 건축물대장정보"),
+        refresh: "30일",
+        shows: "3D 건물의 지상·지하 층수, 높이, 사용승인 연도",
+        kind: "live",
+      },
+      {
         id: "uiwang-dev-zones",
         name: "의왕시 주요 지역개발 · 공공주택지구 현황",
         provider: "국토교통부 · LH · 의왕시청",

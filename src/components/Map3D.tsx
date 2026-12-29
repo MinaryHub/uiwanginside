@@ -21,13 +21,12 @@ import { fadeSegments } from "@/lib/edgeFade";
 import { TRAFFIC_FADE_PROTOCOL, registerTrafficFadeProtocol } from "@/lib/trafficTileFade";
 import {
   NIGHT_ROOF_COLOR,
-  NIGHT_WINDOW_PATTERN,
   addNightLightLayers,
-  registerWindowPatterns,
   setNightBuildingLights,
   setNightLightsVisible,
 } from "@/lib/nightCity";
-import { FACADE_PATTERN, registerFacadePatterns } from "@/lib/facades";
+import { CITY_LIGHTS_LAYER_ID, CityLightsLayer, showsWalls } from "@/lib/cityLights";
+import { buildHoloGridGeoJSON } from "@/lib/holoGrid";
 import {
   bearingDeg,
   collapseCenterlineForDisplay,
@@ -759,6 +758,20 @@ const PLACE_PIN_TEXT_PAINT: SymbolLayerSpecification["paint"] = {
   "text-halo-width": 2.1,
 };
 
+/** 바탕이 밝을 때의 이름표 글자색 — 어두운 지도에서는 밝은 글자와 짙은 테두리로 뒤집는다 */
+const LABEL_INK: Record<string, string> = {
+  "dong-3d-label": "#0f172a",
+  "dong-overview-labels": "#1e3a5f",
+  "shelters-labels": "#1e3a8a",
+  "libraries-labels": "#1e3a8a",
+  "medical-open-labels": "#23201c",
+  "stops-labels": "#0c4a6e",
+  "places-points": "#0f172a",
+  "places-points-key": "#0f172a",
+  "places-selected": "#0f172a",
+  "line1-stations-labels": "#003974",
+};
+
 /** 같은 대상을 다른 모양으로 그리는 레이어 — 클릭·호버는 원래 레이어처럼 다룬다 */
 const LAYER_ALIAS: Record<string, string> = {
   "vehicles-3d-underground": "vehicles-3d",
@@ -1239,6 +1252,7 @@ export default function Map3D(props: Map3DProps) {
   const solvingCameraRef = useRef(false);
   const sheetRef = useRef(sheetOpen);
   const decodedBuildingsRef = useRef<GeoJSON.FeatureCollection | null>(null);
+  const cityLightsRef = useRef<CityLightsLayer | null>(null);
   const shadowGeomKeyRef = useRef<string>("");
   const celestialSceneRef = useRef<CelestialScene | null>(null);
 
@@ -1487,10 +1501,6 @@ export default function Map3D(props: Map3DProps) {
           registerPinSprite("pin-LIB", "#2563eb"); // 도서관
           registerPinSprite("pin-default", "#0284c7");
           registerPinSprite("pin-selected", "#0284c7", "#38bdf8");
-          // 야경 창문 불빛 무늬
-          registerWindowPatterns(map);
-          // 낮·노을 외벽 무늬
-          registerFacadePatterns(map);
 
           // 버스 정류소 표지 — 장소 핀(둥근 점)과 모양부터 다르게: 둥근 사각 표지판 안에 버스
           if (!map.hasImage("stop-bus")) {
@@ -1952,6 +1962,33 @@ export default function Map3D(props: Map3DProps) {
             beforeBuildings,
           );
 
+          // 디지털 트윈 전용: 시 경계 안 바닥에 깔리는 100m 홀로그램 격자
+          map.addSource("twin-ground-grid-src", { type: "geojson", data: buildHoloGridGeoJSON() });
+          map.addLayer(
+            {
+              id: "twin-ground-grid",
+              type: "line",
+              source: "twin-ground-grid-src",
+              layout: { visibility: "none" },
+              paint: {
+                "line-color": "#38bdf8",
+                "line-width": ["case", ["==", ["get", "major"], 1], 1, 0.6],
+                "line-opacity": [
+                  "interpolate",
+                  ["linear"],
+                  ["zoom"],
+                  11.5,
+                  ["case", ["==", ["get", "major"], 1], 0.16, 0],
+                  13.5,
+                  ["case", ["==", ["get", "major"], 1], 0.24, 0.05],
+                  15.5,
+                  ["case", ["==", ["get", "major"], 1], 0.3, 0.14],
+                ],
+              },
+            },
+            beforeBuildings,
+          );
+
           // ── 의왕시 전역 Overture 3D 건축물 실시간 태양 투사 그림자(반음영·코어·접지) · 풋프린트 · 윤곽선 ──
           const initBldVis = latestRef.current.activeLayers.buildings ? "visible" : "none";
           map.addLayer(
@@ -2193,8 +2230,8 @@ export default function Map3D(props: Map3DProps) {
               "fill-extrusion-vertical-gradient": true,
             },
           });
-          // 옥상 덮개 — 벽 무늬(야경 창문·낮 외벽)는 옥상 면에도 칠해지므로, 지붕 바로 위에
-          // 얇은 판을 얹어 가린다. 판의 옆면(0.75m)은 옥상 난간처럼 보인다. 벽 무늬가 있을 때만 보인다.
+          // 옥상 덮개 — 지붕에 얹는 얇은 판. 둥근 모서리로 옥상 난간처럼 보이게 하고,
+          // 창 있는 외벽(cityLights)과 지붕의 경계를 가린다. 외벽을 그릴 때만 보인다.
           map.addLayer({
             id: "uiwang-overture-roof-cap",
             type: "fill-extrusion",
@@ -2267,6 +2304,15 @@ export default function Map3D(props: Map3DProps) {
             },
           });
 
+          // ── 건물 모서리 발광 · 도로 차량 불빛 (3D 건물과 깊이를 공유하는 WebGL 레이어) ──
+          const cityLights = new CityLightsLayer();
+          cityLightsRef.current = cityLights;
+          map.addLayer(cityLights);
+          // GPU 컨텍스트를 잃으면 MapLibre 는 일반 레이어만 되살린다
+          map.on("webglcontextrestored", () => {
+            if (map && !map.getLayer(CITY_LIGHTS_LAYER_ID)) map.addLayer(cityLights);
+          });
+
           // Overture 건축물 데이터 주입 및 의왕 경계 내부 openmaptiles 중복 건물 제거(Z-fighting 차단)
           let overtureFallbackActive = false;
           overturePromise.then((decoded) => {
@@ -2299,6 +2345,7 @@ export default function Map3D(props: Map3DProps) {
             rSrc?.setData(decoded.roofs);
             tSrc?.setData(buildUrbanTreesGeoJSON(decoded.buildings));
             decodedBuildingsRef.current = decoded.buildings;
+            cityLights.setBuildings(decoded.buildings);
             const curCelestial =
               celestialSceneRef.current ??
               resolveCelestialScene(
@@ -4401,6 +4448,10 @@ export default function Map3D(props: Map3DProps) {
                 heightM,
                 minHeightM,
                 estimatedFloors,
+                register:
+                  propsObj.ug != null
+                    ? { underground: Number(propsObj.ug), year: Number(propsObj.yr) || null }
+                    : null,
                 elevationM: typeof elev === "number" && Number.isFinite(elev) ? elev : null,
                 dong: dongFor(e.lngLat.lat, e.lngLat.lng),
                 osmName:
@@ -4578,6 +4629,33 @@ export default function Map3D(props: Map3DProps) {
 
     const terrainOn = p.activeLayers.terrain && spec.terrain;
     const terrainLiftM = terrainOn ? 3.5 : 0;
+    const darkMap = xray || moodSpec.id === "night" || moodSpec.id === "twin";
+    for (const [id, ink] of Object.entries(LABEL_INK)) {
+      if (!map.getLayer(id)) continue;
+      map.setPaintProperty(id, "text-color", darkMap ? "#e6f1ff" : ink);
+      map.setPaintProperty(
+        id,
+        "text-halo-color",
+        darkMap ? "rgba(7, 14, 30, 0.88)" : "rgba(255, 255, 255, 0.96)",
+      );
+    }
+    if (map.getLayer("twin-ground-grid")) {
+      map.setLayoutProperty("twin-ground-grid", "visibility", !xray && moodSpec.twin ? "visible" : "none");
+    }
+    cityLightsRef.current?.setState({
+      mood: moodSpec.id,
+      quality: spec.id,
+      xray,
+      buildings: p.activeLayers.buildings,
+      liftM: terrainLiftM,
+      growFrom: spec.buildingMinZoom,
+      growTo: spec.buildingFadeZoom,
+      light: {
+        color: celestial.lightColor,
+        intensity: celestial.lightIntensity,
+        position: celestial.lightPosition,
+      },
+    });
 
     // 3) 3D 건물 가시성 · 줌 임계값 · 조명별 건축 팔레트 (X-Ray 모드에서는 반투명 유리 실루엣으로 전환)
     // MapLibre 는 건물 중심점(centroid) 고도 하나를 기준으로 지붕 높이를 계산한다.
@@ -4690,20 +4768,16 @@ export default function Map3D(props: Map3DProps) {
       map.setPaintProperty(
         "uiwang-overture-buildings-3d",
         "fill-extrusion-color",
-        xray ? "#385478" : buildArchitecturalColorExpr(moodSpec.id),
+        xray
+          ? "#385478"
+          : moodSpec.id === "night"
+            ? NIGHT_ROOF_COLOR // 창 있는 외벽 아래로 비치는 바탕
+            : buildArchitecturalColorExpr(moodSpec.id),
       );
-      // 벽 무늬 (무늬가 있으면 색 대신 무늬로 칠한다 — X-Ray 모드에서는 유리 실루엣을 위해 끈다)
-      const nightWindows = !xray && moodSpec.id === "night";
-      const facades =
-        !xray && (moodSpec.id === "day" || moodSpec.id === "sunset") && spec.id !== "low";
-      const wallPattern = nightWindows || facades;
-      map.setPaintProperty(
-        "uiwang-overture-buildings-3d",
-        "fill-extrusion-pattern",
-        nightWindows ? NIGHT_WINDOW_PATTERN : facades ? FACADE_PATTERN : undefined,
-      );
+      // 창 있는 외벽은 cityLights 가 층수에 맞춰 이 벽 위에 그린다
+      const wallsOn = showsWalls(moodSpec.id, spec.id, xray);
       if (map.getLayer("uiwang-overture-roof-cap")) {
-        const showRoofCap = !xray && p.activeLayers.buildings && (wallPattern || isSnowing);
+        const showRoofCap = !xray && p.activeLayers.buildings && (wallsOn || isSnowing);
         map.setLayoutProperty(
           "uiwang-overture-roof-cap",
           "visibility",
@@ -4721,7 +4795,7 @@ export default function Map3D(props: Map3DProps) {
           "fill-extrusion-color",
           isSnowing
             ? snowRoofColor
-            : nightWindows
+            : moodSpec.id === "night"
               ? NIGHT_ROOF_COLOR
               : buildArchitecturalColorExpr(moodSpec.id),
         );
@@ -6709,6 +6783,7 @@ export default function Map3D(props: Map3DProps) {
         className="h-full w-full"
         aria-label="의왕시 3D 인터랙티브 지도"
       />
+      <div aria-hidden className="city-lens" />
       <UiwangWeatherOverlay
         map={mapInstance}
         enabled={activeLayers.weatherFx && !activeLayers.underpasses}

@@ -550,16 +550,18 @@ export function resolveCelestialScene(
     // 태양 고도·대기 산란에 따른 광원색 (일출·일몰 따뜻한 금빛 ↔ 정오 맑은 백광)
     const lightColor =
       moodId === "sunset" || rawAlt < 8
-        ? "#ffd2a6"
+        ? "#ffe0c6"
         : rawAlt < 16
           ? "#ffebd4"
           : skyClearness < 0.55
             ? "#eef3f8"
             : "#f7fbff";
 
-    // 직달일사 강도: 맑은 날 벽면 명암 대비를 높여 투사 그림자와 입체감이 일치하게 한다
-    const baseLightInt = moodId === "sunset" ? 0.78 : rawAlt < 16 ? 0.78 : 0.76;
-    const lightIntensity = round2(0.46 + (baseLightInt - 0.46) * (0.4 + 0.6 * skyClearness));
+    // 직달일사 강도. MapLibre 는 (1 - 강도)를 그늘진 벽의 최저 밝기로 쓴다.
+    // 0.7 을 넘기면 그늘이 검게 뭉개져 창과 외장이 사라지므로 하늘빛 반사가 남는 선에서 멈춘다.
+    // 해가 낮으면 옥상은 빛을 거의 못 받으니 더 낮춰 지붕이 흙빛으로 가라앉지 않게 한다.
+    const baseLightInt = moodId === "sunset" || rawAlt < 8 ? 0.36 : rawAlt < 16 ? 0.44 : 0.46;
+    const lightIntensity = round2(0.32 + (baseLightInt - 0.32) * (0.4 + 0.6 * skyClearness));
 
     // 레일리 천공 산란 기반 물리 그림자 색 (맑을수록 짙은 청회색, 저고도일수록 깊은 남보라 음영)
     const shadowColor =
@@ -701,7 +703,8 @@ export function resolveCelestialScene(
       skyClearness,
       // 채도 높은 파랑 대신 중성 은백색을 써야 아파트 따뜻한 창문 불빛 색이 변질되지 않는다
       lightColor: moodId === "twin" ? "#a5e9ff" : "#e3e8f2",
-      lightIntensity: moodId === "twin" ? 0.44 : round2(0.56 + 0.22 * illum),
+      // 창문 무늬에도 이 명암이 곱해진다. 세게 주면 달을 등진 벽의 불빛이 꺼져 보인다
+      lightIntensity: moodId === "twin" ? 0.44 : round2(0.26 + 0.12 * illum),
       lightPosition: [1.35, az, polar],
       shadowBearingDeg,
       shadowLengthRatio: lengthRatio,
@@ -744,7 +747,7 @@ export function resolveCelestialScene(
     activeAltitudeDeg: -10,
     skyClearness,
     lightColor: moodId === "twin" ? "#a5e9ff" : "#e3e6ee",
-    lightIntensity: moodId === "twin" ? 0.42 : 0.56,
+    lightIntensity: moodId === "twin" ? 0.42 : 0.26,
     lightPosition: [1.2, 180, 32],
     shadowBearingDeg: 0,
     shadowLengthRatio: 0,

@@ -790,7 +790,7 @@ export default function UnifiedSearchBar({
           title="의왕 처음 화면으로"
           className="flex shrink-0 items-center gap-1.5 rounded-[var(--radius-full)] py-0.5 pr-1 transition hover:opacity-80"
         >
-          <Logo size={26} />
+          <Logo size={28} />
           <span className="hidden text-[13.5px] font-extrabold tracking-tight sm:inline">의왕</span>
         </button>
 
