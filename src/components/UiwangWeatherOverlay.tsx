@@ -35,6 +35,9 @@ interface DropUnit {
   alpha: number;
   radius: number;
   phase: number;
+  depth: 0 | 1 | 2;
+  rot: number;
+  spin: number;
   kind: "rain" | "snow";
 }
 
@@ -100,15 +103,33 @@ function buildClouds(): CloudUnit[] {
 function buildDrops(): DropUnit[] {
   const rand = seededRandom(90817263);
   const out: DropUnit[] = [];
-  for (let i = 0; i < 140; i++) {
+  for (let i = 0; i < 240; i++) {
+    // 0 = 원경 잔눈(50%), 1 = 중경 보케(35%), 2 = 근경 6각 함박눈 결정(15%)
+    const r = rand();
+    const depth: 0 | 1 | 2 = r < 0.5 ? 0 : r < 0.85 ? 1 : 2;
+    const radius =
+      depth === 0
+        ? 1.5 + rand() * 1.2
+        : depth === 1
+          ? 2.8 + rand() * 1.7
+          : 5.2 + rand() * 2.8;
+    const speed =
+      depth === 0
+        ? 0.55 + rand() * 0.32
+        : depth === 1
+          ? 0.85 + rand() * 0.42
+          : 1.15 + rand() * 0.45;
     out.push({
       x: rand(),
       y: rand(),
       len: 10 + rand() * 14,
-      speed: 0.75 + rand() * 0.55,
-      alpha: 0.35 + rand() * 0.45,
-      radius: 1.4 + rand() * 2.1,
+      speed,
+      alpha: depth === 0 ? 0.52 + rand() * 0.3 : depth === 1 ? 0.68 + rand() * 0.28 : 0.8 + rand() * 0.2,
+      radius,
       phase: rand() * Math.PI * 2,
+      depth,
+      rot: rand() * Math.PI * 2,
+      spin: (rand() - 0.5) * 1.4,
       kind: i % 2 === 0 ? "rain" : "snow",
     });
   }
@@ -221,10 +242,113 @@ function createShadowSprite(): HTMLCanvasElement {
   return c;
 }
 
+/** 6각 눈꽃 결정 스프라이트 — 낮 설경 위에서도 또렷하게 보이도록 쿨블루 외곽 음영 + 순백 코어를 결합한다 */
+function createSnowCrystalSprite(isNight: boolean): HTMLCanvasElement {
+  const sz = 44;
+  const cx = sz / 2;
+  const cy = sz / 2;
+  const r = 16;
+  const c = document.createElement("canvas");
+  c.width = sz;
+  c.height = sz;
+  const ctx = c.getContext("2d");
+  if (!ctx) return c;
+
+  // 부드러운 외곽 글로우 (낮에는 차가운 슬레이트 대비, 밤에는 아이스 화이트 발광)
+  const glow = ctx.createRadialGradient(cx, cy, 2, cx, cy, 20);
+  if (isNight) {
+    glow.addColorStop(0, "rgba(224, 242, 254, 0.55)");
+    glow.addColorStop(0.6, "rgba(186, 230, 253, 0.2)");
+    glow.addColorStop(1, "rgba(186, 230, 253, 0)");
+  } else {
+    glow.addColorStop(0, "rgba(255, 255, 255, 0.55)");
+    glow.addColorStop(0.58, "rgba(71, 108, 155, 0.26)");
+    glow.addColorStop(1, "rgba(71, 108, 155, 0)");
+  }
+  ctx.fillStyle = glow;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 20, 0, Math.PI * 2);
+  ctx.fill();
+
+  const drawArms = (stroke: string, width: number) => {
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = width;
+    ctx.lineCap = "round";
+    for (let i = 0; i < 6; i++) {
+      ctx.save();
+      ctx.rotate((i * Math.PI) / 3);
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(0, -r);
+      // 2단 가지
+      ctx.moveTo(0, -r * 0.52);
+      ctx.lineTo(-r * 0.26, -r * 0.76);
+      ctx.moveTo(0, -r * 0.52);
+      ctx.lineTo(r * 0.26, -r * 0.76);
+      ctx.moveTo(0, -r * 0.78);
+      ctx.lineTo(-r * 0.16, -r * 0.94);
+      ctx.moveTo(0, -r * 0.78);
+      ctx.lineTo(r * 0.16, -r * 0.94);
+      ctx.stroke();
+      ctx.restore();
+    }
+    ctx.restore();
+  };
+
+  // 외곽 대비 테두리 후 순백 결정
+  drawArms(isNight ? "rgba(56, 189, 248, 0.45)" : "rgba(51, 84, 126, 0.58)", 3.2);
+  drawArms(isNight ? "#f0f9ff" : "#ffffff", 1.7);
+
+  ctx.fillStyle = "#ffffff";
+  ctx.beginPath();
+  ctx.arc(cx, cy, 2.3, 0, Math.PI * 2);
+  ctx.fill();
+  return c;
+}
+
+/** 중·원경 부드러운 보케 눈송이 스프라이트 */
+function createSnowPuffSprite(isNight: boolean): HTMLCanvasElement {
+  const sz = 24;
+  const cx = sz / 2;
+  const cy = sz / 2;
+  const c = document.createElement("canvas");
+  c.width = sz;
+  c.height = sz;
+  const ctx = c.getContext("2d");
+  if (!ctx) return c;
+
+  if (!isNight) {
+    // 낮 설경 위에서도 눈송이 경계가 또렷하도록 얇은 쿨슬레이트 외곽 링
+    ctx.fillStyle = "rgba(51, 84, 126, 0.34)";
+    ctx.beginPath();
+    ctx.arc(cx, cy, 9.2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  const g = ctx.createRadialGradient(cx, cy, 1, cx, cy, 9.5);
+  if (isNight) {
+    g.addColorStop(0, "rgba(255, 255, 255, 1)");
+    g.addColorStop(0.5, "rgba(224, 242, 254, 0.85)");
+    g.addColorStop(1, "rgba(186, 230, 253, 0)");
+  } else {
+    g.addColorStop(0, "rgba(255, 255, 255, 1)");
+    g.addColorStop(0.65, "rgba(241, 248, 255, 0.92)");
+    g.addColorStop(1, "rgba(203, 224, 245, 0)");
+  }
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 9.5, 0, Math.PI * 2);
+  ctx.fill();
+  return c;
+}
+
 interface SpriteBank {
   key: string;
   clouds: [HTMLCanvasElement, HTMLCanvasElement, HTMLCanvasElement];
   shadow: HTMLCanvasElement;
+  snowCrystal: HTMLCanvasElement;
+  snowPuff: HTMLCanvasElement;
 }
 
 function getSpriteColors(
@@ -508,15 +632,19 @@ export default function UiwangWeatherOverlay({
 
     const ensureSprites = (kind: WeatherKind, mood: ResolvedMood): SpriteBank => {
       const palette = getSpriteColors(kind, mood);
-      if (spriteBank && spriteBank.key === palette.key) return spriteBank;
+      const isNight = mood === "night" || mood === "twin";
+      const bankKey = `${palette.key}:${isNight ? "n" : "d"}`;
+      if (spriteBank && spriteBank.key === bankKey) return spriteBank;
       spriteBank = {
-        key: palette.key,
+        key: bankKey,
         clouds: [
           createCloudSprite(0, palette.top, palette.base),
           createCloudSprite(1, palette.top, palette.base),
           createCloudSprite(2, palette.top, palette.base),
         ],
         shadow: createShadowSprite(),
+        snowCrystal: createSnowCrystalSprite(isNight),
+        snowPuff: createSnowPuffSprite(isNight),
       };
       return spriteBank;
     };
@@ -970,21 +1098,33 @@ export default function UiwangWeatherOverlay({
         }
       }
 
-      // 5) 의왕시 전용 비·눈·진눈깨비 파티클
+      // 5) 의왕시 전용 비·눈·진눈깨비 파티클 (눈은 3단 원근 레이어 + 회전 6각 함박눈 결정으로 렌더링)
       if (kind === "rain" || kind === "snow" || kind === "sleet") {
         const rainMm =
           typeof curWeather?.rain1h === "number" && Number.isFinite(curWeather.rain1h)
             ? curWeather.rain1h
             : 2;
-        const intensity = Math.max(0.55, Math.min(1.4, 0.65 + rainMm * 0.08));
-        const activeDrops = Math.min(drops.length, Math.round(92 * intensity));
+        const snowCm =
+          typeof curWeather?.snow1h === "number" && Number.isFinite(curWeather.snow1h)
+            ? curWeather.snow1h
+            : rainMm;
+        const isFlurry = /날림/.test(curWeather?.precipitation ?? "");
+        const intensity =
+          kind === "snow"
+            ? isFlurry
+              ? 0.65
+              : Math.max(0.85, Math.min(1.65, 0.95 + snowCm * 0.16))
+            : Math.max(0.55, Math.min(1.4, 0.65 + rainMm * 0.08));
+        const baseCount = kind === "snow" ? 155 : kind === "sleet" ? 140 : 105;
+        const activeDrops = Math.min(drops.length, Math.round(baseCount * intensity));
         const boxX = Math.max(0, bMinX);
         const boxY = Math.max(0, bMinY);
         const boxW = Math.max(40, Math.min(cssW, bMaxX) - boxX);
         const boxH = Math.max(40, Math.min(cssH, bMaxY) - boxY);
 
         const screenWindX = Math.sin(windToRad - bearingRad) * Math.min(1, windClamped / 7);
-        const precipZoomFade = zoom >= 16.5 ? 0.68 : 1;
+        const gustWave = Math.sin(elapsedTotal * 0.55) * 0.018;
+        const precipZoomFade = zoom >= 16.5 ? 0.78 : 1;
 
         ctx.lineCap = "round";
         for (let i = 0; i < activeDrops; i++) {
@@ -993,32 +1133,46 @@ export default function UiwangWeatherOverlay({
 
           if (stepMotion) {
             if (isSnow) {
-              d.y += 0.14 * d.speed * dt;
-              d.x += (screenWindX * 0.08 + Math.sin(elapsedTotal * 1.9 + d.phase) * 0.03) * dt;
+              const fallMul = d.depth === 0 ? 0.1 : d.depth === 1 ? 0.15 : 0.21;
+              const swayAmp = d.depth === 0 ? 0.018 : d.depth === 1 ? 0.032 : 0.048;
+              d.y += fallMul * d.speed * dt;
+              d.x +=
+                (screenWindX * (0.06 + d.depth * 0.035) +
+                  gustWave +
+                  Math.sin(elapsedTotal * (1.5 + d.depth * 0.35) + d.phase) * swayAmp) *
+                dt;
+              if (d.depth === 2) {
+                d.rot += d.spin * dt;
+              }
             } else {
               d.y += 0.95 * d.speed * intensity * dt;
               d.x += screenWindX * 0.24 * d.speed * dt;
             }
-            if (d.y > 1.05) {
-              d.y -= 1.1;
+            if (d.y > 1.06) {
+              d.y -= 1.12;
             }
-            if (d.x > 1.05) d.x -= 1.1;
-            else if (d.x < -0.05) d.x += 1.1;
+            if (d.x > 1.06) d.x -= 1.12;
+            else if (d.x < -0.06) d.x += 1.12;
           }
 
           const px = boxX + d.x * boxW;
           const py = boxY + d.y * boxH;
 
           if (isSnow) {
-            ctx.globalAlpha = d.alpha * 0.94 * precipZoomFade;
-            ctx.fillStyle = mood === "night" ? "#e0f2fe" : "#ffffff";
-            ctx.strokeStyle =
-              mood === "night" ? "rgba(125, 211, 252, 0.5)" : "rgba(71, 85, 105, 0.42)";
-            ctx.lineWidth = 0.9;
-            ctx.beginPath();
-            ctx.arc(px, py, d.radius + 0.4, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.stroke();
+            ctx.globalAlpha = Math.min(1, d.alpha * 0.96 * precipZoomFade);
+            if (d.depth === 2) {
+              // 근경 6각 함박눈 결정 (부드러운 회전)
+              const drawSz = d.radius * 2.7;
+              ctx.save();
+              ctx.translate(px, py);
+              ctx.rotate(d.rot);
+              ctx.drawImage(sprites.snowCrystal, -drawSz / 2, -drawSz / 2, drawSz, drawSz);
+              ctx.restore();
+            } else {
+              // 중·원경 부드러운 눈송이 스프라이트
+              const drawSz = d.radius * (d.depth === 1 ? 2.5 : 2.2);
+              ctx.drawImage(sprites.snowPuff, px - drawSz / 2, py - drawSz / 2, drawSz, drawSz);
+            }
           } else {
             const dx = screenWindX * d.len * 0.42;
             const dy = d.len * 1.15;

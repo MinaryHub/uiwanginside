@@ -280,6 +280,102 @@ const XRAY_BASE_PALETTE: BasePalette = {
   placeText: "#cbd5e1",
   waterLabel: "#38bdf8",
 };
+
+/** 강설·적설 시 적용되는 겨울 설경 팔레트 — 산·공원·주거지는 설원으로 덮고 간선도로는 제설 아스팔트로 대비를 살린다 */
+const SNOW_BASE_PALETTES: Record<ResolvedMood, BasePalette> = {
+  day: {
+    background: "#eaf1f8",
+    residential: "#e7eff7",
+    landMisc: "#e3ecf5",
+    wood: "#eef4fb",
+    grass: "#f3f8fd",
+    park: "#edf4fb",
+    water: "#7eb4db",
+    waterLine: "#6ca6d1",
+    roadMajor: "#8195ad",
+    roadMajorCasing: "#cbd8e6",
+    roadMid: "#b5c5d6",
+    roadMidCasing: "#dbe6f2",
+    roadMinor: "#d5e0ec",
+    roadMinorCasing: "#e7f0f8",
+    path: "#cfdce9",
+    rail: "#8899ad",
+    boundary: "#9ab0c7",
+    labelText: "#33465c",
+    labelHalo: "#f7fbff",
+    placeText: "#1e2e42",
+    waterLabel: "#2d6491",
+  },
+  sunset: {
+    background: "#ebe4ea",
+    residential: "#e8e1e7",
+    landMisc: "#e4dde4",
+    wood: "#f1e9ee",
+    grass: "#f5eef2",
+    park: "#efe7ec",
+    water: "#83a1c7",
+    waterLine: "#7090bc",
+    roadMajor: "#848096",
+    roadMajorCasing: "#cfc5ce",
+    roadMid: "#b6b0be",
+    roadMidCasing: "#ded6dc",
+    roadMinor: "#d8d1d8",
+    roadMinorCasing: "#eae3e8",
+    path: "#cfc7cf",
+    rail: "#8c869c",
+    boundary: "#a49cb0",
+    labelText: "#453b4d",
+    labelHalo: "#faf4f7",
+    placeText: "#2c2238",
+    waterLabel: "#455d87",
+  },
+  night: {
+    background: "#1c2c44",
+    residential: "#20334e",
+    landMisc: "#1d2f49",
+    wood: "#2a4160",
+    grass: "#2f496b",
+    park: "#2c4565",
+    water: "#112440",
+    waterLine: "#1a3559",
+    roadMajor: "#30435c",
+    roadMajorCasing: "#4e6a8c",
+    roadMid: "#2a3c54",
+    roadMidCasing: "#435d7d",
+    roadMinor: "#24354d",
+    roadMinorCasing: "#38506e",
+    path: "#2d4360",
+    rail: "#435b7a",
+    boundary: "#4a678a",
+    labelText: "#b8cde3",
+    labelHalo: "#101b2e",
+    placeText: "#e6f1fc",
+    waterLabel: "#7cc2f5",
+  },
+  twin: {
+    background: "#16253b",
+    residential: "#1a2b44",
+    landMisc: "#17273f",
+    wood: "#233956",
+    grass: "#274060",
+    park: "#253d5c",
+    water: "#0d1d35",
+    waterLine: "#163052",
+    roadMajor: "#293d56",
+    roadMajorCasing: "#456385",
+    roadMid: "#23354d",
+    roadMidCasing: "#3b5676",
+    roadMinor: "#1e2e44",
+    roadMinorCasing: "#324965",
+    path: "#263b57",
+    rail: "#3c5473",
+    boundary: "#426185",
+    labelText: "#b2c8e0",
+    labelHalo: "#0c1626",
+    placeText: "#e2effc",
+    waterLabel: "#67e8f9",
+  },
+};
 const LAND_MISC = [
   "landuse_school", "landuse_hospital", "landuse_pitch", "landuse_track", "landuse_cemetery",
   "landcover_sand", "landcover_wetland", "landcover_ice", "aeroway_fill",
@@ -4463,11 +4559,20 @@ export default function Map3D(props: Map3DProps) {
     }
 
     const xray = Boolean(p.activeLayers.underpasses);
+    const isSnowing =
+      !xray &&
+      p.activeLayers.weatherFx &&
+      Boolean(p.weatherNow && /눈|진눈깨비/.test(p.weatherNow.precipitation ?? ""));
 
-    // 2-1) 배경 지도를 모드·X-Ray 조합 색으로 다시 칠한다 (조합이 바뀔 때만)
-    const baseMoodKey = `${moodSpec.id}:${xray ? "xray" : "std"}`;
+    // 2-1) 배경 지도를 모드·X-Ray·적설 조합 색으로 다시 칠한다 (조합이 바뀔 때만)
+    const baseMoodKey = `${moodSpec.id}:${xray ? "xray" : isSnowing ? "snow" : "std"}`;
     if (appliedBaseMoodRef.current !== baseMoodKey) {
-      applyBasePalette(map, xray ? XRAY_BASE_PALETTE : moodSpec.base, xray);
+      const targetPal = xray
+        ? XRAY_BASE_PALETTE
+        : isSnowing
+          ? SNOW_BASE_PALETTES[moodSpec.id]
+          : moodSpec.base;
+      applyBasePalette(map, targetPal, xray);
       appliedBaseMoodRef.current = baseMoodKey;
     }
 
@@ -4533,7 +4638,13 @@ export default function Map3D(props: Map3DProps) {
       map.setPaintProperty(
         "uiwang-buildings-3d",
         "fill-extrusion-color",
-        xray ? "#24364e" : colorExpr,
+        xray
+          ? "#24364e"
+          : isSnowing
+            ? moodSpec.id === "night" || moodSpec.id === "twin"
+              ? "#344e6e"
+              : "#d6e2ef"
+            : colorExpr,
       );
       map.setPaintProperty(
         "uiwang-buildings-3d",
@@ -4592,16 +4703,27 @@ export default function Map3D(props: Map3DProps) {
         nightWindows ? NIGHT_WINDOW_PATTERN : facades ? FACADE_PATTERN : undefined,
       );
       if (map.getLayer("uiwang-overture-roof-cap")) {
+        const showRoofCap = !xray && p.activeLayers.buildings && (wallPattern || isSnowing);
         map.setLayoutProperty(
           "uiwang-overture-roof-cap",
           "visibility",
-          !xray && wallPattern && p.activeLayers.buildings ? "visible" : "none",
+          showRoofCap ? "visible" : "none",
         );
-        // 옥상은 무늬 없이 — 낮에는 지금까지의 건물 색(흰 모형)이 위에서 보인다
+        // 강설 시에는 모든 건물 옥상을 하얀 적설 지붕으로 덮는다
+        const snowRoofColor =
+          moodSpec.id === "night" || moodSpec.id === "twin"
+            ? "#8eaed1"
+            : moodSpec.id === "sunset"
+              ? "#f5ecee"
+              : "#f7fbff";
         map.setPaintProperty(
           "uiwang-overture-roof-cap",
           "fill-extrusion-color",
-          nightWindows ? NIGHT_ROOF_COLOR : buildArchitecturalColorExpr(moodSpec.id),
+          isSnowing
+            ? snowRoofColor
+            : nightWindows
+              ? NIGHT_ROOF_COLOR
+              : buildArchitecturalColorExpr(moodSpec.id),
         );
         map.setLayerZoomRange("uiwang-overture-roof-cap", spec.buildingMinZoom, 24);
         // 건물 높이 식을 그대로 따라 올라가야 줌인 중 솟아오를 때도 지붕을 덮는다
@@ -4614,7 +4736,11 @@ export default function Map3D(props: Map3DProps) {
           spec.buildingFadeZoom,
           v,
         ];
-        map.setPaintProperty("uiwang-overture-roof-cap", "fill-extrusion-height", grow(["+", ovHeight, 0.15]));
+        map.setPaintProperty(
+          "uiwang-overture-roof-cap",
+          "fill-extrusion-height",
+          grow(["+", ovHeight, isSnowing ? 0.45 : 0.15]),
+        );
         map.setPaintProperty("uiwang-overture-roof-cap", "fill-extrusion-base", grow(["-", ovHeight, 0.6]));
       }
       // X-Ray는 반투명 투시 유리 매스, 트윈은 살짝 비치는 유리 매스
@@ -4645,10 +4771,16 @@ export default function Map3D(props: Map3DProps) {
           ? ["+", ["coalesce", ["get", "h"], 24.5], terrainLiftM]
           : ["coalesce", ["get", "h"], 24.5],
       );
+      const snowCoreColor =
+        moodSpec.id === "night" || moodSpec.id === "twin"
+          ? "#7696ba"
+          : moodSpec.id === "sunset"
+            ? "#ebe2e6"
+            : "#eaf3fc";
       map.setPaintProperty(
         "uiwang-overture-roofs-3d",
         "fill-extrusion-color",
-        buildRoofColorExpr(moodSpec.id),
+        isSnowing ? snowCoreColor : buildRoofColorExpr(moodSpec.id),
       );
     }
     if (map.getLayer("uiwang-solar-shadow-fill")) {
@@ -4767,7 +4899,7 @@ export default function Map3D(props: Map3DProps) {
       map.setPaintProperty(
         "uiwang-urban-trees-3d",
         "fill-extrusion-color",
-        buildTreeCanopyColorExpr(moodSpec.id),
+        buildTreeCanopyColorExpr(moodSpec.id, isSnowing),
       );
       map.setPaintProperty(
         "uiwang-urban-trees-3d",
@@ -4957,18 +5089,37 @@ export default function Map3D(props: Map3DProps) {
       map.setPaintProperty(
         "uiwang-hillshade",
         "hillshade-exaggeration",
-        xray ? 0.22 : celestial.hillshadeExaggeration,
+        xray ? 0.22 : isSnowing ? 0.34 : celestial.hillshadeExaggeration,
       );
+      const isNightMood = moodSpec.id === "night" || moodSpec.id === "twin";
       map.setPaintProperty("uiwang-hillshade", "hillshade-highlight-color", [
-        xray ? "#1e3a5f" : celestial.hillshadeHighlight,
+        xray
+          ? "#1e3a5f"
+          : isSnowing
+            ? isNightMood
+              ? "#668bb5"
+              : "#ffffff"
+            : celestial.hillshadeHighlight,
       ]);
       map.setPaintProperty("uiwang-hillshade", "hillshade-shadow-color", [
-        xray ? "#060e1c" : celestial.hillshadeShadow,
+        xray
+          ? "#060e1c"
+          : isSnowing
+            ? isNightMood
+              ? "#14243b"
+              : "#8fa8c4"
+            : celestial.hillshadeShadow,
       ]);
       map.setPaintProperty(
         "uiwang-hillshade",
         "hillshade-accent-color",
-        xray ? "#0f2947" : moodSpec.hillshadeAccent,
+        xray
+          ? "#0f2947"
+          : isSnowing
+            ? isNightMood
+              ? "#294366"
+              : "#c7d9ec"
+            : moodSpec.hillshadeAccent,
       );
     }
 
@@ -4983,6 +5134,16 @@ export default function Map3D(props: Map3DProps) {
             "sky-horizon-blend": 0.45,
             "horizon-fog-blend": 0.65,
             "fog-ground-blend": 0.52,
+          });
+        } else if (isSnowing) {
+          const isNightSnow = moodSpec.id === "night" || moodSpec.id === "twin";
+          map.setSky({
+            "sky-color": isNightSnow ? "#172945" : moodSpec.id === "sunset" ? "#6c6d8e" : "#aebfd4",
+            "horizon-color": isNightSnow ? "#3e577d" : moodSpec.id === "sunset" ? "#d9c2cd" : "#e3ecf6",
+            "fog-color": isNightSnow ? "#2a3e5e" : moodSpec.id === "sunset" ? "#ebe0e6" : "#edf3fa",
+            "sky-horizon-blend": 0.55,
+            "horizon-fog-blend": 0.72,
+            "fog-ground-blend": 0.56,
           });
         } else {
           const isDayLike = moodSpec.id === "day" || moodSpec.id === "sunset";
@@ -6037,7 +6198,7 @@ export default function Map3D(props: Map3DProps) {
     }
   };
 
-  // 품질·조명·환경·레이어 가시성·지하 투시(X-Ray) 변경 반영
+  // 품질·조명·환경·레이어 가시성·지하 투시(X-Ray)·적설 설경 변경 반영
   useEffect(() => {
     if (!mapReady) return;
     applyQualityAndEnv();
@@ -6047,10 +6208,12 @@ export default function Map3D(props: Map3DProps) {
     lightingMood,
     activeLayers.buildings,
     activeLayers.terrain,
+    activeLayers.weatherFx,
     activeLayers.underpasses,
     airGrade,
     weatherPrecip,
     weatherNow?.sky,
+    weatherNow?.precipitation,
     dimOutside,
   ]);
 

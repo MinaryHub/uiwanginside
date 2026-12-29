@@ -17,6 +17,9 @@ export type LightingMood = "auto" | "day" | "sunset" | "night" | "twin";
 /** twin = 야간 디지털 트윈. 자동 판정에는 들어가지 않고 직접 골라야 켜진다 */
 export type ResolvedMood = "day" | "sunset" | "night" | "twin";
 
+/** 지도 3D 날씨 시각 효과 모드 (실시간 기상청 / 눈·설경 미리보기 / 비 미리보기) */
+export type WeatherPreviewMode = "live" | "snow" | "rain";
+
 /**
  * 배경 지도(OpenFreeMap) 색. 조명 모드마다 지도를 통째로 다시 칠한다.
  *

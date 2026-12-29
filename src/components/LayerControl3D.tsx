@@ -11,6 +11,7 @@ import {
   type PublicLayerId,
   type PublicLayerState,
   type QualityTier,
+  type WeatherPreviewMode,
 } from "@/lib/map3d";
 
 export interface LayerCounts {
@@ -37,13 +38,19 @@ const MOOD_OPTIONS: { id: LightingMood; label: string }[] = [
   { id: "twin", label: "트윈" },
 ];
 
+const WEATHER_PREVIEW_OPTIONS: { id: WeatherPreviewMode; label: string }[] = [
+  { id: "live", label: "실시간" },
+  { id: "snow", label: "❄️ 눈·설경" },
+  { id: "rain", label: "🌧️ 비" },
+];
+
 const EXTRA_LAYER_IDS: PublicLayerId[] = ["buildings", "terrain", "weatherFx", "dong3d", "factories"];
 
 /**
  * 지도 표시 설정 팝오버.
  *
  * 검색 메뉴와 중복되던 '명소 시점 바로가기'를 제거하고,
- * 3D/2D 전환 · 3D 표현 레이어 · 조명 · 화질 등 순수 지도 설정만 간결하게 모았다.
+ * 3D/2D 전환 · 3D 표현 레이어 · 조명 · 날씨 효과 · 화질 등 순수 지도 설정만 간결하게 모았다.
  */
 export default function LayerControl3D({
   open,
@@ -54,6 +61,8 @@ export default function LayerControl3D({
   onChangeMood,
   quality,
   onChangeQuality,
+  weatherPreview = "live",
+  onChangeWeatherPreview,
   mapEngine,
   onChangeMapEngine,
 }: {
@@ -65,6 +74,8 @@ export default function LayerControl3D({
   onChangeMood: (m: LightingMood) => void;
   quality: QualityTier;
   onChangeQuality: (q: QualityTier) => void;
+  weatherPreview?: WeatherPreviewMode;
+  onChangeWeatherPreview?: (w: WeatherPreviewMode) => void;
   mapEngine: MapEngineMode;
   onChangeMapEngine: (next: MapEngineMode) => void;
 }) {
@@ -186,6 +197,41 @@ export default function LayerControl3D({
                 })}
               </div>
             </div>
+
+            {onChangeWeatherPreview && (
+              <div>
+                <div className="mb-1.5 flex items-center justify-between">
+                  <span className="text-[11px] font-bold text-[var(--text-faint)]">날씨 효과</span>
+                  <span className="text-[11px] font-semibold text-[var(--text-muted)]">
+                    {weatherPreview === "live"
+                      ? "기상청 실시간"
+                      : weatherPreview === "snow"
+                        ? "눈·적설 미리보기"
+                        : "비 미리보기"}
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 gap-1 rounded-[var(--radius)] bg-[var(--surface-2)] p-1">
+                  {WEATHER_PREVIEW_OPTIONS.map((opt) => {
+                    const active = weatherPreview === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => onChangeWeatherPreview(opt.id)}
+                        className={`press rounded-lg py-1.5 text-[11.5px] font-bold transition ${
+                          active
+                            ? "bg-[var(--surface)] text-[var(--text)] shadow-sm"
+                            : "text-[var(--text-muted)] hover:text-[var(--text)]"
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             <div>
               <div className="mb-1.5 flex items-center justify-between">

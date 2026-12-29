@@ -271,8 +271,20 @@ export function buildUrbanTreesGeoJSON(
   return { type: "FeatureCollection", features };
 }
 
-/** 시간대·조명 모드별 3D 수관 색상 팔레트 */
-export function buildTreeCanopyColorExpr(mood: ResolvedMood): ExpressionSpecification {
+/** 시간대·조명 모드·적설 여부별 3D 수관 색상 팔레트 */
+export function buildTreeCanopyColorExpr(
+  mood: ResolvedMood,
+  snowy = false,
+): ExpressionSpecification {
+  if (snowy) {
+    if (mood === "night" || mood === "twin") {
+      return ["match", ["get", "tone"], 0, "#506e91", 1, "#6282a6", 2, "#425e80", "#7394b8"];
+    }
+    if (mood === "sunset") {
+      return ["match", ["get", "tone"], 0, "#e5dce3", 1, "#efe6ec", 2, "#d8ced8", "#f6eef2"];
+    }
+    return ["match", ["get", "tone"], 0, "#dde9f5", 1, "#eaf2fa", 2, "#cfdff0", "#f4f9fd"];
+  }
   if (mood === "twin") {
     return ["match", ["get", "tone"], 0, "#0f5958", 1, "#136b64", 2, "#0d4a4c", "#187a6e"];
   }
