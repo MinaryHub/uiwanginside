@@ -2,6 +2,7 @@
 
 import Icon from "@/components/Icon";
 import CardActions from "@/components/CardActions";
+import DirectionsBar from "@/components/DirectionsBar";
 import SchoolFacts from "@/components/SchoolFacts";
 import PlaceHours from "@/components/PlaceHours";
 import { formatDistance } from "@/lib/format";
@@ -30,17 +31,12 @@ export default function PlaceDetailCard({
   onClose: () => void;
 }) {
   const swipe = useSwipeDismiss(onClose, 56);
-  const def = CATEGORY_MAP[place.category];
+  const def = CATEGORY_MAP[place.category] ?? CATEGORY_MAP.ETC;
   const distance = formatDistance(place.distance);
   const detailText =
     place.categoryName && place.categoryName.trim() !== def.label
       ? place.categoryName.trim()
       : null;
-
-  /** 카카오맵 길찾기 — 앱이 있으면 앱으로, 없으면 웹으로 열린다 */
-  const directionsUrl = `https://map.kakao.com/link/to/${encodeURIComponent(
-    place.name,
-  )},${place.lat},${place.lng}`;
 
   return (
     <div
@@ -95,37 +91,14 @@ export default function PlaceDetailCard({
           </p>
         )}
 
-        {/* 바로 할 수 있는 행동을 한 줄에 */}
-        <div className="mt-3 flex gap-1.5">
-          {place.phone && (
-            <a
-              href={`tel:${place.phone}`}
-              className="brand-fill press inline-flex min-h-[46px] flex-1 items-center justify-center rounded-[var(--radius-full)] border text-[length:var(--text-sm)] font-semibold"
-            >
-              전화
-            </a>
-          )}
-          <a
-            href={directionsUrl}
-            target="_blank"
-            rel="noreferrer noopener"
-            className="press inline-flex min-h-[46px] flex-1 items-center justify-center rounded-[var(--radius-full)] border border-[var(--border)] bg-[var(--surface-2)] text-[length:var(--text-sm)] font-semibold hover:border-[var(--brand)]/50"
-          >
-            길찾기
-          </a>
-          {place.url && (
-            <a
-              href={place.url}
-              target="_blank"
-              rel="noreferrer noopener"
-              aria-label="카카오맵에서 보기"
-              className="press inline-flex min-h-[46px] min-w-[46px] items-center justify-center rounded-[var(--radius-full)] border border-[var(--border)] bg-[var(--surface-2)] px-3 text-[length:var(--text-sm)] font-semibold hover:border-[var(--brand)]/50"
-              title="카카오맵에서 보기"
-            >
-              ↗
-            </a>
-          )}
-        </div>
+        <DirectionsBar
+          name={place.name}
+          lat={place.lat}
+          lng={place.lng}
+          address={place.roadAddress || place.address || undefined}
+          phone={place.phone || undefined}
+          externalUrl={place.url || undefined}
+        />
 
         <CardActions
           copyAddress={place.roadAddress || place.address || undefined}

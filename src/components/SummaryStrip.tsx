@@ -149,7 +149,7 @@ export default function SummaryStrip({
                 <Icon name="droplet" size={12.5} strokeWidth={2} />
               </span>
               <span
-                className={`hidden lg:inline ${
+                className={`hidden 2xl:inline ${
                   openTab === "weather" ? "opacity-90" : "text-[var(--text-muted)]"
                 }`}
               >
@@ -159,7 +159,7 @@ export default function SummaryStrip({
             </span>
           )}
           {hasWind && (
-            <span className="ml-0.5 inline-flex items-center gap-1 border-l border-[var(--line)] pl-1.5 text-[11.5px] font-bold">
+            <span className="ml-0.5 hidden items-center gap-1 border-l border-[var(--line)] pl-1.5 text-[11.5px] font-bold 2xl:inline-flex">
               <svg
                 width="13"
                 height="13"

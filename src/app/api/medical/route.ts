@@ -134,6 +134,11 @@ async function fetchPage(
     const close = it[`dutyTime${day}c`];
     const pStart = it[`dutyTime${prevDay}s`];
     const pClose = it[`dutyTime${prevDay}c`];
+    const rawSubjects = [it.dgidIdName, it.dutyEtc]
+      .filter(Boolean)
+      .join(" ")
+      .replace(/&#x[0-9a-fA-F]+;|&amp;|#\d+;|\s+/g, " ")
+      .trim();
     return {
       id: it.hpid ?? `${kind}-${it.dutyName}`,
       kind,
@@ -143,6 +148,7 @@ async function fetchPage(
       lat: parseCoord(it.wgs84Lat),
       lng: parseCoord(it.wgs84Lon),
       category: it.dutyDivNam ?? "",
+      subjects: rawSubjects ? rawSubjects.slice(0, 140) : undefined,
       todayStart: fmtTime(start),
       todayClose: fmtTime(close),
       weeklyHours: Object.keys(weeklyHours).length > 0 ? weeklyHours : undefined,
@@ -170,7 +176,7 @@ export async function GET() {
 
   try {
     const cached = await fetchWithSharedCache<MedicalPayload>({
-      key: `medical:d${day}`,
+      key: `medical:v2:d${day}`,
       // 병·의원/약국 진료시간표는 하루 동안 거의 바뀌지 않는다
       ttlMs: 30 * 60_000,
       staleMaxMs: 12 * 3600_000,

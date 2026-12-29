@@ -4,26 +4,64 @@ import { useMemo, useState } from "react";
 import { Section, Skeleton, Empty, LiveDot, Notice, Unavailable } from "@/components/ui";
 import type { MedicalPayload, ApiEnvelope, MedicalPlace } from "@/lib/types";
 
-type Filter = "open" | "hospital" | "pharmacy" | "all";
+type Filter = "open" | "night" | "holiday" | "pediatric" | "hospital" | "pharmacy" | "all";
 
 const FILTERS: [Filter, string][] = [
   ["open", "지금 진료중"],
+  ["night", "🌙 야간(20시+)"],
+  ["holiday", "📅 일·공휴일"],
+  ["pediatric", "👶 소아·아동"],
   ["hospital", "병·의원"],
   ["pharmacy", "약국"],
   ["all", "전체"],
 ];
+
+function closeToNum(hhmm?: string): number {
+  if (!hhmm) return 0;
+  const n = Number(hhmm.replace(":", ""));
+  return Number.isFinite(n) ? n : 0;
+}
+
+export function isNightMedical(p: MedicalPlace): boolean {
+  const todayC = closeToNum(p.todayClose);
+  const todayS = closeToNum(p.todayStart);
+  if (todayC >= 2000 || (todayS > 0 && todayC > 0 && todayC < todayS)) return true;
+  if (!p.weeklyHours) return false;
+  return Object.values(p.weeklyHours).some((h) => {
+    const c = closeToNum(h.close);
+    const s = closeToNum(h.start);
+    return c >= 2000 || (s > 0 && c > 0 && c < s);
+  });
+}
+
+export function isHolidayMedical(p: MedicalPlace): boolean {
+  return Boolean(p.weeklyHours?.[7] || p.weeklyHours?.[8]);
+}
+
+export function isPediatricMedical(p: MedicalPlace): boolean {
+  return /소아|아동|어린이|청소년/.test(`${p.name} ${p.category} ${p.subjects ?? ""}`);
+}
 
 function openRank(v: boolean | null): number {
   return v === true ? 0 : v === false ? 1 : 2;
 }
 
 function Row({ p, onSelect }: { p: MedicalPlace; onSelect: (p: MedicalPlace) => void }) {
+  const sunHours = p.weeklyHours?.[7] ?? p.weeklyHours?.[8];
   const hours =
-    p.todayStart && p.todayClose ? `${p.todayStart}~${p.todayClose}` : "시간 정보 없음";
+    p.todayStart && p.todayClose
+      ? `${p.todayStart}~${p.todayClose}`
+      : sunHours
+        ? `휴일 ${sunHours.start}~${sunHours.close}`
+        : "시간 정보 없음";
+  const night = isNightMedical(p);
+  const holiday = isHolidayMedical(p);
+  const pediatric = isPediatricMedical(p);
+
   return (
     <li className="rounded-[var(--radius)] px-2 py-2 transition hover:bg-[var(--surface-2)]">
       <div className="flex items-center gap-1.5">
-        <span className="shrink-0 text-[length:var(--text-xs)] text-[var(--text-muted)]">
+        <span className="shrink-0 text-[length:var(--text-xs)] font-semibold text-[var(--text-muted)]">
           {p.kind === "hospital" ? "병원" : "약국"}
         </span>
         <button
@@ -34,6 +72,21 @@ function Row({ p, onSelect }: { p: MedicalPlace; onSelect: (p: MedicalPlace) => 
         >
           {p.name}
         </button>
+        {night && (
+          <span className="shrink-0 rounded bg-indigo-500/15 px-1.5 py-0.5 text-[11px] font-bold text-indigo-700 dark:text-indigo-300">
+            야간
+          </span>
+        )}
+        {holiday && (
+          <span className="shrink-0 rounded bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-bold text-amber-700 dark:text-amber-300">
+            휴일
+          </span>
+        )}
+        {pediatric && (
+          <span className="shrink-0 rounded bg-pink-500/15 px-1.5 py-0.5 text-[11px] font-bold text-pink-700 dark:text-pink-300">
+            소아
+          </span>
+        )}
         {p.openNow === true && (
           <span className="shrink-0 rounded bg-[var(--ok-soft)] px-1.5 py-0.5 text-[length:var(--text-2xs)] font-bold text-[var(--ok)]">
             진료중
@@ -74,11 +127,13 @@ export default function MedicalPanel({
   isLoading,
   error,
   onSelect,
+  onShowAedMap,
 }: {
   res?: ApiEnvelope<MedicalPayload>;
   isLoading: boolean;
   error?: unknown;
   onSelect: (p: MedicalPlace) => void;
+  onShowAedMap?: () => void;
 }) {
   const [filter, setFilter] = useState<Filter>("open");
   const [keyword, setKeyword] = useState("");
@@ -90,11 +145,15 @@ export default function MedicalPanel({
     const q = keyword.trim().toLowerCase();
     const list = places.filter((p) => {
       if (filter === "open" && p.openNow !== true) return false;
+      if (filter === "night" && !isNightMedical(p)) return false;
+      if (filter === "holiday" && !isHolidayMedical(p)) return false;
+      if (filter === "pediatric" && !isPediatricMedical(p)) return false;
       if ((filter === "hospital" || filter === "pharmacy") && p.kind !== filter) return false;
       if (!q) return true;
       return (
         p.name.toLowerCase().includes(q) ||
         p.category.toLowerCase().includes(q) ||
+        (p.subjects ?? "").toLowerCase().includes(q) ||
         p.address.toLowerCase().includes(q)
       );
     });
@@ -107,14 +166,27 @@ export default function MedicalPanel({
   }, [places, filter, keyword]);
 
   const openCount = useMemo(() => places.filter((p) => p.openNow === true).length, [places]);
+  const nightCount = useMemo(() => places.filter(isNightMedical).length, [places]);
+  const holidayCount = useMemo(() => places.filter(isHolidayMedical).length, [places]);
   const visible = shown.slice(0, limit);
   const more = shown.length - visible.length;
 
   return (
     <Section
-      title="진료중인 병원·약국"
+      title="병원·약국 · 심야·휴일 진료"
       right={<LiveDot live={d?.source === "nmc" && !!res?.ok} />}
     >
+      {onShowAedMap && (
+        <button
+          type="button"
+          onClick={onShowAedMap}
+          className="press mb-2.5 flex w-full items-center justify-between rounded-[var(--radius)] border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-left text-[length:var(--text-xs)] font-bold text-[var(--text)] hover:bg-rose-500/15"
+        >
+          <span>⚡ 의왕시 자동심장충격기(AED) 위치 지도에 표시</span>
+          <span className="shrink-0 text-[var(--danger)]">지도 보기 →</span>
+        </button>
+      )}
+
       {isLoading && !d ? (
         <Skeleton rows={4} />
       ) : !res?.ok ? (
@@ -123,34 +195,38 @@ export default function MedicalPanel({
         <>
           {res.notice && <Notice>{res.notice}</Notice>}
 
-          <div className="mb-2 flex flex-wrap items-center gap-1.5">
-            <span className="text-[length:var(--text-xs)] font-bold">
+          <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[length:var(--text-xs)] font-bold">
+            <span>
               지금 <span className="text-[var(--brand)]">{openCount}</span>곳 진료중
             </span>
-            <div className="ml-auto flex flex-wrap gap-1">
-              {FILTERS.map(([k, label]) => {
-                const on = filter === k;
-                return (
-                  <button
-                    key={k}
-                    type="button"
-                    aria-pressed={on}
-                    onClick={() => {
-                      setFilter(k);
-                      setLimit(40);
-                    }}
-                    className={`min-h-[34px] rounded-[var(--radius)] border-2 px-2 py-0.5 text-[length:var(--text-2xs)] font-bold transition ${
-                      on
-                        ? "border-[var(--ink)] shadow-[var(--shadow-sm)]"
-                        : "border-transparent text-[var(--text-muted)] hover:bg-[var(--surface-2)]"
-                    }`}
-                    style={on ? { background: "var(--brand-2)", color: "var(--ink)" } : undefined}
-                  >
-                    {label}
-                  </button>
-                );
-              })}
-            </div>
+            <span className="text-[var(--text-muted)]">
+              야간 <strong className="text-[var(--text)]">{nightCount}</strong> · 휴일{" "}
+              <strong className="text-[var(--text)]">{holidayCount}</strong>곳
+            </span>
+          </div>
+
+          <div className="no-scrollbar mb-2.5 flex gap-1 overflow-x-auto pb-0.5">
+            {FILTERS.map(([k, label]) => {
+              const on = filter === k;
+              return (
+                <button
+                  key={k}
+                  type="button"
+                  aria-pressed={on}
+                  onClick={() => {
+                    setFilter(k);
+                    setLimit(40);
+                  }}
+                  className={`press min-h-[34px] shrink-0 rounded-[var(--radius-full)] border px-2.5 py-0.5 text-[12px] font-bold transition ${
+                    on
+                      ? "brand-fill border-transparent"
+                      : "border-[var(--border)] bg-[var(--surface-2)]/70 text-[var(--text-muted)] hover:text-[var(--text)]"
+                  }`}
+                >
+                  {label}
+                </button>
+              );
+            })}
           </div>
 
           <input
@@ -163,15 +239,15 @@ export default function MedicalPanel({
               setKeyword(e.target.value);
               setLimit(40);
             }}
-            placeholder="병원·약국 이름, 진료과목으로 찾기"
-            className="mb-2 min-h-[44px] w-full rounded-[var(--radius-full)] border border-transparent bg-[var(--surface-2)] px-3.5 text-[16px] outline-none transition focus:border-[var(--brand-2)] focus:bg-[var(--surface)] sm:text-[length:var(--text-xs)]"
+            placeholder="병원·약국 이름, 진료과목(소아·내과·이비인후과 등) 검색"
+            className="mb-2 min-h-[42px] w-full rounded-[var(--radius-full)] border border-[var(--border)] bg-[var(--surface-2)] px-3.5 text-[15px] outline-none transition focus:border-[var(--brand)] focus:bg-[var(--surface)] sm:text-[length:var(--text-xs)]"
           />
 
           {visible.length === 0 ? (
             <Empty>
               {filter === "open" && !keyword.trim()
-                ? "지금 진료 중인 곳이 없습니다. '전체'로 확인해 보세요."
-                : "표시할 항목이 없습니다."}
+                ? "지금 진료 중인 곳이 없습니다. '야간'이나 '일·공휴일', '전체' 탭으로 확인해 보세요."
+                : "조건에 맞는 병원·약국이 없습니다."}
             </Empty>
           ) : (
             <>

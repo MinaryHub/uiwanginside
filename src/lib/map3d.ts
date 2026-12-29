@@ -410,8 +410,7 @@ export function isWebGLSupported(): boolean {
 }
 
 /**
- * 10개 카테고리 다중 선택 지도 필터.
- * 음식점 · 카페 · 병원 · 관공서 · 학교 · 마트 · 도서관 · 대중교통 · 교통상황 · CCTV
+ * 다중 선택 지도 필터 + 상황별 테마 프리셋.
  */
 export type MapFilterId =
   | "transit"
@@ -424,16 +423,24 @@ export type MapFilterId =
   | "food"
   | "cafe"
   | "hospital"
+  | "aed"
+  | "childcare"
   | "gov"
   | "school"
   | "mart"
-  | "library";
+  | "library"
+  | "parkingEv"
+  | "parkWc"
+  | "currency";
 
 export interface MapFilterMeta {
   id: MapFilterId;
   label: string;
   color: string;
-  placeCategory?: "FD6" | "CE7" | "HP8" | "PO3" | "SC4" | "MT1";
+  placeCategory?: "FD6" | "CE7" | "HP8" | "PO3" | "SC4" | "MT1" | "KIDS" | "AED" | "PKG" | "PARK";
+  placeCategories?: Array<
+    "FD6" | "CE7" | "HP8" | "PO3" | "SC4" | "MT1" | "KIDS" | "AED" | "KIOSK" | "PKG" | "PARK" | "WC"
+  >;
 }
 
 export const MAP_FILTERS: MapFilterMeta[] = [
@@ -444,13 +451,18 @@ export const MAP_FILTERS: MapFilterMeta[] = [
   { id: "trails", label: "등산·산책", color: "#16a34a" },
   { id: "traffic", label: "교통상황", color: "#d97706" },
   { id: "cctv", label: "CCTV", color: "#0891b2" },
-  { id: "food", label: "음식점", color: "#ea580c", placeCategory: "FD6" },
-  { id: "cafe", label: "카페", color: "#b45309", placeCategory: "CE7" },
-  { id: "hospital", label: "병원", color: "#e11d48", placeCategory: "HP8" },
-  { id: "gov", label: "관공서", color: "#0369a1", placeCategory: "PO3" },
-  { id: "school", label: "학교", color: "#0f766e", placeCategory: "SC4" },
-  { id: "mart", label: "마트", color: "#0284c7", placeCategory: "MT1" },
+  { id: "parkingEv", label: "주차·충전", color: "#0d9488", placeCategory: "PKG", placeCategories: ["PKG"] },
+  { id: "childcare", label: "육아·보육", color: "#db2777", placeCategory: "KIDS", placeCategories: ["KIDS"] },
+  { id: "school", label: "학교", color: "#0f766e", placeCategory: "SC4", placeCategories: ["SC4"] },
   { id: "library", label: "도서관", color: "#2563eb" },
+  { id: "hospital", label: "병원", color: "#e11d48", placeCategory: "HP8", placeCategories: ["HP8"] },
+  { id: "aed", label: "AED·쉼터", color: "#f43f5e", placeCategory: "AED", placeCategories: ["AED"] },
+  { id: "gov", label: "관공서·민원", color: "#4f46e5", placeCategory: "PO3", placeCategories: ["PO3", "KIOSK"] },
+  { id: "parkWc", label: "공원·화장실", color: "#15803d", placeCategory: "PARK", placeCategories: ["PARK", "WC"] },
+  { id: "currency", label: "지역화폐", color: "#0f766e" },
+  { id: "food", label: "음식점", color: "#ea580c", placeCategory: "FD6", placeCategories: ["FD6"] },
+  { id: "cafe", label: "카페", color: "#b45309", placeCategory: "CE7", placeCategories: ["CE7"] },
+  { id: "mart", label: "마트", color: "#0284c7", placeCategory: "MT1", placeCategories: ["MT1"] },
 ];
 
 export const ALL_MAP_FILTER_IDS: MapFilterId[] = MAP_FILTERS.map((f) => f.id);
@@ -470,6 +482,59 @@ export const DEFAULT_MAP_FILTERS: MapFilterId[] = [
   "school",
   "mart",
   "library",
+];
+
+export interface MapThemePreset {
+  id: string;
+  label: string;
+  emoji: string;
+  desc: string;
+  filters: MapFilterId[];
+}
+
+export const MAP_THEME_PRESETS: MapThemePreset[] = [
+  {
+    id: "default",
+    label: "기본",
+    emoji: "🗺️",
+    desc: "주요 도시·교통·생활 정보 통합 보기",
+    filters: DEFAULT_MAP_FILTERS,
+  },
+  {
+    id: "commute",
+    label: "출퇴근",
+    emoji: "🚇",
+    desc: "실시간 버스·1호선 · 도로 소통 · CCTV · 공영주차·충전",
+    filters: ["transit", "traffic", "cctv", "parkingEv"],
+  },
+  {
+    id: "medical",
+    label: "의료·안전",
+    emoji: "🏥",
+    desc: "진료중 병원·응급실 · 자동심장충격기(AED)·쉼터 · CCTV",
+    filters: ["hospital", "aed", "cctv"],
+  },
+  {
+    id: "kids",
+    label: "육아·교육",
+    emoji: "👶",
+    desc: "장난감도서관·어린이집·유치원 · 초중고 · 도서관 · 공원·화장실",
+    filters: ["childcare", "school", "library", "parkWc", "hospital"],
+  },
+  {
+    id: "leisure",
+    label: "주말·여가",
+    emoji: "🥾",
+    desc: "등산·호수 둘레길 · 공원·화장실 · 맛집·카페 · 주차·상품권",
+    filters: ["trails", "parkWc", "cafe", "food", "parkingEv", "currency"],
+  },
+  {
+    id: "settler",
+    label: "전입·개발",
+    emoji: "🏠",
+    desc: "9대 개발지구 · 미래철도 · 관공서·24시 무인민원발급기 · 학군·마트",
+    filters: ["devZones", "futureRail", "gov", "transit", "school", "mart"],
+  },
 ];
 
 export const MAP_FILTER_MAP = Object.fromEntries(

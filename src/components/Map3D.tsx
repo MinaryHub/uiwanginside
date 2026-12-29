@@ -735,8 +735,13 @@ const NEIGHBOR_3D_FILTER = ["within", NEIGHBOR_POLYGON] as ExpressionSpecificati
 const PLACE_RANK: Record<string, number> = {
   HP8: 0,
   PO3: 0,
+  KIOSK: 0,
   SC4: 0,
   SW8: 0,
+  KIDS: 1,
+  AED: 1,
+  PKG: 1,
+  WC: 1,
   MT1: 1,
   PM9: 1,
   BK9: 1,
@@ -1496,7 +1501,13 @@ export default function Map3D(props: Map3DProps) {
           registerPinSprite("pin-HP8", "#e11d48"); // 병원
           registerPinSprite("pin-PM9", "#0d9488"); // 약국
           registerPinSprite("pin-PO3", "#0369a1"); // 관공서
+          registerPinSprite("pin-KIOSK", "#4f46e5"); // 무인민원발급기
           registerPinSprite("pin-SC4", "#0f766e"); // 학교
+          registerPinSprite("pin-KIDS", "#db2777"); // 육아·보육
+          registerPinSprite("pin-AED", "#f43f5e"); // 자동심장충격기
+          registerPinSprite("pin-PKG", "#0d9488"); // 공영주차장
+          registerPinSprite("pin-PARK", "#15803d"); // 도시공원
+          registerPinSprite("pin-WC", "#0369a1"); // 공중화장실
           registerPinSprite("pin-MT1", "#0284c7"); // 마트
           registerPinSprite("pin-LIB", "#2563eb"); // 도서관
           registerPinSprite("pin-default", "#0284c7");
@@ -5551,8 +5562,22 @@ export default function Map3D(props: Map3DProps) {
         : emptyFC(),
     );
 
-    // 3-9) 카테고리 장소 (음식점·카페·병원·관공서·학교·마트 등)
-    const KNOWN_PINS = new Set(["FD6", "CE7", "HP8", "PM9", "PO3", "SC4", "MT1"]);
+    // 3-9) 카테고리 장소 (음식점·카페·병원·관공서·학교·마트·보육·AED·키오스크·주차·공원·화장실 등)
+    const KNOWN_PINS = new Set([
+      "FD6",
+      "CE7",
+      "HP8",
+      "PM9",
+      "PO3",
+      "SC4",
+      "MT1",
+      "KIDS",
+      "AED",
+      "KIOSK",
+      "PKG",
+      "PARK",
+      "WC",
+    ]);
     const selectedPlace = p.places.find((pl) => pl.id === p.selectedPlaceId);
     setSrc("places-selected-src", {
       type: "FeatureCollection",

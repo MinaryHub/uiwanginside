@@ -4,6 +4,13 @@ import {
   UIWANG_TOILETS,
   UIWANG_SECURITY_CAMS,
 } from "./uiwang-facilities";
+import {
+  UIWANG_AED_BASELINE,
+  UIWANG_CHILDCARE_BASELINE,
+  UIWANG_KIOSKS,
+  type AedItem,
+  type ChildcareItem,
+} from "./uiwang-civic-plus";
 import { haversine } from "./geo";
 import { UIWANG_FACTORIES } from "./uiwang-factories";
 import { industryGroup } from "./factories";
@@ -19,7 +26,13 @@ import type { FactoryItem, Place } from "./types";
  * 데이터는 그것까지 주므로 이쪽을 쓴다 — 시민이 알고 싶은 것은 주차장이
  * 어디 있느냐보다 얼마고 몇 시까지냐다.
  */
-export type FacilityKind = "PARK" | "PKG" | "WC" | "SEC" | "MFG";
+export type FacilityKind = "PARK" | "PKG" | "WC" | "SEC" | "MFG" | "KIDS" | "AED" | "KIOSK";
+
+export interface DynamicFacilityExtras {
+  factories?: FactoryItem[];
+  childcare?: ChildcareItem[];
+  aeds?: AedItem[];
+}
 
 function fmtArea(m2: number | null): string {
   if (!m2) return "";
@@ -44,7 +57,7 @@ export function facilityPlaces(
   kinds: FacilityKind[],
   center: { lat: number; lng: number },
   rect: string | null = null,
-  dynamicFactories?: FactoryItem[],
+  extras?: DynamicFacilityExtras,
 ): Place[] {
   const out: Place[] = [];
 
@@ -118,6 +131,79 @@ export function facilityPlaces(
     }
   }
 
+  if (kinds.includes("KIDS")) {
+    const items = extras?.childcare?.length ? extras.childcare : UIWANG_CHILDCARE_BASELINE;
+    for (const item of items) {
+      const bits = [
+        item.subType,
+        item.capacity != null ? `정원 ${item.capacity}명` : "",
+        item.schoolBus ? "통학차량" : "",
+        item.note ?? "",
+      ].filter(Boolean);
+      out.push({
+        id: item.id,
+        name: item.name,
+        category: "KIDS",
+        categoryName: bits.join(" · "),
+        phone: item.phone,
+        address: item.address,
+        roadAddress: item.address,
+        lat: item.lat,
+        lng: item.lng,
+        distance: haversine(center.lat, center.lng, item.lat, item.lng),
+        url: item.homepage ?? "",
+      });
+    }
+  }
+
+  if (kinds.includes("AED")) {
+    const items = extras?.aeds?.length ? extras.aeds : UIWANG_AED_BASELINE;
+    for (const item of items) {
+      const bits = [
+        item.open24h ? "24시간" : item.openHoliday ? "휴일가능" : "",
+        item.locationDetail,
+        item.hours,
+      ].filter(Boolean);
+      out.push({
+        id: item.id,
+        name: `${item.orgName} AED`,
+        category: "AED",
+        categoryName: bits.join(" · "),
+        phone: item.phone,
+        address: item.address,
+        roadAddress: item.address,
+        lat: item.lat,
+        lng: item.lng,
+        distance: haversine(center.lat, center.lng, item.lat, item.lng),
+        url: "",
+      });
+    }
+  }
+
+  if (kinds.includes("KIOSK")) {
+    for (const k of UIWANG_KIOSKS) {
+      const bits = [
+        k.open24h ? "24시간 연중무휴" : k.openHoliday ? `휴일 ${k.holidayHours}` : `평일 ${k.weekdayHours}`,
+        !k.open24h && k.openHoliday ? `평일 ${k.weekdayHours}` : "",
+        k.spot,
+        k.wheelchair ? "휠체어 가능" : "",
+      ].filter(Boolean);
+      out.push({
+        id: k.id,
+        name: k.name,
+        category: "KIOSK",
+        categoryName: bits.join(" · "),
+        phone: "031-345-2114",
+        address: k.address,
+        roadAddress: k.address,
+        lat: k.lat,
+        lng: k.lng,
+        distance: haversine(center.lat, center.lng, k.lat, k.lng),
+        url: "https://www.gov.kr/mw/AA090NoManMinwonView.do",
+      });
+    }
+  }
+
   if (kinds.includes("SEC")) {
     const near = UIWANG_SECURITY_CAMS.map((c, i) => ({ c, i }))
       .filter(({ c }) => inRect(c.lat, c.lng, rect))
@@ -150,7 +236,7 @@ export function facilityPlaces(
    */
   if (kinds.includes("MFG")) {
     const factories: FactoryItem[] =
-      UIWANG_FACTORIES.length > 0 ? UIWANG_FACTORIES : (dynamicFactories ?? []);
+      UIWANG_FACTORIES.length > 0 ? UIWANG_FACTORIES : (extras?.factories ?? []);
     for (const [i, f] of factories.entries()) {
       if (f.lat == null || f.lng == null) continue;
       if (!inRect(f.lat, f.lng, rect)) continue;
