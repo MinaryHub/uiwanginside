@@ -57,6 +57,7 @@ import type {
   LocalCurrencyMerchant,
   LocalCurrencyPayload,
   PlacesPayload,
+  WeatherNow,
   WeatherPayload,
   AirPayload,
   MedicalPayload,
@@ -148,6 +149,7 @@ import {
   type PublicLayerId,
   type PublicLayerState,
   type QualityTier,
+  type WeatherPreviewMode,
 } from "@/lib/map3d";
 
 const KakaoMap = dynamic(() => import("@/components/KakaoMap"), { ssr: false });
@@ -425,6 +427,13 @@ function DashboardInner({
   const [dong3dMetric, setDong3dMetric] = useState<Dong3DMetric>("population");
   const [quality3d, setQuality3d] = useState<QualityTier>("auto");
   const [lightingMood, setLightingMood] = useState<LightingMood>("auto");
+  const [weatherPreview, setWeatherPreview] = useState<WeatherPreviewMode>("live");
+  const handleChangeWeatherPreview = useCallback((next: WeatherPreviewMode) => {
+    setWeatherPreview(next);
+    if (next !== "live") {
+      setLayers3d((prev) => (prev.weatherFx ? prev : { ...prev, weatherFx: true }));
+    }
+  }, []);
   const [focusTarget, setFocusTarget] = useState<FocusTarget3D | null>(null);
   const [cameraPreset, setCameraPreset] = useState<{ preset: CameraPreset; seq: number } | null>(
     null,
@@ -2154,6 +2163,40 @@ function DashboardInner({
     toggleMode(TAB_MODE[t]);
   };
 
+  const liveWeatherNow = weather.data?.ok ? (weather.data.data.now ?? null) : null;
+  const mapWeatherNow = useMemo<WeatherNow | null>(() => {
+    if (weatherPreview === "live") return liveWeatherNow;
+    const base: WeatherNow = liveWeatherNow ?? {
+      temp: -1.5,
+      humidity: 72,
+      rain1h: 0,
+      snow1h: 0,
+      windSpeed: 2.2,
+      windDir: 315,
+      precipitation: "없음",
+      sky: "흐림",
+      observedAt: new Date().toISOString(),
+    };
+    if (weatherPreview === "snow") {
+      return {
+        ...base,
+        precipitation: "눈",
+        sky: "흐림",
+        rain1h: 2.4,
+        snow1h: 2.5,
+        windSpeed: Math.max(base.windSpeed ?? 0, 2.4),
+      };
+    }
+    return {
+      ...base,
+      precipitation: "비",
+      sky: "흐림",
+      rain1h: 6.5,
+      snow1h: 0,
+      windSpeed: Math.max(base.windSpeed ?? 0, 2.8),
+    };
+  }, [weatherPreview, liveWeatherNow]);
+
   const summary = (
     <SummaryStrip
       weather={weather.data}
@@ -2209,8 +2252,8 @@ function DashboardInner({
             quality={quality3d}
             lightingMood={lightingMood}
             airGrade={airGrade}
-            weatherPrecip={weather.data?.ok ? (weather.data.data.now?.precipitation ?? null) : null}
-            weatherNow={weather.data?.ok ? (weather.data.data.now ?? null) : null}
+            weatherPrecip={mapWeatherNow?.precipitation ?? null}
+            weatherNow={mapWeatherNow}
             aircraft={liveAircraft}
             cameraPreset={cameraPreset}
             cameraCommand={cameraCommand}
@@ -2529,7 +2572,7 @@ function DashboardInner({
         onChangeDongMetric={setDong3dMetric}
       />
 
-      {/* 지도 설정 팝오버 (3D/2D · 표현 · 조명 · 화질) */}
+      {/* 지도 설정 팝오버 (3D/2D · 표현 · 조명 · 날씨 효과 · 화질) */}
       <LayerControl3D
         open={layerPanelOpen}
         onClose={() => setLayerPanelOpen(false)}
@@ -2539,12 +2582,38 @@ function DashboardInner({
         onChangeMood={setLightingMood}
         quality={quality3d}
         onChangeQuality={setQuality3d}
+        weatherPreview={weatherPreview}
+        onChangeWeatherPreview={handleChangeWeatherPreview}
         mapEngine={mapEngine}
         onChangeMapEngine={(next) => {
           setMapEngine(next);
           setLayerPanelOpen(false);
         }}
       />
+
+      {/* 날씨 효과 미리보기 중 안내 및 실시간 복귀 배지 */}
+      {is3d && weatherPreview !== "live" && !effectiveLayers.underpasses && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="pointer-events-none absolute inset-x-0 top-[calc(140px+env(safe-area-inset-top,0px))] z-20 flex justify-center px-3 sm:top-[106px]"
+        >
+          <div className="pointer-events-auto flex items-center gap-2 rounded-full border border-sky-300/45 bg-slate-900/80 px-3.5 py-1.5 text-[11.5px] font-bold text-sky-50 shadow-lg backdrop-blur-md">
+            <span>
+              {weatherPreview === "snow"
+                ? "❄️ 눈·3D 설경 미리보기 중"
+                : "🌧️ 비 효과 미리보기 중"}
+            </span>
+            <button
+              type="button"
+              onClick={() => setWeatherPreview("live")}
+              className="press rounded-full bg-white/18 px-2.5 py-0.5 text-[11px] font-extrabold text-white transition hover:bg-white/28"
+            >
+              실시간 복귀
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* 맨 아래 가운데: 방문자 수 · 빌드 버전 (지도 조작을 막지 않는다) */}
       <BuildBadge className="absolute bottom-[calc(env(safe-area-inset-bottom,0px)+3px)] left-1/2 z-10 -translate-x-1/2" />

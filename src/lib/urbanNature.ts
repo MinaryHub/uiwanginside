@@ -278,9 +278,13 @@ export function buildUrbanTreesGeoJSON(
   return { type: "FeatureCollection", features };
 }
 
-/** 시간대·조명 모드별 3D 수관 색상 팔레트 */
-export function buildTreeCanopyColorExpr(mood: ResolvedMood): ExpressionSpecification {
-  const { trunk, low, mid, top } = TREE_COLORS[mood];
+/** 시간대·조명 모드·적설 여부별 3D 수관 색상 팔레트 */
+export function buildTreeCanopyColorExpr(
+  mood: ResolvedMood,
+  snowy = false,
+): ExpressionSpecification {
+  const palette = snowy ? SNOW_TREE_COLORS[mood] : TREE_COLORS[mood];
+  const { trunk, low, mid, top } = palette;
   const tones = ([a, b, c, d]: Tones): ExpressionSpecification => [
     "match",
     ["get", "tone"],
@@ -294,6 +298,34 @@ export function buildTreeCanopyColorExpr(mood: ResolvedMood): ExpressionSpecific
   ];
   return ["match", ["get", "part"], "trunk", trunk, "low", tones(low), "mid", tones(mid), tones(top)];
 }
+
+/** 강설 시 상고대·적설이 얹힌 3D 수관 팔레트 (우듬지로 갈수록 하얀 눈이 두껍다) */
+const SNOW_TREE_COLORS: Record<ResolvedMood, { trunk: string; low: Tones; mid: Tones; top: Tones }> = {
+  day: {
+    trunk: "#7b6c61",
+    low: ["#b7cde0", "#c3d7e8", "#abbfd4", "#cee0ee"],
+    mid: ["#d5e4f2", "#e1edf7", "#c9dbed", "#ebf4fb"],
+    top: ["#edf5fc", "#f5fafe", "#e3eef8", "#ffffff"],
+  },
+  sunset: {
+    trunk: "#6a5a50",
+    low: ["#c8bdc7", "#d3c8d1", "#bdb2bd", "#dcd2da"],
+    mid: ["#dfd5de", "#e9dfe7", "#d5cbd5", "#f0e7ee"],
+    top: ["#f2eaf0", "#f8f1f5", "#eae1e8", "#fcf7fa"],
+  },
+  night: {
+    trunk: "#282b38",
+    low: ["#3c5574", "#486384", "#324966", "#547194"],
+    mid: ["#506e91", "#607fa3", "#435e80", "#6f8fb3"],
+    top: ["#6d8db3", "#7e9ec4", "#5e7da3", "#90afd4"],
+  },
+  twin: {
+    trunk: "#113344",
+    low: ["#395b78", "#456a88", "#2f4e6a", "#527898"],
+    mid: ["#4e7496", "#5e86a8", "#426586", "#6f98ba"],
+    top: ["#6d96ba", "#7fa8cc", "#5e86aa", "#93badc"],
+  },
+};
 
 type Tones = readonly [string, string, string, string];
 

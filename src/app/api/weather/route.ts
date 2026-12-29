@@ -89,6 +89,21 @@ function parseHumidity(v: string | null | undefined): number | null {
   return Math.round(n);
 }
 
+/** 기상청 SNO("적설없음" · "1.0cm 미만" · "2.5cm" · "5.0cm 이상") → cm 숫자 */
+function parseSnowCm(v: string | null | undefined): number | null {
+  if (!v) return null;
+  const s = v.trim();
+  if (!s || s === "적설없음" || s === "0" || s === "-") return 0;
+  if (/미만/.test(s)) {
+    const m = /([\d.]+)/.exec(s);
+    return m ? Math.max(0.2, Number(m[1]) * 0.5) : 0.5;
+  }
+  const m = /([\d.]+)/.exec(s);
+  if (!m) return null;
+  const n = Number(m[1]);
+  return Number.isFinite(n) && n >= 0 ? n : null;
+}
+
 const EMPTY: WeatherPayload = {
   now: null,
   forecast: [],
@@ -105,7 +120,7 @@ export async function GET() {
 
   try {
     const cached = await fetchWithSharedCache<WeatherPayload>({
-      key: "weather:v3",
+      key: "weather:v4",
       ttlMs: 5 * 60_000,
       staleMaxMs: 2 * 3600_000,
       failCooldownMs: 60_000,
@@ -158,6 +173,7 @@ export async function GET() {
               humidity: parseHumidity(v.REH),
               sky: SKY[v.SKY] ?? "-",
               precipitation: PTY[v.PTY] ?? "없음",
+              snow1h: parseSnowCm(v.SNO),
               pop: parseNum(v.POP),
             };
           })
@@ -166,20 +182,50 @@ export async function GET() {
 
         const obsIso = `${nb.date.slice(0, 4)}-${nb.date.slice(4, 6)}-${nb.date.slice(6, 8)}T${nb.hour}:00:00+09:00`;
         const obsTs = Date.parse(obsIso);
+        const curSlot = forecast[0];
+        const ncstPrecip = PTY[pick("PTY") ?? "0"] ?? "없음";
+        // 초단기실황은 매시 40분경 발표되어 최대 50분 시차가 생긴다.
+        // 실황 기준 시각이 35분 이상 지났고 실황은 '없음'인데 현재 시간대 예보에 눈·비가 잡혀 있으면 즉시 보완한다.
+        const ncstStaleForOnset = Number.isFinite(obsTs) && Date.now() - obsTs > 35 * 60_000;
+        const slotHasPrecip =
+          curSlot != null && curSlot.precipitation !== "없음" && curSlot.precipitation !== "-";
+        const resolvedPrecip =
+          ncstPrecip !== "없음"
+            ? ncstPrecip
+            : ncstStaleForOnset && slotHasPrecip
+              ? curSlot.precipitation
+              : "없음";
+        const resolvedSnow1h =
+          /눈|진눈깨비/.test(resolvedPrecip)
+            ? (curSlot?.snow1h && curSlot.snow1h > 0 ? curSlot.snow1h : parseNum(pick("RN1")) ?? 0.5)
+            : curSlot?.snow1h ?? 0;
 
         const payload: WeatherPayload = {
           now: ncstRes.ok
             ? {
                 temp: parseNum(pick("T1H")),
-                humidity: parseHumidity(pick("REH")) ?? forecast[0]?.humidity ?? null,
+                humidity: parseHumidity(pick("REH")) ?? curSlot?.humidity ?? null,
                 rain1h: parseNum(pick("RN1")),
+                snow1h: resolvedSnow1h,
                 windSpeed: parseNum(pick("WSD")),
                 windDir: parseNum(pick("VEC")),
-                precipitation: PTY[pick("PTY") ?? "0"] ?? "없음",
-                sky: forecast[0]?.sky ?? "-",
+                precipitation: resolvedPrecip,
+                sky: curSlot?.sky ?? "-",
                 observedAt: Number.isFinite(obsTs) ? new Date(obsTs).toISOString() : nowISO(),
               }
-            : null,
+            : curSlot
+              ? {
+                  temp: curSlot.temp,
+                  humidity: curSlot.humidity ?? null,
+                  rain1h: null,
+                  snow1h: curSlot.snow1h ?? null,
+                  windSpeed: null,
+                  windDir: null,
+                  precipitation: curSlot.precipitation,
+                  sky: curSlot.sky,
+                  observedAt: curSlot.time,
+                }
+              : null,
           forecast,
           alerts,
           source: "kma",
