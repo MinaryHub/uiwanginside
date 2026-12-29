@@ -6,6 +6,7 @@ import {
   kstDateParts,
 } from "./fetcher";
 import { fetchRegisterPage, PROBE_BJDONG, readRegisterStatus, registerKey } from "./buildingRegisterJob";
+import { probeVworldApi, readVworldStatus, vworldKey } from "./vworldBuildings";
 import { UIWANG } from "./uiwang";
 import { fetchAlerts } from "./alerts";
 import { tileSpec } from "./mapShim";
@@ -441,6 +442,25 @@ async function checkBuildingRegister(): Promise<Partial<HealthCheck>> {
   };
 }
 
+async function checkVworldBuildings(): Promise<Partial<HealthCheck>> {
+  const fallback = "Overture+OSM 기본 3D 건물만 표시";
+  if (!vworldKey()) {
+    return {
+      status: "missing",
+      detail: "키 없음 — Overture+OSM 에 누락된 최신 신축 건물 보강 비활성",
+      fallback,
+    };
+  }
+  const [probe, latencyMs, err] = await timed(() => probeVworldApi());
+  if (err) return { status: "error", detail: msg(err), fallback, latencyMs };
+  const job = await readVworldStatus().catch(() => null);
+  return {
+    status: "live",
+    detail: `정상 · ${probe!.layer}(시청 주변 ${probe!.total}동) · ${job ? (job.error ?? job.stage) : "수집 대기"}`,
+    latencyMs,
+  };
+}
+
 async function checkNeis(): Promise<Partial<HealthCheck>> {
   const [res, latencyMs, err] = await timed(() =>
     timedFetch(
@@ -647,6 +667,13 @@ const SPECS: Spec[] = [
     howTo: "data.go.kr → 국토교통부_건축HUB_건축물대장정보 서비스 활용신청 (자동 승인)",
   },
   {
+    id: "vworld-buildings",
+    label: "브이월드 (누락 3D 건물 보강)",
+    envVars: ["VWORLD_API_KEY", "VWORLD_API_DOMAIN"],
+    isConfigured: () => !!vworldKey(),
+    howTo: "vworld.kr → 오픈API 인증키 발급 후 Vercel 환경변수 VWORLD_API_KEY 등록",
+  },
+  {
     id: "neis",
     label: "나이스 (학교 정보·급식)",
     envVars: ["NEIS_API_KEY"],
@@ -797,6 +824,7 @@ async function executeHealthChecks(origin: string): Promise<HealthReport> {
       emergencyRoom,
       air,
       buildingRegister,
+      vworldBuildings,
       neis,
       factories,
       evChargers,
@@ -818,6 +846,7 @@ async function executeHealthChecks(origin: string): Promise<HealthReport> {
       checkEmergencyRoom(),
       checkAir(),
       checkBuildingRegister(),
+      checkVworldBuildings(),
       checkNeis(),
       checkFactories(),
       checkEvChargers(),
@@ -841,6 +870,7 @@ async function executeHealthChecks(origin: string): Promise<HealthReport> {
       "emergency-room": emergencyRoom,
       air,
       "building-register": buildingRegister,
+      "vworld-buildings": vworldBuildings,
       neis,
       factories,
       "ev-chargers": evChargers,
