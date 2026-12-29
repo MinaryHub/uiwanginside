@@ -158,11 +158,11 @@ export default function Map3DLegend({
 
   const activePlaceFilters = activeFilters
     .map((id) => MAP_FILTER_MAP[id])
-    .filter((m) => m?.placeCategory && m.id !== "hospital");
+    .filter((m) => (m?.placeCategory || m?.placeCategories?.length) && m.id !== "hospital");
   if (activePlaceFilters.length > 0) {
     sections.push({
       key: "places",
-      title: "장소",
+      title: "생활·시설",
       items: activePlaceFilters.map((m) => ({
         color: m.color,
         label: m.label,
@@ -204,7 +204,7 @@ export default function Map3DLegend({
   if (sections.length === 0) return null;
 
   return (
-    <div className="pointer-events-none absolute bottom-[calc(var(--dock-h)+28px)] left-2.5 z-20 sm:bottom-[calc(var(--dock-h)+26px)] sm:left-3">
+    <div className="pointer-events-none absolute bottom-[calc(var(--dock-h)+52px)] left-2.5 z-20 sm:bottom-[calc(var(--dock-h)+24px)] sm:left-3">
       <div className="pointer-events-auto">
         {!open ? (
           <button

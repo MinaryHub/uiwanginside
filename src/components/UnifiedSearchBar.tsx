@@ -22,6 +22,13 @@ import { UIWANG_TRAILS, type UiwangTrail } from "@/lib/uiwang-trails";
 import { UIWANG_DEV_ZONES, type UiwangDevZone } from "@/lib/uiwang-dev-zones";
 import { UIWANG_UNDERPASSES, type UiwangUnderpass } from "@/lib/underpasses";
 import { UIWANG_BUS_ROUTES } from "@/lib/uiwangTransitData";
+import {
+  UIWANG_AED_BASELINE,
+  UIWANG_CHILDCARE_BASELINE,
+  UIWANG_KIOSKS,
+} from "@/lib/uiwang-civic-plus";
+import { UIWANG_PARKING, UIWANG_TOILETS } from "@/lib/uiwang-facilities";
+import { haversine } from "@/lib/geo";
 import { pushRecent } from "@/components/SearchOverlay";
 import type { Cctv } from "@/lib/cctvTypes";
 import type {
@@ -644,6 +651,164 @@ export default function UnifiedSearchBar({
           shelter: s,
         });
       }
+
+      // 6.5 무인민원발급기 · 육아/장난감도서관 · AED · 공영주차장 · 공중화장실 (0ms 로컬 매칭)
+      const isKioskQuery = /무인|민원|발급|등본|초본|가족관계|키오스크/.test(ql);
+      for (const k of UIWANG_KIOSKS) {
+        if (isKioskQuery || `${k.name} ${k.spot} ${k.address}`.toLowerCase().includes(ql)) {
+          out.push({
+            kind: "place",
+            cat: "place",
+            key: `kiosk:${k.id}`,
+            title: k.name,
+            subtitle: `${k.spot} · 평일 ${k.weekdayHours}`,
+            badge: k.open24h ? "24시간" : k.openHoliday ? "휴일운영" : "민원발급",
+            icon: "landmark",
+            place: {
+              id: k.id,
+              name: k.name,
+              category: "KIOSK",
+              categoryName: `${k.open24h ? "24시간 연중무휴" : `평일 ${k.weekdayHours}`} · ${k.spot}`,
+              phone: "031-345-2114",
+              address: k.address,
+              roadAddress: k.address,
+              lat: k.lat,
+              lng: k.lng,
+              distance: haversine(center.lat, center.lng, k.lat, k.lng),
+              url: "https://www.gov.kr/mw/AA090NoManMinwonView.do",
+            },
+          });
+          if (out.filter((x) => x.key.startsWith("kiosk:")).length >= 5) break;
+        }
+      }
+
+      const isKidsQuery = /장난감|육아|보육|어린이집|유치원|돌봄|아이사랑/.test(ql);
+      for (const c of UIWANG_CHILDCARE_BASELINE) {
+        if (isKidsQuery || `${c.name} ${c.subType} ${c.address}`.toLowerCase().includes(ql)) {
+          out.push({
+            kind: "place",
+            cat: "place",
+            key: `kids:${c.id}`,
+            title: c.name,
+            subtitle: [c.subType, c.address].filter(Boolean).join(" · "),
+            badge: c.kind === "toy-library" ? "장난감·도서" : c.kind === "care-center" ? "돌봄" : "보육",
+            icon: "baby",
+            place: {
+              id: c.id,
+              name: c.name,
+              category: "KIDS",
+              categoryName: [c.subType, c.capacity ? `정원 ${c.capacity}명` : "", c.note ?? ""]
+                .filter(Boolean)
+                .join(" · "),
+              phone: c.phone,
+              address: c.address,
+              roadAddress: c.address,
+              lat: c.lat,
+              lng: c.lng,
+              distance: haversine(center.lat, center.lng, c.lat, c.lng),
+              url: c.homepage ?? "",
+            },
+          });
+          if (out.filter((x) => x.key.startsWith("kids:")).length >= 6) break;
+        }
+      }
+
+      const isAedQuery = /aed|심장충격|제세동|심폐소생/.test(ql);
+      for (const a of UIWANG_AED_BASELINE) {
+        if (isAedQuery || `${a.orgName} ${a.locationDetail}`.toLowerCase().includes(ql)) {
+          if (!isAedQuery && !ql.includes("aed")) continue;
+          out.push({
+            kind: "place",
+            cat: "medical",
+            key: `aed:${a.id}`,
+            title: `${a.orgName} AED`,
+            subtitle: `${a.locationDetail} · ${a.hours}`,
+            badge: a.open24h ? "24시간" : "AED",
+            icon: "heart",
+            place: {
+              id: a.id,
+              name: `${a.orgName} AED`,
+              category: "AED",
+              categoryName: `${a.locationDetail} · ${a.hours}`,
+              phone: a.phone,
+              address: a.address,
+              roadAddress: a.address,
+              lat: a.lat,
+              lng: a.lng,
+              distance: haversine(center.lat, center.lng, a.lat, a.lng),
+              url: "",
+            },
+          });
+          if (out.filter((x) => x.key.startsWith("aed:")).length >= 5) break;
+        }
+      }
+
+      if (/주차|공영주차/.test(ql)) {
+        for (const [idx, p] of UIWANG_PARKING.entries()) {
+          if (ql === "주차" || ql === "주차장" || ql === "공영주차장" || p.name.toLowerCase().includes(ql)) {
+            out.push({
+              kind: "place",
+              cat: "place",
+              key: `pkg:${idx}`,
+              title: p.name,
+              subtitle: [p.fee, p.slots ? `${p.slots}면` : "", p.addr].filter(Boolean).join(" · "),
+              badge: p.fee,
+              icon: "car",
+              place: {
+                id: `pkg:${idx}`,
+                name: p.name,
+                category: "PKG",
+                categoryName: [p.fee, p.fee.includes("무료") ? "" : p.charge, p.slots ? `${p.slots}면` : ""]
+                  .filter(Boolean)
+                  .join(" · "),
+                phone: "",
+                address: p.addr,
+                roadAddress: p.addr,
+                lat: p.lat,
+                lng: p.lng,
+                distance: haversine(center.lat, center.lng, p.lat, p.lng),
+                url: "",
+              },
+            });
+            if (out.filter((x) => x.key.startsWith("pkg:")).length >= 4) break;
+          }
+        }
+      }
+
+      if (/화장실|기저귀/.test(ql)) {
+        for (const [idx, t] of UIWANG_TOILETS.entries()) {
+          if (
+            (ql.includes("기저귀") && t.diaper) ||
+            (!ql.includes("기저귀") && (ql.includes("화장실") || t.name.toLowerCase().includes(ql)))
+          ) {
+            out.push({
+              kind: "place",
+              cat: "place",
+              key: `wc:${idx}`,
+              title: t.name,
+              subtitle: [t.hours, t.diaper ? "기저귀교환대" : "", t.addr].filter(Boolean).join(" · "),
+              badge: t.diaper ? "기저귀교환대" : "화장실",
+              icon: "tree",
+              place: {
+                id: `wc:${idx}`,
+                name: t.name,
+                category: "WC",
+                categoryName: [t.hours, t.diaper ? "기저귀교환대" : "", t.disabled ? "장애인용" : ""]
+                  .filter(Boolean)
+                  .join(" · "),
+                phone: "",
+                address: t.addr,
+                roadAddress: t.addr,
+                lat: t.lat,
+                lng: t.lng,
+                distance: haversine(center.lat, center.lng, t.lat, t.lng),
+                url: "",
+              },
+            });
+            if (out.filter((x) => x.key.startsWith("wc:")).length >= 4) break;
+          }
+        }
+      }
     }
 
     // 7. 카카오 장소 검색
@@ -664,6 +829,8 @@ export default function UnifiedSearchBar({
     return out;
   }, [
     trimmed,
+    center.lat,
+    center.lng,
     liveCountByRouteId,
     cctvs,
     busStops,
@@ -775,7 +942,7 @@ export default function UnifiedSearchBar({
   return (
     <div
       ref={wrapRef}
-      className="pointer-events-auto relative min-w-0 flex-1 sm:w-[310px] sm:flex-none sm:shrink-0 md:w-[348px]"
+      className="pointer-events-auto relative min-w-0 flex-1 sm:w-[236px] sm:flex-none sm:shrink-0 md:w-[252px] lg:w-[264px] xl:w-[272px] 2xl:w-[344px]"
     >
       {/* 메인 통합 검색 바 */}
       <div className="glass flex h-11 items-center gap-1.5 rounded-[var(--radius-full)] pl-2 pr-2.5 focus-within:ring-2 focus-within:ring-[var(--brand)] sm:h-12">
@@ -930,7 +1097,7 @@ export default function UnifiedSearchBar({
             )
           ) : (
             <div className="space-y-3 p-0.5">
-              {/* 주요 지역 1-탭 이동 */}
+               {/* 주요 지역 1-탭 이동 */}
               <div>
                 <p className="mb-1.5 px-1 text-[11px] font-bold text-[var(--text-faint)]">
                   지역 이동
@@ -947,6 +1114,37 @@ export default function UnifiedSearchBar({
                       className="press rounded-[var(--radius-full)] border border-[var(--border)] bg-[var(--surface-2)]/70 px-3 py-1.5 text-[11.5px] font-bold text-[var(--text)] hover:border-[var(--text-faint)]"
                     >
                       {preset.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* 신입 시민 자주 찾는 검색어 */}
+              <div>
+                <p className="mb-1.5 px-1 text-[11px] font-bold text-[var(--text-faint)]">
+                  자주 찾는 생활·안전 시설
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {[
+                    "무인민원",
+                    "장난감도서관",
+                    "어린이집",
+                    "공영주차장",
+                    "기저귀 화장실",
+                    "AED",
+                    "충전소",
+                  ].map((kw) => (
+                    <button
+                      key={kw}
+                      type="button"
+                      onClick={() => {
+                        setQ(kw);
+                        setCatFilter("all");
+                        setActiveIdx(0);
+                      }}
+                      className="press rounded-[var(--radius-full)] bg-[var(--brand-soft)]/70 px-2.5 py-1 text-[11px] font-bold text-[var(--brand)] hover:bg-[var(--brand-soft)]"
+                    >
+                      #{kw}
                     </button>
                   ))}
                 </div>

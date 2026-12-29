@@ -7,6 +7,8 @@ import {
 } from "./fetcher";
 import { fetchRegisterPage, PROBE_BJDONG, readRegisterStatus, registerKey } from "./buildingRegisterJob";
 import { probeVworldApi, readVworldStatus, vworldKey } from "./vworldBuildings";
+import { aptTradeKey, probeAptTrade } from "./aptTrade";
+import { probeGgCivic } from "./ggCivic";
 import { UIWANG } from "./uiwang";
 import { fetchAlerts } from "./alerts";
 import { tileSpec } from "./mapShim";
@@ -608,6 +610,59 @@ async function checkLocalCurrency(): Promise<Partial<HealthCheck>> {
   }
 }
 
+async function checkGgCivic(): Promise<Partial<HealthCheck>> {
+  const ggKey = process.env.GG_DATA_KEY;
+  const fallback = "검증 스냅샷 베이스라인(장난감도서관·돌봄·주요 AED) 표시";
+  if (!ggKey) {
+    return {
+      status: "fallback",
+      detail: "GG_DATA_KEY 없음 — 검증 베이스라인으로 표시 중",
+      fallback,
+    };
+  }
+  const t0 = Date.now();
+  try {
+    const res = await probeGgCivic(ggKey);
+    return {
+      status: "live",
+      detail: `정상 · 어린이집 샘플 ${res.daycares}건 · AED 샘플 ${res.aeds}건 응답`,
+      latencyMs: Date.now() - t0,
+    };
+  } catch (e) {
+    return { status: "error", detail: msg(e), fallback, latencyMs: Date.now() - t0 };
+  }
+}
+
+async function checkAptTrade(): Promise<Partial<HealthCheck>> {
+  const fallback = "국토부 실거래가 공개시스템·단지 시세 바로가기 링크 제공";
+  if (!aptTradeKey()) {
+    return {
+      status: "missing",
+      detail: "APT_TRADE_SERVICE_KEY 없음",
+      fallback,
+    };
+  }
+  const t0 = Date.now();
+  try {
+    const res = await probeAptTrade();
+    if (!res.subscribed) {
+      return {
+        status: "fallback",
+        detail: "data.go.kr '국토교통부_아파트 매매 실거래가 상세 자료' 활용신청 대기",
+        fallback,
+        latencyMs: Date.now() - t0,
+      };
+    }
+    return {
+      status: "live",
+      detail: `정상 · ${res.ym}월 의왕시 매매 실거래 ${res.count}건`,
+      latencyMs: Date.now() - t0,
+    };
+  } catch (e) {
+    return { status: "error", detail: msg(e), fallback, latencyMs: Date.now() - t0 };
+  }
+}
+
 interface Spec extends Omit<HealthCheck, "status" | "detail" | "configured"> {
   isConfigured: () => boolean;
 }
@@ -672,6 +727,22 @@ const SPECS: Spec[] = [
     envVars: ["VWORLD_API_KEY", "VWORLD_API_DOMAIN"],
     isConfigured: () => !!vworldKey(),
     howTo: "vworld.kr → 오픈API 인증키 발급 후 Vercel 환경변수 VWORLD_API_KEY 등록",
+  },
+  {
+    id: "apt-trade",
+    label: "아파트 매매 실거래가 (3D 공동주택)",
+    envVars: ["APT_TRADE_SERVICE_KEY", "BUILDING_SERVICE_KEY", "KMA_SERVICE_KEY"],
+    isConfigured: () => !!aptTradeKey(),
+    howTo:
+      "data.go.kr → '국토교통부_아파트 매매 실거래가 상세 자료' 활용신청 (자동 승인, 기존 data.go.kr 키 공유 가능)",
+  },
+  {
+    id: "gg-civic",
+    label: "어린이집·유치원 · 자동심장충격기(AED)",
+    envVars: ["GG_DATA_KEY"],
+    isConfigured: () => !!process.env.GG_DATA_KEY,
+    howTo:
+      "data.gg.go.kr → 기존 GG_DATA_KEY 로 ChildHouse · Kndrgrschoolstus · Aedstus 를 통합 조회합니다",
   },
   {
     id: "neis",
@@ -825,6 +896,8 @@ async function executeHealthChecks(origin: string): Promise<HealthReport> {
       air,
       buildingRegister,
       vworldBuildings,
+      aptTrade,
+      ggCivic,
       neis,
       factories,
       evChargers,
@@ -847,6 +920,8 @@ async function executeHealthChecks(origin: string): Promise<HealthReport> {
       checkAir(),
       checkBuildingRegister(),
       checkVworldBuildings(),
+      checkAptTrade(),
+      checkGgCivic(),
       checkNeis(),
       checkFactories(),
       checkEvChargers(),
@@ -871,6 +946,8 @@ async function executeHealthChecks(origin: string): Promise<HealthReport> {
       air,
       "building-register": buildingRegister,
       "vworld-buildings": vworldBuildings,
+      "apt-trade": aptTrade,
+      "gg-civic": ggCivic,
       neis,
       factories,
       "ev-chargers": evChargers,

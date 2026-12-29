@@ -92,14 +92,18 @@ export type CategoryKey =
   | "SW8"
   | "PO3"
   | "CT1"
+  | "PS3"
   /**
-   * 행정안전부 표준데이터에서 온 것들. 카카오에는 없거나 있어도
-   * 요금·개방시간이 빠져 있어 따로 둔다.
+   * 행정안전부·경기데이터드림 표준데이터에서 온 것들. 카카오에는 없거나 있어도
+   * 요금·개방시간·정원·통학차량·AED 위치가 빠져 있어 따로 둔다.
    */
   | "PARK"
   | "PKG"
   | "WC"
   | "SEC"
+  | "KIDS"
+  | "AED"
+  | "KIOSK"
   /** 등록 공장 — 경기도 의왕시_공장 현황 */
   | "MFG"
   /** 분류가 없는 곳 — 호수·공원처럼 카카오 카테고리에 안 잡히는 것들 */
@@ -117,6 +121,7 @@ export const CATEGORIES: CategoryDef[] = [
   { code: "FD6", label: "음식점", emoji: "🍽️", color: "#e11d48" },
   { code: "CE7", label: "카페", emoji: "☕", color: "#a16207" },
   { code: "SC4", label: "학교", emoji: "🏫", color: "#2563eb" },
+  { code: "PS3", label: "어린이집·유치원", emoji: "👶", color: "#db2777" },
   { code: "HP8", label: "병원", emoji: "🏥", color: "#dc2626" },
   { code: "PM9", label: "약국", emoji: "💊", color: "#16a34a" },
   { code: "MT1", label: "마트", emoji: "🛒", color: "#ea580c" },
@@ -128,9 +133,12 @@ export const CATEGORIES: CategoryDef[] = [
   { code: "PO3", label: "공공기관", emoji: "🏛️", color: "#4f46e5" },
   { code: "CT1", label: "문화시설", emoji: "🎭", color: "#db2777" },
   { code: "PARK", label: "공원", emoji: "🌳", color: "#15803d" },
-  { code: "PKG", label: "주차장", emoji: "🅿️", color: "#334155" },
-  { code: "WC", label: "화장실", emoji: "🚻", color: "#0369a1" },
+  { code: "PKG", label: "공영주차장", emoji: "🅿️", color: "#0d9488" },
+  { code: "WC", label: "공중화장실", emoji: "🚻", color: "#0369a1" },
   { code: "SEC", label: "방범CCTV", emoji: "🎥", color: "#7c3aed" },
+  { code: "KIDS", label: "육아·보육", emoji: "👶", color: "#db2777" },
+  { code: "AED", label: "자동심장충격기", emoji: "⚡", color: "#e11d48" },
+  { code: "KIOSK", label: "무인민원발급기", emoji: "🖨️", color: "#4f46e5" },
   { code: "MFG", label: "공장", emoji: "🏭", color: "#5f3dc4" },
   { code: "ETC", label: "장소", emoji: "📍", color: "#475569" },
 ];

@@ -284,6 +284,8 @@ export interface MedicalPlace {
   lat: number | null;
   lng: number | null;
   category: string;
+  /** 진료과목·비고 안내 (소아청소년과 등 과목 필터링용) */
+  subjects?: string;
   /** 오늘 진료 시작/종료 (HH:MM). 정보 없으면 빈 문자열 */
   todayStart: string;
   todayClose: string;
@@ -298,6 +300,26 @@ export interface MedicalPayload {
   /** 1=월 … 7=일 */
   day: number;
   source: "nmc";
+  updatedAt: string;
+}
+
+export interface AptTradeRecord {
+  aptName: string;
+  dong: string;
+  jibun: string;
+  areaM2: number;
+  floor: number;
+  priceManwon: number;
+  priceLabel: string;
+  dealDate: string;
+  buildYear: number | null;
+}
+
+export interface AptTradePayload {
+  matchedAptName: string | null;
+  trades: AptTradeRecord[];
+  configured: boolean;
+  subscribed: boolean;
   updatedAt: string;
 }
 

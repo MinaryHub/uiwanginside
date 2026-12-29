@@ -6,6 +6,7 @@ import { haversine, isInsideUiwang } from "@/lib/geo";
 import { UIWANG, CATEGORY_MAP, type CategoryKey } from "@/lib/uiwang";
 import { UIWANG_BBOX } from "@/lib/uiwang-boundary";
 import { facilityPlaces, type FacilityKind } from "@/lib/facilities";
+import { loadUiwangAeds, loadUiwangChildcare } from "@/lib/ggCivic";
 import { loadFactories } from "@/lib/factoryApi";
 import { UIWANG_FACTORIES } from "@/lib/uiwang-factories";
 import type { Place, PlaceSource } from "@/lib/types";
@@ -32,7 +33,7 @@ const MAX_PAGES = 3;
 /** 추가 페이지 요청 상한 — 조밀한 화면에서 호출이 폭발하지 않게 막는다 */
 const EXTRA_BUDGET = 24;
 /** 단일 요청 최대 카테고리 수 */
-const MAX_CATEGORIES = 12;
+const MAX_CATEGORIES = 24;
 
 function gridFor(rect: string): number {
   const [minX, , maxX] = rect.split(",").map(Number);
@@ -187,7 +188,7 @@ export async function GET(req: Request) {
     ),
   ].slice(0, MAX_CATEGORIES);
 
-  const FACILITY: readonly string[] = ["PARK", "PKG", "WC", "SEC", "MFG"];
+  const FACILITY: readonly string[] = ["PARK", "PKG", "WC", "SEC", "MFG", "KIDS", "AED", "KIOSK"];
   const facilityKinds = wanted.filter((c): c is FacilityKind => FACILITY.includes(c));
   // ETC 는 카카오·OSM 카테고리가 아니므로 제외한다
   const codes = wanted.filter((c) => !FACILITY.includes(c) && c !== "ETC");
@@ -219,18 +220,25 @@ export async function GET(req: Request) {
     );
   }
 
-  let dynamicFactories;
-  if (facilityKinds.includes("MFG") && UIWANG_FACTORIES.length === 0) {
-    try {
-      const f = await loadFactories((work) => after(work));
-      dynamicFactories = f.factories;
-    } catch (e) {
-      console.warn("[places:factories]", e instanceof Error ? e.message : e);
-    }
-  }
+  const [dynamicFactories, childcare, aeds] = await Promise.all([
+    facilityKinds.includes("MFG") && UIWANG_FACTORIES.length === 0
+      ? loadFactories((work) => after(work))
+          .then((f) => f.factories)
+          .catch((e) => {
+            console.warn("[places:factories]", e instanceof Error ? e.message : e);
+            return undefined;
+          })
+      : Promise.resolve(undefined),
+    facilityKinds.includes("KIDS") ? loadUiwangChildcare() : Promise.resolve(undefined),
+    facilityKinds.includes("AED") ? loadUiwangAeds() : Promise.resolve(undefined),
+  ]);
 
   const facilities = facilityKinds.length
-    ? facilityPlaces(facilityKinds, { lat, lng }, rect, dynamicFactories)
+    ? facilityPlaces(facilityKinds, { lat, lng }, rect, {
+        factories: dynamicFactories,
+        childcare,
+        aeds,
+      })
     : [];
 
   if (codes.length === 0) {

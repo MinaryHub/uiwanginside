@@ -8,6 +8,8 @@ import type { BusStop } from "./types";
  *
  * - 자주 타는 버스 정류소 (최대 5곳)
  * - 우리 동네 기본 시작 위치 (의왕시 6개 행정동 중 1곳)
+ * - 내 동네 초기 온보딩 배너 닫기 상태
+ * - 큰 글씨 모드 (표준 / 크게 112.5%)
  *
  * 서버나 DB 에 전혀 전송하지 않으며, useSyncExternalStore 로
  * SSR 하이드레이션 불일치와 React 19 lint 경고 없이 동기화한다.
@@ -21,8 +23,12 @@ export interface SavedStop {
   lng: number;
 }
 
+export type FontScale = "normal" | "large";
+
 const STOPS_KEY = "uiwang.savedStops.v1";
 const DONG_KEY = "uiwang.homeDong.v1";
+const ONBOARD_DISMISS_KEY = "uiwang.onboardDismissed.v1";
+const FONT_SCALE_KEY = "uiwang.fontScale.v1";
 const MAX_SAVED_STOPS = 5;
 
 const listeners = new Set<() => void>();
@@ -40,7 +46,12 @@ function emit() {
 function subscribe(cb: () => void) {
   listeners.add(cb);
   const onStorage = (e: StorageEvent) => {
-    if (e.key === STOPS_KEY || e.key === DONG_KEY) {
+    if (
+      e.key === STOPS_KEY ||
+      e.key === DONG_KEY ||
+      e.key === ONBOARD_DISMISS_KEY ||
+      e.key === FONT_SCALE_KEY
+    ) {
       cachedStopsRaw = undefined;
       cb();
     }
@@ -92,12 +103,39 @@ function getHomeDongSnapshot(): string | null {
   }
 }
 
+function getOnboardingDismissedSnapshot(): boolean {
+  if (typeof window === "undefined") return true;
+  try {
+    return localStorage.getItem(ONBOARD_DISMISS_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function getFontScaleSnapshot(): FontScale {
+  if (typeof window === "undefined") return "normal";
+  try {
+    return localStorage.getItem(FONT_SCALE_KEY) === "large" ? "large" : "normal";
+  } catch {
+    return "normal";
+  }
+}
+
 export function useSavedStops(): SavedStop[] {
   return useSyncExternalStore(subscribe, getStopsSnapshot, () => EMPTY_STOPS);
 }
 
 export function useHomeDong(): string | null {
   return useSyncExternalStore(subscribe, getHomeDongSnapshot, () => null);
+}
+
+export function useOnboardingDismissed(): boolean {
+  // SSR 첫 렌더에서는 true 로 두어 깜빡임을 막고 클라이언트 마운트 직후 실제 저장 상태를 반영한다
+  return useSyncExternalStore(subscribe, getOnboardingDismissedSnapshot, () => true);
+}
+
+export function useFontScale(): FontScale {
+  return useSyncExternalStore(subscribe, getFontScaleSnapshot, () => "normal");
 }
 
 export function toggleSavedStop(stop: Pick<BusStop, "stationId" | "name" | "mobileNo" | "lat" | "lng">) {
@@ -138,6 +176,25 @@ export function setHomeDong(dong: string | null) {
   try {
     if (dong) localStorage.setItem(DONG_KEY, dong);
     else localStorage.removeItem(DONG_KEY);
+    emit();
+  } catch {
+    /* ignore */
+  }
+}
+
+export function dismissOnboarding() {
+  try {
+    localStorage.setItem(ONBOARD_DISMISS_KEY, "1");
+    emit();
+  } catch {
+    /* ignore */
+  }
+}
+
+export function setFontScale(scale: FontScale) {
+  try {
+    if (scale === "large") localStorage.setItem(FONT_SCALE_KEY, "large");
+    else localStorage.removeItem(FONT_SCALE_KEY);
     emit();
   } catch {
     /* ignore */

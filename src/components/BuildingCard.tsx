@@ -1,9 +1,10 @@
 "use client";
 
 import useSWR from "swr";
+import DirectionsBar from "@/components/DirectionsBar";
 import MapCard from "@/components/MapCard";
 import { formatDistance } from "@/lib/format";
-import type { ApiEnvelope } from "@/lib/types";
+import type { ApiEnvelope, AptTradePayload } from "@/lib/types";
 import type { BuildingInfoPayload, NearbyCivicItem, PickedBuilding } from "@/lib/map3d";
 
 const fetcher = (url: string) => fetch(url).then((r) => r.json());
@@ -15,11 +16,15 @@ const CIVIC_ICON: Record<NearbyCivicItem["kind"], string> = {
   factory: "🏭",
 };
 
+const APT_NAME_RE =
+  /아파트|단지|그랑블|자이|푸르지오|래미안|캐슬|위브|편한세상|더샵|포레|힐스|아이파크|퍼스비엘|해링턴|우미린|센트라인|데시앙|주공|빌리지|타운|\d{3,4}동/;
+
 /**
  * 3D 지도에서 건물을 눌렀을 때 뜨는 상세 카드.
  *
  * 벡터 타일의 높이·건축물대장 층수(없으면 추정)·SRTM 해발고도와
- * /api/building 역지오코딩(도로명주소·건물명) 및 반경 내 의왕시 공공시설을 함께 보여준다.
+ * /api/building 역지오코딩(도로명주소·건물명), 공동주택(아파트) 최근 실거래가 연동,
+ * 반경 내 의왕시 공공시설 및 다중 내비게이션(카카오·네이버·티맵)을 함께 보여준다.
  */
 export default function BuildingCard({
   building,
@@ -38,11 +43,31 @@ export default function BuildingCard({
   });
 
   const info = data?.ok ? data.data : null;
+  const rawAptName = info?.buildingName || building.osmName || "";
   const title =
-    info?.buildingName ||
-    building.osmName ||
+    rawAptName ||
     (info?.roadAddress ? info.roadAddress.replace(/^경기도\s*의왕시\s*/, "") : "") ||
     (building.dong ? `${building.dong} 3D 건축물` : "의왕시 건축물");
+
+  const isResidentialCandidate =
+    building.buildingClass === "apartments" ||
+    building.buildingClass === "residential" ||
+    APT_NAME_RE.test(rawAptName) ||
+    ((building.estimatedFloors ?? 0) >= 7 && !/상가|타워|빌딩|센터|학교|공장|병원/.test(rawAptName));
+
+  const tradeKey =
+    isResidentialCandidate && (rawAptName || info?.lotAddress)
+      ? `/api/apt-trade?name=${encodeURIComponent(rawAptName)}&lot=${encodeURIComponent(
+          info?.lotAddress ?? "",
+        )}&dong=${encodeURIComponent(info?.dong ?? building.dong ?? "")}`
+      : null;
+
+  const { data: tradeRes } = useSWR<ApiEnvelope<AptTradePayload>>(tradeKey, fetcher, {
+    revalidateOnFocus: false,
+    revalidateOnReconnect: false,
+    dedupingInterval: 30 * 60_000,
+  });
+  const trades = tradeRes?.ok ? tradeRes.data.trades : [];
 
   const address = info?.roadAddress || info?.lotAddress || "";
   const subtitleBits = [
@@ -50,6 +75,10 @@ export default function BuildingCard({
     building.buildingClass && building.buildingClass !== "yes" ? building.buildingClass : null,
     address ? address.replace(/^경기도\s*의왕시\s*/, "") : isLoading ? "주소 확인 중…" : null,
   ].filter(Boolean);
+
+  const realEstateQuery = encodeURIComponent(
+    `의왕시 ${rawAptName || (address ? address.replace(/^경기도\s*의왕시\s*/, "") : title)}`.trim(),
+  );
 
   return (
     <MapCard
@@ -109,6 +138,55 @@ export default function BuildingCard({
         </p>
       )}
 
+      {/* 공동주택(아파트) 국토부 실거래가 & 단지 시세 연동 */}
+      {isResidentialCandidate && (
+        <div className="mt-2.5 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface-2)]/75 p-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11.5px] font-extrabold text-[var(--text)]">
+              🏠 공동주택 실거래 · 시세
+            </span>
+            <div className="flex items-center gap-1">
+              <a
+                href="https://rt.molit.go.kr"
+                target="_blank"
+                rel="noreferrer noopener"
+                className="press rounded-full border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 text-[10.5px] font-bold text-[var(--text-muted)] hover:text-[var(--text)]"
+              >
+                국토부 실거래 ↗
+              </a>
+              <a
+                href={`https://new.land.naver.com/search?sk=${realEstateQuery}`}
+                target="_blank"
+                rel="noreferrer noopener"
+                className="press rounded-full border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 text-[10.5px] font-bold text-[var(--brand)]"
+              >
+                단지 시세 ↗
+              </a>
+            </div>
+          </div>
+
+          {trades.length > 0 ? (
+            <ul className="mt-1.5 divide-y divide-[var(--border)]/70 text-[11.5px]">
+              {trades.slice(0, 3).map((t, idx) => (
+                <li
+                  key={`${t.dealDate}:${t.areaM2}:${t.floor}:${idx}`}
+                  className="flex items-center justify-between py-1"
+                >
+                  <span className="tnum text-[var(--text-muted)]">
+                    {t.dealDate} · 전용 {t.areaM2}m² · {t.floor}층
+                  </span>
+                  <span className="tnum font-extrabold text-[var(--brand)]">{t.priceLabel}</span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="mt-1 text-[11px] text-[var(--text-muted)]">
+              국토부 실거래가 공개시스템 및 단지별 매매·전월세 시세를 바로 확인할 수 있습니다.
+            </p>
+          )}
+        </div>
+      )}
+
       {/* 지번 / 도로명 주소 */}
       {(info?.roadAddress || info?.lotAddress) && (
         <div className="mt-2.5 space-y-0.5 text-[length:var(--text-xs)] text-[var(--text-muted)]">
@@ -145,24 +223,12 @@ export default function BuildingCard({
         </div>
       )}
 
-      <div className="mt-3 flex gap-2">
-        <a
-          href={`https://map.kakao.com/link/to/${encodeURIComponent(title)},${building.lat},${building.lng}`}
-          target="_blank"
-          rel="noreferrer noopener"
-          className="brand-fill press inline-flex min-h-[44px] flex-1 items-center justify-center rounded-[var(--radius-full)] border text-[length:var(--text-sm)] font-bold"
-        >
-          카카오맵 길찾기 ↗
-        </a>
-        <a
-          href={`https://map.naver.com/p/search/${encodeURIComponent(address || title)}`}
-          target="_blank"
-          rel="noreferrer noopener"
-          className="press inline-flex min-h-[44px] flex-1 items-center justify-center rounded-[var(--radius-full)] border border-[var(--border)] bg-[var(--surface-2)] text-[length:var(--text-sm)] font-bold hover:border-[var(--brand)]/50"
-        >
-          네이버지도 ↗
-        </a>
-      </div>
+      <DirectionsBar
+        name={title}
+        lat={building.lat}
+        lng={building.lng}
+        address={address || undefined}
+      />
     </MapCard>
   );
 }

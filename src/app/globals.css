@@ -170,6 +170,11 @@ body {
   overscroll-behavior: none;
 }
 
+/* 어르신·저시력 이용자용 큰 글씨 모드 — rem 기반 텍스트 토큰 전체를 12.5% 확대한다 */
+html[data-font-scale="large"] {
+  font-size: 112.5%;
+}
+
 body {
   background: var(--bg);
   color: var(--text);
@@ -487,7 +492,7 @@ a {
 }
 @media (max-width: 639px) {
   .maplibregl-ctrl-bottom-left {
-    bottom: calc(var(--dock-h) + 46px) !important;
+    bottom: calc(var(--dock-h) + 54px) !important;
     left: 78px !important;
   }
   .maplibregl-ctrl-attrib.maplibregl-compact {

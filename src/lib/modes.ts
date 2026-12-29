@@ -28,6 +28,7 @@ export type ModeId =
 
 /** 시트에 띄울 내용 */
 export type CardId =
+  | "settler"
   | "emergency"
   | "industry"
   | "compare"
@@ -97,23 +98,23 @@ export const MODES: ModeDef[] = [
   },
   {
     id: "medical",
-    label: "병원·약국",
+    label: "응급·의료",
     icon: "🏥",
     tint: "#fee9ee",
-    hint: "응급실 병상 · 지금 문 연 병원·약국",
-    categories: ["HP8", "PM9"],
+    hint: "응급실 병상 · 심야·휴일·소아 병원·약국 · AED",
+    categories: ["HP8", "PM9", "AED"],
     layers: { ...NO_LAYERS, places: true },
     cards: ["emergency", "medical"],
   },
   {
     id: "transit",
-    label: "버스·교통",
+    label: "교통·1호선",
     icon: "🚌",
     tint: "#dff1fd",
-    hint: "1호선 의왕역 · 버스 도착 · 사고·정체 · 전기차 충전",
+    hint: "1호선 의왕역 · 버스 도착 · 공영주차 · 전기차 충전",
     categories: ["SW8", "PKG"],
     layers: { places: true, bus: true, incidents: true, traffic: true, cctv: true },
-    cards: ["traffic", "transit", "subway", "ev", "cctv"],
+    cards: ["subway", "transit", "traffic", "ev", "cctv"],
   },
   {
     id: "food",
@@ -127,13 +128,13 @@ export const MODES: ModeDef[] = [
   },
   {
     id: "life",
-    label: "생활소식",
+    label: "생활·전입",
     icon: "📢",
     tint: "#e2f5f1",
-    hint: "시정·행사 공지 · 쓰레기 배출 · 의왕사랑상품권",
+    hint: "전입·무인민원 · 장난감도서관 · 시정공지 · 도서관 · 상품권",
     categories: [],
     layers: NO_LAYERS,
-    cards: ["notices", "waste", "currency"],
+    cards: ["settler", "notices", "libraries", "waste", "currency"],
   },
   {
     id: "waste",
