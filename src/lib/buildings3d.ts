@@ -2,6 +2,7 @@ import type { ExpressionSpecification } from "maplibre-gl";
 import { registeredHeight, type BuildingFloorsPayload } from "./buildingRegister";
 import type { ResolvedMood } from "./map3d";
 import type { ApiEnvelope } from "./types";
+import type { VworldSupplementPayload } from "./vworldBuildings";
 
 /**
  * 의왕시 Overture Maps 3D 건축물 델타 인코딩 페이로드 디코더 및
@@ -267,10 +268,14 @@ export function decodeRing(
   return ring;
 }
 
-/** @param register 건축물대장 층수 — 있으면 추정 층수·높이 대신 쓴다 */
+/**
+ * @param register 건축물대장 층수 — 있으면 추정 층수·높이 대신 쓴다
+ * @param vworld 브이월드 GIS건물통합정보 보강분 — Overture·OSM 에 누락된 신축 건물을 추가한다
+ */
 export function decodeBuildings3D(
   payload: CompactBuildingsPayload,
   register: BuildingFloorsPayload | null = null,
+  vworld: VworldSupplementPayload | null = null,
 ): DecodedBuildings3D {
   // 건물 순번으로 이어져 있어 자료의 판이 다르면 엉뚱한 건물에 붙는다
   const registered =
@@ -280,37 +285,7 @@ export function decodeBuildings3D(
   const buildings: GeoJSON.Feature[] = [];
   const roofs: GeoJSON.Feature[] = [];
 
-  for (let idx = 0; idx < payload.buildings.length; idx++) {
-    const tuple = payload.buildings[idx];
-    const flat = tuple[0];
-    const c = tuple[2];
-    const reg = registered[idx];
-    const f = reg ? reg[0] : tuple[3];
-    const h = reg ? registeredHeight(reg, c, { h: tuple[1], f: tuple[3] }) : tuple[1];
-    const mh = tuple.length >= 5 ? (tuple[4] as number) : 0;
-    const n = tuple.length >= 6 ? (tuple[5] as string) : "";
-
-    if (!flat || flat.length < 6) continue;
-    const ring = decodeRing(payload, flat);
-
-    buildings.push({
-      type: "Feature",
-      id: idx + 1,
-      properties: {
-        h,
-        mh,
-        c,
-        f,
-        n,
-        // 건축물대장에서 온 값 — 지하층수와 사용승인 연도(0 = 기재 없음)
-        ...(reg ? { ug: reg[2], yr: reg[3] } : {}),
-      },
-      geometry: {
-        type: "Polygon",
-        coordinates: [ring],
-      },
-    });
-
+  const appendRoofDetails = (ring: [number, number][], h: number, c: BuildingCatCode, idx: number) => {
     // 22m 이상(약 7층+) 중·고층 아파트/타워/공공건물에 입체 옥상 기계실(코어) 디테일 추가
     if (h >= 22) {
       const coreRing = buildRooftopCoreRing(ring);
@@ -358,6 +333,74 @@ export function decodeBuildings3D(
         });
       }
     }
+  };
+
+  for (let idx = 0; idx < payload.buildings.length; idx++) {
+    const tuple = payload.buildings[idx];
+    const flat = tuple[0];
+    const c = tuple[2];
+    const reg = registered[idx];
+    const f = reg ? reg[0] : tuple[3];
+    const h = reg ? registeredHeight(reg, c, { h: tuple[1], f: tuple[3] }) : tuple[1];
+    const mh = tuple.length >= 5 ? (tuple[4] as number) : 0;
+    const n = tuple.length >= 6 ? (tuple[5] as string) : "";
+
+    if (!flat || flat.length < 6) continue;
+    const ring = decodeRing(payload, flat);
+
+    buildings.push({
+      type: "Feature",
+      id: idx + 1,
+      properties: {
+        h,
+        mh,
+        c,
+        f,
+        n,
+        // 건축물대장에서 온 값 — 지하층수와 사용승인 연도(0 = 기재 없음)
+        ...(reg ? { ug: reg[2], yr: reg[3] } : {}),
+      },
+      geometry: {
+        type: "Polygon",
+        coordinates: [ring],
+      },
+    });
+    appendRoofDetails(ring, h, c, idx);
+  }
+
+  // 브이월드 GIS건물통합정보 보강 건물 병합 (Overture·OSM 누락 신축 단지 등)
+  if (vworld && vworld.buildings.length > 0 && vworld.release === payload.release) {
+    const baseOffset = payload.buildings.length;
+    for (let i = 0; i < vworld.buildings.length; i++) {
+      const tuple = vworld.buildings[i];
+      const flat = tuple[0];
+      if (!flat || flat.length < 6) continue;
+      const ring = decodeRing(vworld, flat);
+      const h = tuple[1];
+      const c = tuple[2];
+      const f = tuple[3];
+      const ug = tuple[4] ?? 0;
+      const yr = tuple[5] ?? 0;
+      const n = tuple.length >= 7 ? (tuple[6] as string) : "";
+
+      buildings.push({
+        type: "Feature",
+        id: baseOffset + i + 1,
+        properties: {
+          h,
+          mh: 0,
+          c,
+          f,
+          n,
+          ...(ug > 0 || yr > 0 ? { ug, yr } : {}),
+        },
+        geometry: {
+          type: "Polygon",
+          coordinates: [ring],
+        },
+      });
+      appendRoofDetails(ring, h, c, baseOffset + i);
+    }
   }
 
   return {
@@ -389,6 +432,17 @@ async function loadRegisteredFloors(): Promise<BuildingFloorsPayload | null> {
   }
 }
 
+/** 브이월드 누락 건물 보강 데이터. 키 미설정·타임아웃 시 빈 결과로 폴백한다 */
+async function loadVworldSupplement(): Promise<VworldSupplementPayload | null> {
+  try {
+    const res = await fetch("/api/vworld-buildings", { signal: AbortSignal.timeout(3_500) });
+    const json = (await res.json()) as ApiEnvelope<VworldSupplementPayload>;
+    return json.ok ? json.data : null;
+  } catch {
+    return null;
+  }
+}
+
 export function loadUiwangBuildings3D(): Promise<DecodedBuildings3D> {
   if (!cachedBuildingsPromise) {
     const buildVer = process.env.NEXT_PUBLIC_APP_VERSION;
@@ -401,8 +455,9 @@ export function loadUiwangBuildings3D(): Promise<DecodedBuildings3D> {
         return res.json() as Promise<CompactBuildingsPayload>;
       }),
       loadRegisteredFloors(),
+      loadVworldSupplement(),
     ])
-      .then(([payload, register]) => decodeBuildings3D(payload, register))
+      .then(([payload, register, vworld]) => decodeBuildings3D(payload, register, vworld))
       .catch((err) => {
         cachedBuildingsPromise = null;
         throw err;

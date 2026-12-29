@@ -383,6 +383,15 @@ export const DATASET_GROUPS: DatasetGroup[] = [
         kind: "live",
       },
       {
+        id: "vworld-buildings",
+        name: "브이월드 GIS건물통합정보·도로명주소 건물 2D 데이터 API",
+        provider: "국토교통부 브이월드",
+        link: "https://www.vworld.kr",
+        refresh: "30일",
+        shows: "Overture·OSM에 누락된 의왕시 신축·미등재 3D 건물 도형·실측 높이·층수 자동 보강",
+        kind: "live",
+      },
+      {
         id: "uiwang-dev-zones",
         name: "의왕시 주요 지역개발 · 공공주택지구 현황",
         provider: "국토교통부 · LH · 의왕시청",
