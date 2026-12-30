@@ -96,7 +96,7 @@ export default function PlacesPanel({
     <div>
       <div className="border-b border-[var(--border)] px-4 py-3.5">
         {/* 모드 안에서 좁히기 — 전체가 기본 */}
-        <div className="mb-2 flex flex-wrap gap-1">
+        <div className="mb-2.5 flex flex-wrap gap-1">
           <button
             type="button"
             aria-pressed={only === null}
@@ -104,23 +104,11 @@ export default function PlacesPanel({
               onOnlyChange(null);
               setLimit(20);
             }}
-            className="press rounded-full px-3 py-1.5 text-[length:var(--text-xs)] font-bold"
-            style={
-              only === null
-                ? {
-                    background: "var(--brand-2)",
-                    color: "var(--ink)",
-                    border: "2px solid var(--ink)",
-                    boxShadow: "var(--shadow-sm)",
-                  }
-                : {
-                    background: "var(--surface)",
-                    color: "var(--text)",
-                    border: "2px solid var(--border)",
-                  }
-            }
+            className={`press rounded-full px-3 py-1 text-[12px] font-bold ${
+              only === null ? "seg-pill-active" : "seg-pill"
+            }`}
           >
-            전체 {places.length}
+            전체 <span className="tnum opacity-85">{places.length}</span>
           </button>
           {categories.map((c) => {
             const def = CATEGORY_MAP[c];
@@ -134,29 +122,17 @@ export default function PlacesPanel({
                   onOnlyChange(on ? null : c);
                   setLimit(20);
                 }}
-                className="press flex items-center gap-1 rounded-full px-3 py-1.5 text-[length:var(--text-xs)] font-bold"
-                style={
-                  on
-                    ? {
-                        background: "var(--brand-2)",
-                        color: "var(--ink)",
-                        border: "2px solid var(--ink)",
-                        boxShadow: "var(--shadow-sm)",
-                      }
-                    : {
-                        background: "var(--surface)",
-                        color: "var(--text)",
-                        border: "2px solid var(--border)",
-                      }
-                }
+                className={`press flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[12px] font-bold ${
+                  on ? "seg-pill-active" : "seg-pill text-[var(--text)]"
+                }`}
               >
                 <span
                   aria-hidden
                   className="h-2 w-2 rounded-full"
-                  style={{ background: def.color }}
+                  style={{ background: on ? "currentColor" : def.color }}
                 />
-                {def.label}
-                <span className="opacity-70">{countByCat[c] ?? 0}</span>
+                <span>{def.label}</span>
+                <span className="tnum opacity-75">{countByCat[c] ?? 0}</span>
               </button>
             );
           })}
@@ -173,23 +149,14 @@ export default function PlacesPanel({
             setLimit(20);
           }}
           placeholder="이름·주소로 찾기"
-          className="mb-2 min-h-[44px] w-full rounded-[var(--radius-full)] border border-transparent bg-[var(--surface-2)] px-4 text-[16px] outline-none transition focus:border-[var(--brand-2)] focus:bg-[var(--surface)] sm:text-[length:var(--text-sm)]"
+          className="mb-2 min-h-[40px] w-full rounded-[var(--radius-full)] border border-[var(--border)] bg-[var(--surface-2)]/80 px-4 text-[15px] outline-none transition focus:border-[var(--brand)] focus:bg-[var(--surface)] sm:text-[13px]"
         />
 
-        {/*
-          여기 반경 슬라이더가 있었다. 조회는 화면 범위(rect)로 하는데
-          radius 는 요청에 들어가지도 않아, 끌어도 결과가 그대로였다.
-          조절했다고 믿게 만드는 눈금이라 없앴다.
-
-          대신 지금 화면에서 다시 찾는 버튼을 둔다. 지도를 조금 옮겼을
-          때는 자동으로 갱신하지 않는데(마커가 계속 바뀌면 눈이 따라가지
-          못한다), 그럴 때 직접 누를 수 있어야 한다.
-        */}
         <button
           type="button"
           onClick={onSearchHere}
           disabled={!!isValidating}
-          className="press min-h-[42px] w-full rounded-[var(--radius-full)] border-2 border-[var(--ink)] text-[length:var(--text-xs)] font-bold shadow-[var(--shadow-sm)] hover:border-[var(--brand)] hover:text-[var(--brand)] disabled:opacity-60"
+          className="seg-pill press min-h-[38px] w-full rounded-[var(--radius-full)] text-[12px] font-bold text-[var(--text)] disabled:opacity-60"
         >
           {isValidating ? "이 화면에서 찾는 중…" : "이 화면에서 다시 찾기"}
         </button>

@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useRef } from "react";
-import Icon, { FILTER_ICON } from "@/components/Icon";
+import { useEffect, useRef, useState } from "react";
+import Icon, { FILTER_ICON, THEME_PRESET_ICON } from "@/components/Icon";
 import {
   DONG_METRIC_META,
   MAP_FILTERS,
@@ -10,15 +10,6 @@ import {
   type MapFilterId,
 } from "@/lib/map3d";
 
-const QUICK_DONGS: { full: string; short: string }[] = [
-  { full: "고천동", short: "고천" },
-  { full: "부곡동", short: "부곡" },
-  { full: "오전동", short: "오전" },
-  { full: "내손1동", short: "내손1" },
-  { full: "내손2동", short: "내손2" },
-  { full: "청계동", short: "청계" },
-];
-
 function isSameFilterSet(a: MapFilterId[], b: MapFilterId[]): boolean {
   if (a.length !== b.length) return false;
   const setA = new Set(a);
@@ -26,12 +17,12 @@ function isSameFilterSet(a: MapFilterId[], b: MapFilterId[]): boolean {
 }
 
 /**
- * 상단 검색창 아래 상황별 테마 프리셋 + 카테고리 컬러 구분 다중 필터 바.
+ * 상단 검색창 아래 단일 슬림 필터 독(Single-Row Slim Filter Dock).
  *
- * - 13개 이상의 활성 필터가 모두 동일한 파란색으로 칠해져 생기던 시각 피로를 없애고,
- *   활성 필터는 선명한 표면 + 카테고리 고유 컬러 테두리·배지로, 비활성 필터는 차분한 반투명으로 구분한다.
- * - 상황별 원클릭 테마(기본 · 출퇴근 · 의료/안전 · 육아/교육 · 주말/여가 · 전입/개발)와
- *   더블클릭 '단독 포커스(이것만 보기)' 및 스크롤 없이 바로 누르는 '해제' 버튼을 제공한다.
+ * - 기존 3~4줄로 쌓이던 테마 프리셋·카테고리 필터·내 동네 캡슐을 단 1줄 레일로 통합해
+ *   상단 지도 시야를 40% 이상 확보한다.
+ * - 원색 무지개 테두리 남발을 제거하고 통일된 공간형 글래스 칩(.glass-chip / .glass-chip-active)과
+ *   아이콘 포인트만으로 절제된 시각 위계를 유지한다.
  */
 export default function QuickLayerBar({
   activeFilters,
@@ -46,9 +37,6 @@ export default function QuickLayerBar({
   onChangeDongMetric,
   savedStopsCount = 0,
   onOpenSavedStops,
-  showHomeDongPrompt = false,
-  onPickHomeDong,
-  onDismissHomeDongPrompt,
 }: {
   activeFilters: MapFilterId[];
   onToggleFilter: (id: MapFilterId) => void;
@@ -62,10 +50,9 @@ export default function QuickLayerBar({
   onChangeDongMetric: (m: Dong3DMetric) => void;
   savedStopsCount?: number;
   onOpenSavedStops?: () => void;
-  showHomeDongPrompt?: boolean;
-  onPickHomeDong?: (dongName: string) => void;
-  onDismissHomeDongPrompt?: () => void;
 }) {
+  const [presetOpen, setPresetOpen] = useState(false);
+  const menuWrapRef = useRef<HTMLDivElement | null>(null);
   const pillRefs = useRef<Partial<Record<MapFilterId, HTMLButtonElement | null>>>({});
   const didInitScroll = useRef(false);
 
@@ -80,52 +67,259 @@ export default function QuickLayerBar({
     }
   }, [activeFilters]);
 
+  useEffect(() => {
+    if (!presetOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (menuWrapRef.current && !menuWrapRef.current.contains(e.target as Node)) {
+        setPresetOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setPresetOpen(false);
+    };
+    window.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [presetOpen]);
+
   const activeSet = new Set(activeFilters);
+  const matchedPreset = MAP_THEME_PRESETS.find((p) => isSameFilterSet(activeFilters, p.filters));
+  const presetTriggerLabel = matchedPreset
+    ? matchedPreset.label
+    : activeFilters.length === 0
+      ? "꺼짐"
+      : `맞춤 ${activeFilters.length}`;
+  const presetIconName = matchedPreset
+    ? (THEME_PRESET_ICON[matchedPreset.id] ?? "layers")
+    : "layers";
 
   return (
-    <div className="pointer-events-none absolute inset-x-0 top-[calc(94px+env(safe-area-inset-top,0px))] z-20 px-2.5 sm:top-[64px] sm:px-3">
-      <div className="flex flex-col gap-1">
-        {/* 1행: 상황별 원클릭 테마 프리셋 + 내 정류소 + 즉시 해제 */}
-        {onApplyPreset && (
+    <div className="pointer-events-none absolute inset-x-0 top-[calc(92px+env(safe-area-inset-top,0px))] z-[35] px-2.5 sm:top-[66px] sm:px-3">
+      <div className="flex flex-col gap-1.5">
+        {/* 단일 슬림 필터 레일: [테마 피커] + [내 정류소] | [카테고리 필터 칩] + [해제] */}
+        <div className="flex items-center gap-1.5">
+          {onApplyPreset && (
+            <div ref={menuWrapRef} className="pointer-events-auto relative shrink-0">
+              <button
+                type="button"
+                aria-haspopup="dialog"
+                aria-expanded={presetOpen}
+                onClick={() => setPresetOpen((v) => !v)}
+                title="상황별 원클릭 지도 테마 선택"
+                className={`press flex h-[32px] items-center gap-1.5 rounded-[var(--radius-full)] px-2.5 text-[12px] font-extrabold transition sm:h-[34px] sm:px-3 ${
+                  presetOpen || (matchedPreset && matchedPreset.id !== "default")
+                    ? "brand-fill border"
+                    : "glass-chip-active text-[var(--text)] hover:border-[var(--brand)]/50"
+                }`}
+              >
+                <Icon
+                  name={presetIconName}
+                  size={13.5}
+                  strokeWidth={2}
+                  className={
+                    presetOpen || (matchedPreset && matchedPreset.id !== "default")
+                      ? ""
+                      : "text-[var(--brand)]"
+                  }
+                />
+                <span>테마 · {presetTriggerLabel}</span>
+                <Icon
+                  name={presetOpen ? "chevronUp" : "chevronDown"}
+                  size={12.5}
+                  strokeWidth={2.2}
+                  className="opacity-75"
+                />
+              </button>
+
+              {presetOpen && (
+                <div
+                  role="dialog"
+                  aria-label="상황별 테마 프리셋"
+                  className="glass-elevated pop-in absolute left-0 top-[calc(100%+6px)] z-40 w-[min(288px,calc(100vw-20px))] overflow-hidden rounded-[var(--radius-lg)] p-2"
+                >
+                  <div className="mb-1 flex items-center justify-between px-2 py-1">
+                    <span className="text-[11px] font-extrabold text-[var(--text-muted)]">
+                      상황별 지도 테마
+                    </span>
+                    {activeFilters.length > 0 && onClearFilters && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onClearFilters();
+                          setPresetOpen(false);
+                        }}
+                        className="press inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-bold text-[var(--text-muted)] hover:bg-[var(--surface-2)] hover:text-[var(--text)]"
+                      >
+                        <Icon name="close" size={11} />
+                        <span>모두 끄기</span>
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="space-y-0.5">
+                    {MAP_THEME_PRESETS.map((preset) => {
+                      const matched = matchedPreset?.id === preset.id;
+                      const icon = THEME_PRESET_ICON[preset.id] ?? "layers";
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          aria-pressed={matched}
+                          onClick={() => {
+                            onApplyPreset(preset.filters);
+                            setPresetOpen(false);
+                          }}
+                          className={`press flex w-full items-start gap-2.5 rounded-[var(--radius)] px-2.5 py-2 text-left transition ${
+                            matched
+                              ? "bg-[var(--brand-soft)]/80 text-[var(--text)]"
+                              : "hover:bg-[var(--surface-2)]/80"
+                          }`}
+                        >
+                          <span
+                            className={`mt-0.5 grid h-7 w-7 shrink-0 place-items-center rounded-lg ${
+                              matched
+                                ? "brand-fill"
+                                : "bg-[var(--surface-2)] text-[var(--brand)]"
+                            }`}
+                          >
+                            <Icon name={icon} size={14} strokeWidth={2} />
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className="flex items-center justify-between gap-2">
+                              <span className="text-[12.5px] font-extrabold text-[var(--text)]">
+                                {preset.label}
+                              </span>
+                              {matched && (
+                                <Icon
+                                  name="check"
+                                  size={13.5}
+                                  strokeWidth={2.4}
+                                  className="shrink-0 text-[var(--brand)]"
+                                />
+                              )}
+                            </span>
+                            <span className="mt-0.5 block line-clamp-1 text-[11px] text-[var(--text-muted)]">
+                              {preset.desc}
+                            </span>
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* 가로 스크롤 개별 카테고리 필터 레일 */}
           <div
             role="group"
-            aria-label="상황별 테마 프리셋"
-            className="scroll-fade-r no-scrollbar pointer-events-auto flex items-center gap-1 overflow-x-auto pb-0.5 pr-6 sm:pr-0"
+            aria-label="지도 정보 필터"
+            className="scroll-fade-r no-scrollbar pointer-events-auto flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto py-0.5 pr-6 sm:pr-0"
           >
             {savedStopsCount > 0 && onOpenSavedStops && (
               <button
                 type="button"
                 onClick={onOpenSavedStops}
                 title="즐겨찾기한 내 버스 정류소 도착정보 보기"
-                className="press flex h-7 shrink-0 items-center gap-1 rounded-[var(--radius-full)] border border-amber-400/60 bg-amber-400/18 px-2.5 text-[11.5px] font-extrabold text-[var(--text)] shadow-xs backdrop-blur-md hover:bg-amber-400/28"
+                className="glass-chip-active press flex h-[32px] shrink-0 items-center gap-1.5 rounded-[var(--radius-full)] px-2.5 text-[12px] font-extrabold text-[var(--text)] sm:h-[34px]"
               >
-                <span aria-hidden className="text-amber-500">★</span>
+                <Icon
+                  name="star"
+                  size={12.5}
+                  filled
+                  className="text-amber-500 dark:text-amber-400"
+                />
                 <span>내 정류소</span>
-                <span className="tnum text-[10.5px] text-amber-700 dark:text-amber-300">
+                <span className="tnum rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-extrabold leading-none text-amber-700 dark:text-amber-300">
                   {savedStopsCount}
                 </span>
               </button>
             )}
 
-            {MAP_THEME_PRESETS.map((preset) => {
-              const matched = isSameFilterSet(activeFilters, preset.filters);
+            <span
+              aria-hidden
+              className="mx-0.5 h-3.5 w-px shrink-0 bg-[var(--border-strong)]/40"
+            />
+
+            {MAP_FILTERS.map((f) => {
+              const active = activeSet.has(f.id);
+              const isSolo = active && activeFilters.length === 1;
+              const cnt = counts?.[f.id];
+              const isLoading = Boolean(loadingMap?.[f.id]);
+              const showCount = active && cnt != null && cnt > 0;
               return (
                 <button
-                  key={preset.id}
+                  key={f.id}
+                  ref={(el) => {
+                    pillRefs.current[f.id] = el;
+                  }}
                   type="button"
-                  aria-pressed={matched}
-                  onClick={() => onApplyPreset(preset.filters)}
-                  title={preset.desc}
-                  className={`press flex h-7 shrink-0 items-center gap-1 rounded-[var(--radius-full)] px-2.5 text-[11.5px] font-extrabold transition ${
-                    matched
-                      ? "brand-fill border"
-                      : "glass text-[var(--text)] hover:border-[var(--brand)]/45 hover:bg-[var(--surface)]"
+                  aria-pressed={active}
+                  onClick={() => onToggleFilter(f.id)}
+                  onDoubleClick={(e) => {
+                    e.preventDefault();
+                    onSoloFilter?.(f.id);
+                  }}
+                  title={
+                    isSolo
+                      ? `${f.label} 단독 표시 중 (더블클릭하면 기본 필터로 복귀)`
+                      : active
+                        ? `${f.label} 끄기 (더블클릭: 이것만 단독 보기)`
+                        : `${f.label} 켜기 (더블클릭: 이것만 단독 보기)`
+                  }
+                  style={
+                    isSolo
+                      ? {
+                          background: f.color,
+                          color: "#ffffff",
+                          borderColor: f.color,
+                        }
+                      : undefined
+                  }
+                  className={`press flex h-[32px] shrink-0 items-center gap-1.5 rounded-[var(--radius-full)] px-2.5 text-[12px] font-bold transition sm:h-[34px] sm:px-3 ${
+                    isSolo
+                      ? "border shadow-md"
+                      : active
+                        ? "glass-chip-active text-[var(--text)]"
+                        : "glass-chip text-[var(--text-muted)] hover:border-[var(--brand)]/35 hover:text-[var(--text)]"
                   }`}
                 >
-                  <span aria-hidden className="text-[12px] leading-none">
-                    {preset.emoji}
+                  <span
+                    aria-hidden
+                    className={`flex shrink-0 items-center transition-opacity ${
+                      active ? "opacity-100" : "opacity-60"
+                    }`}
+                    style={isSolo ? { color: "#ffffff" } : { color: f.color }}
+                  >
+                    <Icon name={FILTER_ICON[f.id]} size={13.5} strokeWidth={1.9} />
                   </span>
-                  <span>{preset.label}</span>
+                  <span>{f.label}</span>
+                  {isSolo && (
+                    <span className="rounded-full bg-white/25 px-1.5 py-0.5 text-[9.5px] font-extrabold leading-none">
+                      단독
+                    </span>
+                  )}
+                  {active && isLoading && !showCount && (
+                    <span
+                      aria-hidden
+                      className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--brand)] opacity-80"
+                    />
+                  )}
+                  {showCount && (
+                    <span
+                      className={`tnum rounded-full px-1.5 py-0.5 text-[10px] font-extrabold leading-none ${
+                        isSolo
+                          ? "bg-white/22 text-white"
+                          : "bg-[var(--surface-2)] text-[var(--text-muted)] dark:bg-white/10 dark:text-slate-300"
+                      }`}
+                    >
+                      {cnt}
+                    </span>
+                  )}
                 </button>
               );
             })}
@@ -135,141 +329,18 @@ export default function QuickLayerBar({
                 type="button"
                 onClick={onClearFilters}
                 title="켜진 지도 필터 모두 끄기"
-                className="glass press flex h-7 shrink-0 items-center gap-1 rounded-[var(--radius-full)] px-2.5 text-[11px] font-bold text-[var(--text-muted)] hover:text-[var(--text)]"
+                className="glass-chip press flex h-[32px] shrink-0 items-center gap-1 rounded-[var(--radius-full)] px-2.5 text-[11.5px] font-bold text-[var(--text-muted)] hover:text-[var(--text)] sm:h-[34px]"
               >
                 <Icon name="close" size={11} />
                 <span>해제</span>
               </button>
             )}
           </div>
-        )}
-
-        {/* 2행: 개별 카테고리 필터 (컬러 포인트 구분 · 더블클릭 단독 보기) */}
-        <div
-          role="group"
-          aria-label="지도 정보 필터"
-          className="scroll-fade-r no-scrollbar pointer-events-auto flex items-center gap-1.5 overflow-x-auto pb-0.5 pr-6 sm:pr-0"
-        >
-          {MAP_FILTERS.map((f) => {
-            const active = activeSet.has(f.id);
-            const isSolo = active && activeFilters.length === 1;
-            const cnt = counts?.[f.id];
-            const isLoading = Boolean(loadingMap?.[f.id]);
-            const showCount = active && cnt != null && cnt > 0;
-            return (
-              <button
-                key={f.id}
-                ref={(el) => {
-                  pillRefs.current[f.id] = el;
-                }}
-                type="button"
-                aria-pressed={active}
-                onClick={() => onToggleFilter(f.id)}
-                onDoubleClick={(e) => {
-                  e.preventDefault();
-                  onSoloFilter?.(f.id);
-                }}
-                title={
-                  isSolo
-                    ? `${f.label} 단독 표시 중 (더블클릭하면 기본 필터로 복귀)`
-                    : active
-                      ? `${f.label} 끄기 (더블클릭: 이것만 단독 보기)`
-                      : `${f.label} 켜기 (더블클릭: 이것만 단독 보기)`
-                }
-                style={
-                  isSolo
-                    ? {
-                        background: f.color,
-                        color: "#ffffff",
-                        borderColor: f.color,
-                      }
-                    : active
-                      ? {
-                          borderColor: f.color,
-                        }
-                      : undefined
-                }
-                className={`press flex h-[30px] shrink-0 items-center gap-1.5 rounded-[var(--radius-full)] px-2.5 text-[12px] font-bold transition sm:h-8 sm:px-3 ${
-                  isSolo
-                    ? "border shadow-md"
-                    : active
-                      ? "border-[1.5px] bg-[var(--surface)]/95 text-[var(--text)] shadow-sm backdrop-blur-md"
-                      : "border border-[var(--border)]/80 bg-[var(--glass)]/72 text-[var(--text-muted)] backdrop-blur-md hover:border-[var(--brand)]/40 hover:bg-[var(--surface)] hover:text-[var(--text)]"
-                }`}
-              >
-                <span
-                  aria-hidden
-                  className="flex shrink-0 items-center"
-                  style={isSolo ? { color: "#ffffff" } : { color: f.color }}
-                >
-                  <Icon name={FILTER_ICON[f.id]} size={13.5} strokeWidth={2} />
-                </span>
-                <span>{f.label}</span>
-                {isSolo && (
-                  <span className="rounded-full bg-white/25 px-1.5 py-0.5 text-[9.5px] font-extrabold leading-none">
-                    단독
-                  </span>
-                )}
-                {active && isLoading && !showCount && (
-                  <span
-                    aria-hidden
-                    className="h-1.5 w-1.5 animate-pulse rounded-full bg-current opacity-80"
-                  />
-                )}
-                {showCount && (
-                  <span
-                    style={
-                      isSolo
-                        ? undefined
-                        : {
-                            background: `${f.color}1f`,
-                            color: f.color,
-                          }
-                    }
-                    className={`tnum rounded-full px-1.5 py-0.5 text-[10px] font-extrabold leading-none ${
-                      isSolo ? "bg-white/22 text-white" : ""
-                    }`}
-                  >
-                    {cnt}
-                  </span>
-                )}
-              </button>
-            );
-          })}
         </div>
-
-        {/* 3행(선택): 첫 방문자용 1-탭 '내 동네' 설정 바 */}
-        {showHomeDongPrompt && onPickHomeDong && (
-          <div className="no-scrollbar pointer-events-auto flex max-w-full items-center gap-1 self-start overflow-x-auto rounded-[var(--radius-full)] border border-[var(--brand)]/30 bg-[var(--surface)]/92 px-2.5 py-1 shadow-sm backdrop-blur-md">
-            <span className="shrink-0 text-[11px] font-extrabold text-[var(--brand)]">
-              📍 내 동네:
-            </span>
-            {QUICK_DONGS.map((d) => (
-              <button
-                key={d.full}
-                type="button"
-                onClick={() => onPickHomeDong(d.full)}
-                className="press shrink-0 rounded-full bg-[var(--surface-2)] px-2 py-0.5 text-[11px] font-bold text-[var(--text)] hover:bg-[var(--brand-soft)] hover:text-[var(--brand)]"
-              >
-                {d.short}
-              </button>
-            ))}
-            {onDismissHomeDongPrompt && (
-              <button
-                type="button"
-                onClick={onDismissHomeDongPrompt}
-                aria-label="내 동네 설정 닫기"
-                className="ml-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-full text-[var(--text-faint)] hover:bg-[var(--surface-2)] hover:text-[var(--text)]"
-              >
-                <Icon name="close" size={11} />
-              </button>
-            )}
-          </div>
-        )}
 
         {/* 행정동 3D 프리즘을 켠 경우에만 지표 전환 바 노출 */}
         {dong3dOn && (
-          <div className="pointer-events-auto flex items-center gap-1 self-start rounded-[var(--radius-full)] bg-[var(--glass)]/90 px-2 py-1 shadow-sm backdrop-blur-md">
+          <div className="glass-chip-active pointer-events-auto flex items-center gap-1 self-start rounded-[var(--radius-full)] px-2 py-1">
             <span className="px-1.5 text-[10.5px] font-bold text-[var(--text-faint)]">
               동 지표
             </span>

@@ -1,5 +1,6 @@
 "use client";
 
+import Icon from "@/components/Icon";
 import MapCard from "@/components/MapCard";
 import { Empty } from "@/components/ui";
 import { BUS_CROWD, formatDistance } from "@/lib/format";
@@ -63,11 +64,13 @@ export default function StopCard({
             aria-pressed={isSaved}
             aria-label={isSaved ? "자주 타는 정류소 해제" : "자주 타는 정류소 저장"}
             title={isSaved ? "자주 타는 정류소 해제" : "자주 타는 정류소 저장"}
-            className={`press grid h-11 w-11 shrink-0 place-items-center rounded-[var(--radius-full)] text-lg transition ${
-              isSaved ? "bg-[var(--warn-soft)]" : "hover:bg-[var(--surface-2)]"
+            className={`press grid h-9 w-9 shrink-0 place-items-center rounded-[var(--radius-full)] transition ${
+              isSaved
+                ? "bg-amber-500/15 text-amber-500"
+                : "text-[var(--text-muted)] hover:bg-[var(--surface-2)] hover:text-[var(--text)]"
             }`}
           >
-            <span aria-hidden>{isSaved ? "⭐" : "☆"}</span>
+            <Icon name="star" size={16} filled={isSaved} />
           </button>
         ) : undefined
       }
@@ -183,13 +186,13 @@ export default function StopCard({
                     aria-label={`${a.routeName}번 도착 알림 ${alertOn ? "해제" : "설정"}`}
                     title={alertOn ? "도착 알림 해제" : "3분 전 도착 알림 설정"}
                     onClick={() => onToggleAlert(stop, a.routeId, a.routeName, a.predictSec!)}
-                    className={`grid h-10 w-10 shrink-0 place-items-center rounded-[var(--radius)] border text-[length:var(--text-sm)] transition ${
+                    className={`press grid h-9 w-9 shrink-0 place-items-center rounded-[var(--radius)] border transition ${
                       alertOn
                         ? "brand-fill"
-                        : "border-transparent text-[var(--text-muted)] hover:bg-[var(--surface-2)]"
+                        : "border-transparent text-[var(--text-muted)] hover:bg-[var(--surface-2)] hover:text-[var(--text)]"
                     }`}
                   >
-                    <span aria-hidden>{alertOn ? "🔔" : "🔕"}</span>
+                    <Icon name={alertOn ? "bell" : "bellOff"} size={15} strokeWidth={2} />
                   </button>
                 )}
               </li>

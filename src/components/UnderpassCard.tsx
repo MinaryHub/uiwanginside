@@ -1,5 +1,6 @@
 "use client";
 
+import Icon from "@/components/Icon";
 import MapCard from "@/components/MapCard";
 import type { Cctv } from "@/lib/cctvTypes";
 import {
@@ -122,8 +123,9 @@ export default function UnderpassCard({
 
       {/* 우천 시 저지대 침수 주의 배너 */}
       {showFloodAlert && (
-        <div className="mt-2.5 rounded-[var(--radius)] border border-amber-400/45 bg-amber-500/10 px-3 py-2 text-[11.5px] font-bold leading-snug text-amber-800 dark:text-amber-200">
-          🌧 {flood.detail}
+        <div className="mt-2.5 flex items-start gap-1.5 rounded-[var(--radius)] border border-amber-400/45 bg-amber-500/10 px-3 py-2 text-[11.5px] font-bold leading-snug text-amber-800 dark:text-amber-200">
+          <Icon name="cloudRain" size={14} strokeWidth={2} className="mt-0.5 shrink-0" />
+          <span>{flood.detail}</span>
         </div>
       )}
 

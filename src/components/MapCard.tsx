@@ -7,10 +7,11 @@ import type { SharePayload } from "@/lib/share";
 import type { ReactNode } from "react";
 
 /**
- * 지도에서 무언가를 고르면 뜨는 카드의 껍데기.
+ * 지도에서 선택한 마커·건물·정류소의 전경 인스펙터 카드 (.glass-elevated).
  *
- * 마커 옆 말풍선이 아니라 하단 고정이다. 말풍선은 화면 끝 마커에서 잘리고
- * 모바일에서 특히 좁다. 무엇을 누르든 같은 자리에 같은 크기로 나온다.
+ * - 데스크톱에서 좌측 패널이 열려 있으면 남은 지도 영역 중앙(.inspector-card)으로 자동 오프셋되어
+ *   사이드바나 포커스된 피사체를 가리지 않는다.
+ * - 주소 복사·위치 공유 액션을 헤더 아이콘으로 올려 카드 세로 높이를 경량화했다.
  */
 export default function MapCard({
   title,
@@ -24,13 +25,9 @@ export default function MapCard({
 }: {
   title: string;
   subtitle?: ReactNode;
-  /** 좌측 색 띠 — 종류를 색으로만 구분하지 않도록 제목과 함께 쓴다 */
   accent?: string;
-  /** 1-탭 주소 복사 대상 */
   copyAddress?: string;
-  /** 1-탭 위치 공유 대상 */
   share?: SharePayload;
-  /** 닫기 버튼 왼쪽에 놓을 보조 버튼 (예: 정류소 즐겨찾기) */
   headerExtra?: ReactNode;
   onClose: () => void;
   children?: ReactNode;
@@ -44,44 +41,52 @@ export default function MapCard({
           ? { transform: `translateY(${swipe.dragY}px)`, transition: "none" }
           : undefined
       }
-      className="glass pop-in absolute inset-x-3 bottom-[calc(var(--dock-h)+8px)] z-30 mx-auto max-w-[440px] overflow-hidden rounded-[var(--radius-xl)] transition-transform duration-150"
+      className="glass-elevated inspector-card pop-in absolute inset-x-3 bottom-[calc(var(--dock-h)+10px)] z-30 mx-auto max-w-[432px] overflow-hidden rounded-[var(--radius-xl)] transition-[transform,left,right] duration-150"
     >
-      {/* 모바일 스와이프 닫기 손잡이 */}
       <div
         {...swipe.handlers}
         className="flex touch-none justify-center pt-2 pb-1 sm:hidden"
         aria-hidden
       >
-        <span className="h-1 w-10 rounded-full bg-[var(--border-strong)] opacity-35" />
+        <span className="h-1 w-9 rounded-full bg-[var(--border-strong)] opacity-35" />
       </div>
-      {/* 종류 색은 제목 앞 작은 점 하나로만 */}
-      <div className="thin-scroll max-h-[54dvh] overflow-y-auto overscroll-contain px-4 pb-4 pt-1 sm:p-5">
+
+      <div className="thin-scroll max-h-[54dvh] overflow-y-auto overscroll-contain px-4 pb-4 pt-1 sm:p-4">
         <div {...swipe.handlers} className="flex touch-none items-start gap-1.5 sm:touch-auto">
           <div className="min-w-0 flex-1">
-            <h3 className="flex items-center gap-2 truncate text-[length:var(--text-lg)] font-bold">
+            <h3 className="flex items-center gap-2 truncate text-[17px] font-extrabold tracking-tight">
               {accent && (
-                <span aria-hidden className="h-2 w-2 shrink-0 rounded-full" style={{ background: accent }} />
+                <span
+                  aria-hidden
+                  className="h-2 w-2 shrink-0 rounded-full"
+                  style={{ background: accent }}
+                />
               )}
-              {title}
+              <span className="truncate">{title}</span>
             </h3>
             {subtitle && (
-              <div className="mt-0.5 text-[length:var(--text-xs)] text-[var(--text-muted)]">
+              <div className="mt-0.5 text-[12.5px] font-medium text-[var(--text-muted)]">
                 {subtitle}
               </div>
             )}
           </div>
-          {headerExtra}
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="닫기"
-            className="press grid h-11 w-11 shrink-0 place-items-center rounded-[var(--radius-full)] text-[length:var(--text-sm)] text-[var(--text-muted)] hover:bg-[var(--surface-2)] hover:text-[var(--text)]"
-          >
-            <Icon name="close" size={18} />
-          </button>
+
+          <div className="flex shrink-0 items-center gap-0.5">
+            {headerExtra}
+            {(copyAddress || share) && (
+              <CardActions copyAddress={copyAddress} share={share} variant="header" />
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="닫기"
+              className="press grid h-9 w-9 shrink-0 place-items-center rounded-[var(--radius-full)] text-[var(--text-muted)] hover:bg-[var(--surface-2)] hover:text-[var(--text)]"
+            >
+              <Icon name="close" size={17} />
+            </button>
+          </div>
         </div>
         {children}
-        {(copyAddress || share) && <CardActions copyAddress={copyAddress} share={share} />}
       </div>
     </div>
   );

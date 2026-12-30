@@ -40,10 +40,10 @@ const MOOD_OPTIONS: { id: LightingMood; label: string }[] = [
   { id: "twin", label: "트윈" },
 ];
 
-const WEATHER_PREVIEW_OPTIONS: { id: WeatherPreviewMode; label: string }[] = [
+const WEATHER_PREVIEW_OPTIONS: { id: WeatherPreviewMode; label: string; icon?: "snowflake" | "cloudRain" }[] = [
   { id: "live", label: "실시간" },
-  { id: "snow", label: "❄️ 눈·설경" },
-  { id: "rain", label: "🌧️ 비" },
+  { id: "snow", label: "눈·설경", icon: "snowflake" },
+  { id: "rain", label: "비", icon: "cloudRain" },
 ];
 
 const EXTRA_LAYER_IDS: PublicLayerId[] = ["buildings", "terrain", "weatherFx", "dong3d", "factories"];
@@ -95,7 +95,7 @@ export default function LayerControl3D({
   return (
     <section
       aria-label="지도 설정"
-      className="glass pop-in absolute right-2.5 top-[calc(58px+env(safe-area-inset-top,0px))] z-40 w-[min(312px,calc(100vw-20px))] overflow-hidden rounded-[var(--radius-xl)] sm:right-3 sm:top-[64px]"
+      className="glass-elevated pop-in absolute right-2.5 top-[calc(58px+env(safe-area-inset-top,0px))] z-[45] w-[min(312px,calc(100vw-20px))] overflow-hidden rounded-[var(--radius-xl)] sm:right-3 sm:top-[64px]"
     >
       <div className="flex items-center justify-between border-b border-[var(--border)] px-3.5 py-2.5">
         <h2 className="text-[13.5px] font-extrabold text-[var(--text)]">지도 · 화면 설정</h2>
@@ -259,13 +259,14 @@ export default function LayerControl3D({
                         type="button"
                         aria-pressed={active}
                         onClick={() => onChangeWeatherPreview(opt.id)}
-                        className={`press rounded-lg py-1.5 text-[11.5px] font-bold transition ${
+                        className={`press inline-flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11.5px] font-bold transition ${
                           active
                             ? "bg-[var(--surface)] text-[var(--text)] shadow-sm"
                             : "text-[var(--text-muted)] hover:text-[var(--text)]"
                         }`}
                       >
-                        {opt.label}
+                        {opt.icon && <Icon name={opt.icon} size={12.5} strokeWidth={2} />}
+                        <span>{opt.label}</span>
                       </button>
                     );
                   })}
@@ -315,7 +316,10 @@ export default function LayerControl3D({
               <Icon name="info" size={14} className="text-[var(--brand)]" />
               <span>3D 지도 조작 · 꿀팁 안내</span>
             </span>
-            <span className="text-[11px] text-[var(--text-muted)]">{tipsOpen ? "접기 ▲" : "보기 ▼"}</span>
+            <span className="inline-flex items-center gap-0.5 text-[11px] text-[var(--text-muted)]">
+              <span>{tipsOpen ? "접기" : "보기"}</span>
+              <Icon name={tipsOpen ? "chevronUp" : "chevronDown"} size={12.5} strokeWidth={2.2} />
+            </span>
           </button>
           {tipsOpen && (
             <ul className="mt-2 space-y-1.5 rounded-[var(--radius)] bg-[var(--surface-2)]/50 px-3 py-2.5 text-[11.5px] leading-relaxed text-[var(--text-muted)]">

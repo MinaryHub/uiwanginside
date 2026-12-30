@@ -951,7 +951,15 @@ function formatSubwayBadgeEtaText(
       const min = Math.max(1, Math.round(rem / 60));
       return isCompact ? `${min}분` : `${min}분(${clock})`;
     }
-    if (item?.arvlMsg) return item.arvlMsg.slice(0, 6);
+    if (item?.arvlMsg) {
+      const m = item.arvlMsg.replace(/\[|\]/g, "").trim();
+      const stationGap = m.match(/^(\d+)번째\s*전역/);
+      if (stationGap) return `${stationGap[1]}전역`;
+      if (/진입/.test(m)) return "진입";
+      if (/도착/.test(m)) return "도착";
+      if (/출발/.test(m)) return "출발";
+      return m.split(/[\s(]/)[0] ?? "";
+    }
     return "";
   };
 
@@ -5627,28 +5635,55 @@ export default function Map3D(props: Map3DProps) {
         .addTo(map);
     }
 
-    // 3-11) 응급실 실시간 가용 병상 배지 마커 (소수 3~5곳이라 DOM 배지로 시인성 극대화)
+    // 3-11) 응급실 실시간 가용 병상 배지 마커 (기관 약칭 정규화 + 프로스티드 글래스 배지)
     for (const m of emergencyMarkersRef.current) m.remove();
     emergencyMarkersRef.current = [];
     if (p.activeLayers.medical) {
       for (const room of p.emergencyRooms) {
         const el = document.createElement("div");
+        let shortName = room.name
+          .replace(/\(.*?\)/g, "")
+          .replace(/^(의료법인|학교법인|사회복지법인|재단법인)\s*/g, "")
+          .replace(/^[가-힣]{2,6}(의료|학원|복지|장학)재단\s*/g, "")
+          .replace(/^경기도의료원\s*/, "경기의료원")
+          .replace(/^근로복지공단\s*/, "근로복지")
+          .replace(/대학교/g, "대")
+          .replace(/부속|부설/g, "")
+          .trim();
+        if (shortName.length >= 7 && shortName.endsWith("병원")) {
+          shortName = shortName.slice(0, -2);
+        }
+        if (shortName.length > 8) shortName = shortName.slice(0, 8);
+
         const bedsText =
-          room.beds == null ? "응급" : room.beds <= 0 ? "포화" : `${room.beds}병상`;
-        const bg =
-          room.beds == null ? "#64748b" : room.beds <= 0 ? "#dc2626" : room.beds <= 2 ? "#d97706" : "#15803d";
+          room.beds == null ? "응급" : room.beds <= 0 ? "포화" : `${room.beds}`;
+        const statusColor =
+          room.beds == null
+            ? "#94a3b8"
+            : room.beds <= 0
+              ? "#fb7185"
+              : room.beds <= 2
+                ? "#fbbf24"
+                : "#34d399";
         el.style.cssText = `
-          display:flex;align-items:center;gap:4px;
+          display:flex;align-items:center;gap:5px;
           padding:3px 8px 3px 6px;border-radius:999px;
-          background:${bg};color:#fff;border:1px solid rgba(255,255,255,0.45);cursor:pointer;
-          box-shadow:0 2px 8px rgba(15,23,42,0.26);font-size:11px;font-weight:700;white-space:nowrap;
+          background:rgba(15,23,42,0.84);color:#f8fafc;
+          border:1px solid rgba(255,255,255,0.22);cursor:pointer;
+          backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);
+          box-shadow:0 3px 10px rgba(2,6,23,0.34);
+          font-size:11px;font-weight:700;white-space:nowrap;
+          font-variant-numeric:tabular-nums;
           font-family:Pretendard,-apple-system,"Apple SD Gothic Neo",sans-serif;`;
-        const ico = document.createElement("span");
-        ico.style.cssText = "display:inline-flex;align-items:center";
-        ico.innerHTML = MARKER_SVG.cross;
-        const txt = document.createElement("span");
-        txt.textContent = `${room.name.slice(0, 8)} · ${bedsText}`;
-        el.append(ico, txt);
+        const dot = document.createElement("span");
+        dot.style.cssText = `width:7px;height:7px;border-radius:999px;background:${statusColor};flex-shrink:0;box-shadow:0 0 6px ${statusColor}99`;
+        const nameSpan = document.createElement("span");
+        nameSpan.textContent = shortName;
+        const countSpan = document.createElement("span");
+        countSpan.style.cssText = `color:${statusColor};font-weight:800`;
+        countSpan.textContent =
+          room.beds != null && room.beds > 0 ? `${bedsText}병상` : bedsText;
+        el.append(dot, nameSpan, countSpan);
         el.addEventListener("click", (ev) => {
           ev.stopPropagation();
           latestRef.current.onSelectEmergency?.(room);
@@ -6826,7 +6861,7 @@ export default function Map3D(props: Map3DProps) {
         <div
           role="status"
           aria-live="polite"
-          className="pointer-events-none absolute inset-x-0 top-[calc(140px+env(safe-area-inset-top,0px))] z-20 flex justify-center px-3 sm:top-[106px]"
+          className="pointer-events-none absolute inset-x-0 top-[calc(134px+env(safe-area-inset-top,0px))] z-20 flex justify-center px-3 sm:top-[108px]"
         >
           <div className="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 rounded-full border border-cyan-400/35 bg-slate-950/82 px-3.5 py-1.5 text-[11px] font-bold text-cyan-50 shadow-lg backdrop-blur-md">
             <span className="inline-flex items-center gap-1.5 font-extrabold text-cyan-300">
@@ -6854,7 +6889,7 @@ export default function Map3D(props: Map3DProps) {
             </span>
             {xrayFlood && xrayFlood.level !== "normal" && (
               <span className="rounded-full bg-amber-500/25 px-2 py-0.5 text-[10.5px] font-extrabold text-amber-300">
-                🌧 {xrayFlood.label}
+                {xrayFlood.label}
               </span>
             )}
           </div>
@@ -6863,7 +6898,7 @@ export default function Map3D(props: Map3DProps) {
       {hoverTip && (
         <div
           aria-hidden
-          className="glass pointer-events-none absolute z-30 hidden max-w-[260px] -translate-x-1/2 -translate-y-full rounded-[var(--radius)] px-2.5 py-1.5 sm:block"
+          className="glass-elevated pointer-events-none absolute z-30 hidden max-w-[260px] -translate-x-1/2 -translate-y-full rounded-[var(--radius)] px-2.5 py-1.5 sm:block"
           style={{
             left: Math.max(120, hoverTip.x),
             top: Math.max(76, hoverTip.y - 14),
