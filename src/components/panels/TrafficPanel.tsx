@@ -158,7 +158,7 @@ export default function TrafficPanel({
                     key={c.name}
                     type="button"
                     onClick={() => onFocusCorridor(c.lat, c.lng, c.spanM)}
-                    className="press rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface-2)] px-2.5 py-2 text-left text-[length:var(--text-xs)] font-bold text-[var(--text)] transition hover:border-[var(--ink)]"
+                    className="seg-pill press rounded-[var(--radius)] px-2.5 py-2 text-left text-[12.5px] font-bold text-[var(--text)]"
                   >
                     {c.name}
                   </button>

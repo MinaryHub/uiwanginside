@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import Icon, { type IconName } from "@/components/Icon";
 import { Section } from "@/components/ui";
 import { dongFor } from "@/lib/geo";
 import { DONG_POPULATION } from "@/lib/population";
@@ -23,22 +24,21 @@ type MetricKey = "parks" | "parking" | "toilets" | "cctv" | "medical" | "factori
 interface MetricDef {
   key: MetricKey;
   label: string;
-  emoji: string;
+  icon: IconName;
   unit: string;
   color: string;
 }
 
 const METRICS: MetricDef[] = [
-  { key: "parks", label: "공원", emoji: "🌳", unit: "곳", color: "#2b8a3e" },
-  { key: "parking", label: "주차장", emoji: "🅿️", unit: "곳", color: "#364fc7" },
-  { key: "toilets", label: "화장실", emoji: "🚻", unit: "곳", color: "#0b7285" },
-  { key: "cctv", label: "방범CCTV", emoji: "🎥", unit: "곳", color: "#7048e8" },
-  { key: "medical", label: "병·약국", emoji: "🏥", unit: "곳", color: "#d92626" },
-  { key: "factories", label: "공장", emoji: "🏭", unit: "곳", color: "#c84600" },
-  { key: "ev", label: "충전소", emoji: "⚡", unit: "곳", color: "#1864ab" },
+  { key: "parks", label: "공원", icon: "tree", unit: "곳", color: "#10b981" },
+  { key: "parking", label: "주차장", icon: "parking", unit: "곳", color: "#0284c7" },
+  { key: "toilets", label: "화장실", icon: "locate", unit: "곳", color: "#0d9488" },
+  { key: "cctv", label: "방범CCTV", icon: "cctv", unit: "곳", color: "#6366f1" },
+  { key: "medical", label: "병·약국", icon: "medical", unit: "곳", color: "#e11d48" },
+  { key: "factories", label: "공장", icon: "factory", unit: "곳", color: "#d97706" },
+  { key: "ev", label: "충전소", icon: "zap", unit: "곳", color: "#0ea5e9" },
 ];
 
-/** 정적 공공시설을 행정동 경계 폴리곤으로 1회 집계한다 */
 function countStaticByDong() {
   const parks: Record<string, number> = {};
   const parking: Record<string, number> = {};
@@ -151,12 +151,9 @@ export default function DongComparePanel({
           type="button"
           aria-pressed={perCapita}
           onClick={() => setPerCapita((v) => !v)}
-          className={`min-h-[32px] rounded-full border-2 px-2.5 text-[length:var(--text-2xs)] font-bold transition ${
-            perCapita
-              ? "border-[var(--ink)] shadow-[var(--shadow-sm)]"
-              : "border-[var(--border)] text-[var(--text-muted)] hover:bg-[var(--surface-2)]"
+          className={`press h-7 rounded-full px-2.5 text-[11.5px] font-bold ${
+            perCapita ? "seg-pill-active" : "seg-pill"
           }`}
-          style={perCapita ? { background: "var(--brand-2)", color: "var(--ink)" } : undefined}
         >
           {perCapita ? "1만명당 보기" : "전체 개수"}
         </button>
@@ -171,21 +168,18 @@ export default function DongComparePanel({
               type="button"
               aria-pressed={on}
               onClick={() => setMetric(m.key)}
-              className={`min-h-[34px] rounded-full border-2 px-2.5 text-[length:var(--text-2xs)] font-bold transition ${
-                on
-                  ? "border-[var(--ink)] shadow-[var(--shadow-sm)]"
-                  : "border-transparent bg-[var(--surface-2)] text-[var(--text-muted)] hover:brightness-95"
+              className={`press inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-[11.5px] font-bold ${
+                on ? "seg-pill-active" : "seg-pill"
               }`}
-              style={on ? { background: "var(--brand-2)", color: "var(--ink)" } : undefined}
             >
-              <span aria-hidden>{m.emoji} </span>
-              {m.label}
+              <Icon name={m.icon} size={12} strokeWidth={2} />
+              <span>{m.label}</span>
             </button>
           );
         })}
       </div>
 
-      <p className="mb-2 text-[length:var(--text-xs)] text-[var(--text-muted)]">
+      <p className="mb-2 text-[12.5px] text-[var(--text-muted)]">
         의왕시 전체 {activeMetric.label}{" "}
         <b className="tnum text-[var(--text)]">
           {totalRaw.toLocaleString("ko-KR")}
@@ -194,7 +188,7 @@ export default function DongComparePanel({
         {perCapita && " · 인구 1만 명당 밀도 비교"}
       </p>
 
-      <ul className="space-y-1.5">
+      <ul className="space-y-1">
         {rows.map((r) => {
           const on = activeDong === r.name;
           return (
@@ -203,25 +197,21 @@ export default function DongComparePanel({
                 type="button"
                 aria-pressed={on}
                 onClick={() => onSelectDong({ name: r.name })}
-                className={`flex min-h-[40px] w-full items-center gap-2 rounded-[var(--radius)] border-2 px-2 py-1.5 text-left transition ${
-                  on
-                    ? "border-[var(--info)] bg-[var(--surface-2)]"
-                    : "border-transparent hover:bg-[var(--surface-2)]"
+                className={`flex min-h-[38px] w-full items-center gap-2.5 rounded-[var(--radius)] px-2 py-1.5 text-left transition ${
+                  on ? "bg-[var(--brand-soft)]/70" : "hover:bg-[var(--surface-2)]/70"
                 }`}
               >
-                <span className="w-16 shrink-0 text-[length:var(--text-sm)] font-bold">
-                  {r.name}
-                </span>
-                <span className="relative h-3.5 min-w-0 flex-1 overflow-hidden rounded-full border-2 border-[var(--ink)] bg-[var(--surface-2)]">
+                <span className="w-14 shrink-0 text-[13.5px] font-bold">{r.name}</span>
+                <span className="relative h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-[var(--surface-2)]">
                   <span
                     className="absolute inset-y-0 left-0 rounded-full transition-[width] duration-300"
                     style={{
-                      width: `${Math.max(r.value > 0 ? 6 : 0, (r.value / max) * 100)}%`,
+                      width: `${Math.max(r.value > 0 ? 5 : 0, (r.value / max) * 100)}%`,
                       background: activeMetric.color,
                     }}
                   />
                 </span>
-                <span className="tnum w-16 shrink-0 text-right text-[length:var(--text-xs)] font-extrabold">
+                <span className="tnum w-14 shrink-0 text-right text-[12.5px] font-extrabold">
                   {perCapita
                     ? `${r.rate.toFixed(1)}`
                     : `${r.raw.toLocaleString("ko-KR")}${activeMetric.unit}`}
@@ -232,7 +222,7 @@ export default function DongComparePanel({
         })}
       </ul>
 
-      <p className="mt-2.5 text-[length:var(--text-2xs)] leading-relaxed text-[var(--text-faint)]">
+      <p className="mt-2.5 text-[11.5px] leading-relaxed text-[var(--text-faint)]">
         각 시설 좌표를 행정동 경계에 대조해 집계했습니다. 동을 누르면 지도에서 경계가 표시됩니다.
       </p>
     </Section>

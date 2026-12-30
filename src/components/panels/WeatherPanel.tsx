@@ -2,9 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { Section, Skeleton, LiveDot, Unavailable, hhmm } from "@/components/ui";
-import Icon from "@/components/Icon";
+import Icon, { weatherIconName } from "@/components/Icon";
 import { azimuthToCardinal8Ko, formatKstHm, getUiwangAstronomy } from "@/lib/astronomy";
-import { weatherIcon } from "@/lib/format";
 import { dewPointCelsius, humidityInfoFromPct } from "@/lib/humidity";
 import { computeOutdoorIndices } from "@/lib/outdoorIndex";
 import { beaufortFromMps, windCardinal16Ko, windFlowToDeg } from "@/lib/wind";
@@ -78,18 +77,21 @@ export default function WeatherPanel({
                 return (
                   <li
                     key={a.kind}
-                    className="rounded-[var(--radius)] border-2 border-[var(--ink)] px-3 py-2 shadow-[var(--shadow-sm)]"
+                    className="rounded-[var(--radius)] border px-3 py-2"
                     style={{
                       background: isWarn ? "var(--danger-soft)" : "var(--warn-soft)",
+                      borderColor: isWarn
+                        ? "color-mix(in srgb, var(--danger) 35%, transparent)"
+                        : "color-mix(in srgb, var(--warn) 35%, transparent)",
                       color: isWarn ? "var(--danger)" : "var(--warn)",
                     }}
                   >
-                    <p className="text-[length:var(--text-xs)] font-extrabold">
-                      <span aria-hidden>⚠ </span>
-                      {a.kind} 발효 중
+                    <p className="flex items-center gap-1.5 text-[12.5px] font-extrabold">
+                      <Icon name="alert" size={14} strokeWidth={2.1} className="shrink-0" />
+                      <span>{a.kind} 발효 중</span>
                     </p>
                     {a.since && (
-                      <p className="mt-0.5 text-[length:var(--text-2xs)] font-semibold opacity-85">
+                      <p className="mt-0.5 pl-5 text-[11px] font-semibold opacity-85">
                         {new Date(a.since).toLocaleString("ko-KR", {
                           month: "numeric",
                           day: "numeric",
@@ -110,22 +112,29 @@ export default function WeatherPanel({
           {d.now && (
             <div className="mb-3 space-y-2.5">
               <div className="flex items-center gap-3">
-                <span aria-hidden className="text-4xl leading-none">
-                  {weatherIcon(d.now.sky, d.now.precipitation)}
+                <span
+                  aria-hidden
+                  className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-[var(--brand-soft)]/80 text-[var(--brand)]"
+                >
+                  <Icon
+                    name={weatherIconName(d.now.sky, d.now.precipitation)}
+                    size={26}
+                    strokeWidth={1.85}
+                  />
                 </span>
                 <div className="flex-1">
                   <div className="flex items-baseline gap-1.5">
-                    <span className="tnum text-3xl font-bold tracking-tight">
+                    <span className="tnum text-[32px] font-extrabold leading-none tracking-tight">
                       {d.now.temp ?? "-"}
                     </span>
-                    <span className="text-lg text-[var(--text-muted)]">°C</span>
-                    <span className="ml-1 text-[length:var(--text-xs)] text-[var(--text-muted)]">
+                    <span className="text-lg font-bold text-[var(--text-muted)]">°C</span>
+                    <span className="ml-1 text-[13px] font-semibold text-[var(--text-muted)]">
                       {d.now.precipitation !== "없음" ? d.now.precipitation : d.now.sky}
                     </span>
                   </div>
-                  <div className="mt-0.5 flex flex-wrap gap-3 text-[length:var(--text-xs)] text-[var(--text-muted)]">
-                    <span>습도 {d.now.humidity ?? "-"}%</span>
-                    <span>강수 {d.now.rain1h ?? 0}mm</span>
+                  <div className="mt-1 flex flex-wrap gap-3 text-[12px] text-[var(--text-muted)]">
+                    <span className="tnum">습도 {d.now.humidity ?? "-"}%</span>
+                    <span className="tnum">강수 {d.now.rain1h ?? 0}mm</span>
                   </div>
                 </div>
               </div>
@@ -394,8 +403,12 @@ export default function WeatherPanel({
                   <span className="text-[length:var(--text-2xs)] font-semibold text-[var(--text-muted)]">
                     {hhmm(f.time)}
                   </span>
-                  <span aria-hidden className="text-lg leading-none">
-                    {weatherIcon(f.sky, f.precipitation)}
+                  <span aria-hidden className="inline-flex text-[var(--brand)]">
+                    <Icon
+                      name={weatherIconName(f.sky, f.precipitation)}
+                      size={17}
+                      strokeWidth={1.85}
+                    />
                   </span>
                   <span className="tnum text-[length:var(--text-sm)] font-bold">
                     {f.temp ?? "-"}°

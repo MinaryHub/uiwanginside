@@ -2,6 +2,7 @@
 
 import useSWR from "swr";
 import DirectionsBar from "@/components/DirectionsBar";
+import Icon, { type IconName } from "@/components/Icon";
 import MapCard from "@/components/MapCard";
 import { formatDistance } from "@/lib/format";
 import type { ApiEnvelope, AptTradePayload } from "@/lib/types";
@@ -9,22 +10,20 @@ import type { BuildingInfoPayload, NearbyCivicItem, PickedBuilding } from "@/lib
 
 const fetcher = (url: string) => fetch(url).then((r) => r.json());
 
-const CIVIC_ICON: Record<NearbyCivicItem["kind"], string> = {
-  park: "🌳",
-  parking: "🅿️",
-  toilet: "🚻",
-  factory: "🏭",
+const CIVIC_ICON: Record<NearbyCivicItem["kind"], IconName> = {
+  park: "tree",
+  parking: "parking",
+  toilet: "locate",
+  factory: "factory",
 };
 
 const APT_NAME_RE =
   /아파트|단지|그랑블|자이|푸르지오|래미안|캐슬|위브|편한세상|더샵|포레|힐스|아이파크|퍼스비엘|해링턴|우미린|센트라인|데시앙|주공|빌리지|타운|\d{3,4}동/;
 
 /**
- * 3D 지도에서 건물을 눌렀을 때 뜨는 상세 카드.
+ * 3D 지도에서 건물을 눌렀을 때 뜨는 전경 인스펙터 카드.
  *
- * 벡터 타일의 높이·건축물대장 층수(없으면 추정)·SRTM 해발고도와
- * /api/building 역지오코딩(도로명주소·건물명), 공동주택(아파트) 최근 실거래가 연동,
- * 반경 내 의왕시 공공시설 및 다중 내비게이션(카카오·네이버·티맵)을 함께 보여준다.
+ * 중첩 사각 박스를 덜어낸 에디토리얼 수치 조판과 모노라인 벡터 아이콘을 사용한다.
  */
 export default function BuildingCard({
   building,
@@ -83,7 +82,7 @@ export default function BuildingCard({
   return (
     <MapCard
       title={title}
-      accent="#4f6d9a"
+      accent="var(--brand)"
       subtitle={subtitleBits.join(" · ") || "3D 건물 정보"}
       copyAddress={address || undefined}
       share={{
@@ -96,38 +95,60 @@ export default function BuildingCard({
       }}
       onClose={onClose}
     >
-      {/* 건축물 3D 입체 제원 */}
-      <div className="mt-3 grid grid-cols-3 gap-1.5">
-        <div className="rounded-[var(--radius)] bg-[var(--surface-2)] px-2.5 py-2 text-center">
-          <div className="text-[11px] font-bold text-[var(--text-faint)]">건물 높이</div>
-          <div className="tnum mt-0.5 text-[length:var(--text-base)] font-extrabold">
-            {building.heightM != null && building.heightM > 0
-              ? `약 ${Math.round(building.heightM)}m`
-              : "미상"}
+      {/* 건축물 3D 입체 제원 — 단일 헤어라인 스트립 */}
+      <div className="mt-3 grid grid-cols-3 divide-x divide-[var(--border)] rounded-[var(--radius)] bg-[var(--surface-2)]/70 py-2 text-center">
+        <div className="px-2">
+          <div className="text-[11px] font-semibold text-[var(--text-muted)]">건물 높이</div>
+          <div className="tnum mt-0.5 text-[16px] font-extrabold text-[var(--text)]">
+            {building.heightM != null && building.heightM > 0 ? (
+              <>
+                {Math.round(building.heightM)}
+                <span className="ml-0.5 text-[11px] font-semibold text-[var(--text-muted)]">m</span>
+              </>
+            ) : (
+              <span className="text-[13px] text-[var(--text-faint)]">미상</span>
+            )}
           </div>
         </div>
-        <div className="rounded-[var(--radius)] bg-[var(--surface-2)] px-2.5 py-2 text-center">
-          <div className="text-[11px] font-bold text-[var(--text-faint)]">
-            {building.register ? "층수" : "추정 층수"}
+        <div className="px-2">
+          <div className="text-[11px] font-semibold text-[var(--text-muted)]">
+            {building.register ? "대장 층수" : "추정 층수"}
           </div>
-          <div className="tnum mt-0.5 text-[length:var(--text-base)] font-extrabold">
-            {building.estimatedFloors != null && building.estimatedFloors > 0
-              ? building.register
-                ? `${building.estimatedFloors}층`
-                : `약 ${building.estimatedFloors}층`
-              : "미상"}
+          <div className="tnum mt-0.5 text-[16px] font-extrabold text-[var(--text)]">
+            {building.estimatedFloors != null && building.estimatedFloors > 0 ? (
+              <>
+                {!building.register && (
+                  <span className="mr-0.5 text-[11px] font-semibold text-[var(--text-muted)]">
+                    약
+                  </span>
+                )}
+                {building.estimatedFloors}
+                <span className="ml-0.5 text-[11px] font-semibold text-[var(--text-muted)]">
+                  층
+                </span>
+              </>
+            ) : (
+              <span className="text-[13px] text-[var(--text-faint)]">미상</span>
+            )}
           </div>
         </div>
-        <div className="rounded-[var(--radius)] bg-[var(--surface-2)] px-2.5 py-2 text-center">
-          <div className="text-[11px] font-bold text-[var(--text-faint)]">지반 고도</div>
-          <div className="tnum mt-0.5 text-[length:var(--text-base)] font-extrabold">
-            {building.elevationM != null ? `해발 ${Math.round(building.elevationM)}m` : "미상"}
+        <div className="px-2">
+          <div className="text-[11px] font-semibold text-[var(--text-muted)]">지반 해발</div>
+          <div className="tnum mt-0.5 text-[16px] font-extrabold text-[var(--text)]">
+            {building.elevationM != null ? (
+              <>
+                {Math.round(building.elevationM)}
+                <span className="ml-0.5 text-[11px] font-semibold text-[var(--text-muted)]">m</span>
+              </>
+            ) : (
+              <span className="text-[13px] text-[var(--text-faint)]">미상</span>
+            )}
           </div>
         </div>
       </div>
 
       {building.register && (
-        <p className="mt-2 text-[length:var(--text-xs)] text-[var(--text-muted)]">
+        <p className="mt-2 text-[12px] font-medium text-[var(--text-muted)]">
           {[
             `건축물대장 · 지상 ${building.estimatedFloors}층`,
             building.register.underground > 0 ? `지하 ${building.register.underground}층` : null,
@@ -138,35 +159,38 @@ export default function BuildingCard({
         </p>
       )}
 
-      {/* 공동주택(아파트) 국토부 실거래가 & 단지 시세 연동 */}
+      {/* 공동주택(아파트) 국토부 실거래가 & 단지 시세 연동 (무테두리 에디토리얼 구획) */}
       {isResidentialCandidate && (
-        <div className="mt-2.5 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface-2)]/75 p-2.5">
+        <div className="mt-2.5 border-t border-[var(--border)] pt-2.5">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[11.5px] font-extrabold text-[var(--text)]">
-              🏠 공동주택 실거래 · 시세
+            <span className="inline-flex items-center gap-1.5 text-[12px] font-extrabold text-[var(--text)]">
+              <Icon name="building" size={13.5} className="text-[var(--brand)]" />
+              <span>공동주택 실거래 · 시세</span>
             </span>
             <div className="flex items-center gap-1">
               <a
                 href="https://rt.molit.go.kr"
                 target="_blank"
                 rel="noreferrer noopener"
-                className="press rounded-full border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 text-[10.5px] font-bold text-[var(--text-muted)] hover:text-[var(--text)]"
+                className="seg-pill press inline-flex items-center gap-0.5 rounded-full px-2 py-0.5 text-[10.5px] font-bold"
               >
-                국토부 실거래 ↗
+                <span>국토부</span>
+                <Icon name="externalLink" size={10} />
               </a>
               <a
                 href={`https://new.land.naver.com/search?sk=${realEstateQuery}`}
                 target="_blank"
                 rel="noreferrer noopener"
-                className="press rounded-full border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 text-[10.5px] font-bold text-[var(--brand)]"
+                className="press inline-flex items-center gap-0.5 rounded-full bg-[var(--brand-soft)] px-2 py-0.5 text-[10.5px] font-bold text-[var(--brand)]"
               >
-                단지 시세 ↗
+                <span>단지 시세</span>
+                <Icon name="externalLink" size={10} />
               </a>
             </div>
           </div>
 
           {trades.length > 0 ? (
-            <ul className="mt-1.5 divide-y divide-[var(--border)]/70 text-[11.5px]">
+            <ul className="mt-1.5 divide-y divide-[var(--border)]/70 text-[12px]">
               {trades.slice(0, 3).map((t, idx) => (
                 <li
                   key={`${t.dealDate}:${t.areaM2}:${t.floor}:${idx}`}
@@ -180,7 +204,7 @@ export default function BuildingCard({
               ))}
             </ul>
           ) : (
-            <p className="mt-1 text-[11px] text-[var(--text-muted)]">
+            <p className="mt-1 text-[11.5px] text-[var(--text-muted)]">
               국토부 실거래가 공개시스템 및 단지별 매매·전월세 시세를 바로 확인할 수 있습니다.
             </p>
           )}
@@ -189,7 +213,7 @@ export default function BuildingCard({
 
       {/* 지번 / 도로명 주소 */}
       {(info?.roadAddress || info?.lotAddress) && (
-        <div className="mt-2.5 space-y-0.5 text-[length:var(--text-xs)] text-[var(--text-muted)]">
+        <div className="mt-2.5 space-y-0.5 text-[12px] text-[var(--text-muted)]">
           {info.roadAddress && <p>도로명 · {info.roadAddress}</p>}
           {info.lotAddress && info.lotAddress !== info.roadAddress && (
             <p className="text-[var(--text-faint)]">지번 · {info.lotAddress}</p>
@@ -199,9 +223,9 @@ export default function BuildingCard({
 
       {/* 반경 350m 내 의왕시 공공시설 */}
       {info && info.nearby.length > 0 && (
-        <div className="mt-3">
-          <div className="mb-1.5 text-[length:var(--text-2xs)] font-extrabold text-[var(--text-muted)]">
-            주변 공공시설 (반경 350m)
+        <div className="mt-2.5 border-t border-[var(--border)] pt-2.5">
+          <div className="mb-1.5 text-[11px] font-bold text-[var(--text-faint)]">
+            반경 350m 공공시설
           </div>
           <div className="flex flex-wrap gap-1.5">
             {info.nearby.slice(0, 4).map((n) => (
@@ -209,12 +233,16 @@ export default function BuildingCard({
                 key={`${n.kind}:${n.name}`}
                 type="button"
                 onClick={() => onFocusPoint?.(n.lat, n.lng)}
-                className="press flex items-center gap-1 rounded-[var(--radius-full)] border border-[var(--border)] bg-[var(--surface-2)] px-2.5 py-1 text-left text-[12px] font-semibold text-[var(--text)]"
+                className="seg-pill press inline-flex items-center gap-1.5 rounded-[var(--radius-full)] px-2.5 py-1 text-left text-[11.5px] font-bold text-[var(--text)]"
                 title={n.detail}
               >
-                <span aria-hidden>{CIVIC_ICON[n.kind]}</span>
-                <span className="max-w-[140px] truncate">{n.name}</span>
-                <span className="tnum text-[11px] text-[var(--text-faint)]">
+                <Icon
+                  name={CIVIC_ICON[n.kind]}
+                  size={12.5}
+                  className="shrink-0 text-[var(--brand)]"
+                />
+                <span className="max-w-[136px] truncate">{n.name}</span>
+                <span className="tnum text-[10.5px] text-[var(--text-faint)]">
                   {formatDistance(n.distanceM)}
                 </span>
               </button>
@@ -228,6 +256,7 @@ export default function BuildingCard({
         lat={building.lat}
         lng={building.lng}
         address={address || undefined}
+        compact
       />
     </MapCard>
   );

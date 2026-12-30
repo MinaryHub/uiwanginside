@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import Icon from "@/components/Icon";
 import { Section, Skeleton, Empty, LiveDot, Unavailable } from "@/components/ui";
 import type { ApiEnvelope, LocalCurrencyMerchant, LocalCurrencyPayload } from "@/lib/types";
 
@@ -60,7 +61,7 @@ export default function LocalCurrencyPanel({
         <Unavailable reason={res?.notice} error={error} />
       ) : (
         <>
-          <div className="mb-2 flex items-center justify-between text-[length:var(--text-2xs)] text-[var(--text-muted)]">
+          <div className="mb-2 flex items-center justify-between text-[12px] text-[var(--text-muted)]">
             <span>
               의왕시 등록{" "}
               <b className="tnum text-[var(--text)]">
@@ -82,12 +83,9 @@ export default function LocalCurrencyPanel({
                     setCat(k);
                     setLimit(20);
                   }}
-                  className={`min-h-[34px] rounded-[var(--radius-full)] border-2 px-2.5 text-[length:var(--text-2xs)] font-bold transition ${
-                    on
-                      ? "border-[var(--ink)] shadow-[var(--shadow-sm)]"
-                      : "border-transparent bg-[var(--surface-2)] text-[var(--text-muted)] hover:bg-[var(--surface-3)]"
+                  className={`press h-7 rounded-full px-2.5 text-[11.5px] font-bold ${
+                    on ? "seg-pill-active" : "seg-pill"
                   }`}
-                  style={on ? { background: "var(--brand-2)", color: "var(--ink)" } : undefined}
                 >
                   {label}
                 </button>
@@ -106,36 +104,37 @@ export default function LocalCurrencyPanel({
               setLimit(20);
             }}
             placeholder="가게 이름, 업종, 동 이름으로 찾기"
-            className="mb-2 min-h-[44px] w-full rounded-[var(--radius-full)] border border-transparent bg-[var(--surface-2)] px-3.5 text-[16px] outline-none transition focus:border-[var(--brand-2)] focus:bg-[var(--surface)] sm:text-[length:var(--text-xs)]"
+            className="mb-2 min-h-[40px] w-full rounded-[var(--radius-full)] border border-[var(--border)] bg-[var(--surface-2)]/80 px-3.5 text-[15px] outline-none transition focus:border-[var(--brand)] focus:bg-[var(--surface)] sm:text-[13px]"
           />
 
           {visible.length === 0 ? (
             <Empty>조건에 맞는 의왕사랑상품권 가맹점이 없습니다.</Empty>
           ) : (
             <>
-              <ul className="thin-scroll max-h-[260px] space-y-1 overflow-y-auto overscroll-contain">
+              <ul className="thin-scroll max-h-[260px] divide-y divide-[var(--border)]/70 overflow-y-auto overscroll-contain">
                 {visible.map((m) => (
                   <li key={m.id}>
                     <button
                       type="button"
                       onClick={() => onSelect(m)}
-                      className="flex min-h-[48px] w-full items-start gap-2 rounded-[var(--radius)] bg-[var(--surface-2)] px-2.5 py-2 text-left transition hover:bg-[var(--surface-3)]"
+                      className="flex min-h-[46px] w-full items-start gap-2 rounded-[var(--radius)] px-1.5 py-2 text-left transition hover:bg-[var(--surface-2)]/70"
                     >
-                      <span aria-hidden className="mt-0.5 text-base leading-none">
-                        💳
-                      </span>
+                      <Icon
+                        name="creditCard"
+                        size={14.5}
+                        strokeWidth={2}
+                        className="mt-1 shrink-0 text-[var(--ok)]"
+                      />
                       <span className="min-w-0 flex-1">
                         <span className="flex items-center gap-1.5">
-                          <span className="truncate text-[length:var(--text-sm)] font-bold">
-                            {m.name}
-                          </span>
+                          <span className="truncate text-[13.5px] font-bold">{m.name}</span>
                           {m.dong && (
-                            <span className="shrink-0 rounded bg-[var(--surface)] px-1.5 text-[11px] font-semibold text-[var(--text-muted)]">
+                            <span className="shrink-0 rounded-full bg-[var(--surface-2)] px-1.5 py-0.5 text-[10.5px] font-semibold text-[var(--text-muted)]">
                               {m.dong}
                             </span>
                           )}
                         </span>
-                        <span className="mt-0.5 block truncate text-[length:var(--text-2xs)] text-[var(--text-muted)]">
+                        <span className="mt-0.5 block truncate text-[12px] text-[var(--text-muted)]">
                           {[m.industry, m.address].filter(Boolean).join(" · ")}
                         </span>
                       </span>

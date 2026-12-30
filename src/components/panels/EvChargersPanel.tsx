@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import Icon from "@/components/Icon";
 import { Section, Skeleton, Empty, LiveDot, Unavailable } from "@/components/ui";
 import type { ApiEnvelope, EvChargersPayload, EvStation } from "@/lib/types";
 
@@ -71,7 +72,7 @@ export default function EvChargersPanel({
       ) : (
         <>
           <div className="mb-2 flex flex-wrap items-center gap-1.5">
-            <span className="text-[length:var(--text-xs)] font-bold">
+            <span className="text-[12.5px] font-bold">
               지금 <span className="tnum text-[var(--ok)]">{totals.available}</span>/{totals.total}기 가능
             </span>
             <div className="ml-auto flex gap-1">
@@ -86,12 +87,9 @@ export default function EvChargersPanel({
                       setFilter(k);
                       setLimit(25);
                     }}
-                    className={`min-h-[34px] rounded-[var(--radius)] border-2 px-2 py-0.5 text-[length:var(--text-2xs)] font-bold transition ${
-                      on
-                        ? "border-[var(--ink)] shadow-[var(--shadow-sm)]"
-                        : "border-transparent text-[var(--text-muted)] hover:bg-[var(--surface-2)]"
+                    className={`press h-7 rounded-full px-2.5 text-[11.5px] font-bold ${
+                      on ? "seg-pill-active" : "seg-pill"
                     }`}
-                    style={on ? { background: "var(--brand-2)", color: "var(--ink)" } : undefined}
                   >
                     {label}
                   </button>
@@ -111,14 +109,14 @@ export default function EvChargersPanel({
               setLimit(25);
             }}
             placeholder="충전소 이름·동·운영기관으로 찾기"
-            className="mb-2 min-h-[44px] w-full rounded-[var(--radius-full)] border border-transparent bg-[var(--surface-2)] px-3.5 text-[16px] outline-none transition focus:border-[var(--brand-2)] focus:bg-[var(--surface)] sm:text-[length:var(--text-xs)]"
+            className="mb-2 min-h-[40px] w-full rounded-[var(--radius-full)] border border-[var(--border)] bg-[var(--surface-2)]/80 px-3.5 text-[15px] outline-none transition focus:border-[var(--brand)] focus:bg-[var(--surface)] sm:text-[13px]"
           />
 
           {visible.length === 0 ? (
             <Empty>조건에 맞는 충전소가 없습니다.</Empty>
           ) : (
             <>
-              <ul className="thin-scroll max-h-[280px] space-y-1 overflow-y-auto">
+              <ul className="thin-scroll max-h-[280px] divide-y divide-[var(--border)]/70 overflow-y-auto">
                 {visible.map((s) => {
                   const hasAvail = s.available > 0;
                   return (
@@ -126,15 +124,20 @@ export default function EvChargersPanel({
                       <button
                         type="button"
                         onClick={() => onSelect(s)}
-                        className="w-full rounded-[var(--radius)] bg-[var(--surface-2)] px-2.5 py-2 text-left transition hover:brightness-95"
+                        className="w-full rounded-[var(--radius)] px-1.5 py-2 text-left transition hover:bg-[var(--surface-2)]/70"
                       >
                         <div className="flex items-center gap-1.5">
-                          <span aria-hidden>⚡</span>
-                          <span className="min-w-0 flex-1 truncate text-[length:var(--text-sm)] font-bold">
+                          <Icon
+                            name="zap"
+                            size={14}
+                            strokeWidth={2}
+                            className={hasAvail ? "shrink-0 text-[var(--ok)]" : "shrink-0 text-[var(--text-faint)]"}
+                          />
+                          <span className="min-w-0 flex-1 truncate text-[13.5px] font-bold">
                             {s.name}
                           </span>
                           <span
-                            className="tnum shrink-0 rounded-full px-2 py-0.5 text-[length:var(--text-2xs)] font-extrabold"
+                            className="tnum shrink-0 rounded-full px-2 py-0.5 text-[11px] font-extrabold"
                             style={
                               hasAvail
                                 ? { background: "var(--ok-soft)", color: "var(--ok)" }

@@ -287,6 +287,76 @@ const PATHS: Record<string, ReactNode> = {
   star: (
     <path d="m12 4 2.4 5 5.6.8-4 3.9.9 5.5-4.9-2.6-4.9 2.6.9-5.5-4-3.9 5.6-.8L12 4Z" />
   ),
+  phone: (
+    <path d="M6.6 4.5h2.6l1.2 3.4-1.8 1.5a11.5 11.5 0 0 0 6 6l1.5-1.8 3.4 1.2v2.6a1.8 1.8 0 0 1-2 1.8A15.5 15.5 0 0 1 4.8 6.5a1.8 1.8 0 0 1 1.8-2Z" />
+  ),
+  copy: (
+    <>
+      <rect x="8.5" y="8.5" width="10.5" height="11" rx="2" />
+      <path d="M6 15.5H5.5a1.5 1.5 0 0 1-1.5-1.5V6a1.5 1.5 0 0 1 1.5-1.5h8A1.5 1.5 0 0 1 15 6v.5" />
+    </>
+  ),
+  share: (
+    <>
+      <circle cx="17.5" cy="5.5" r="2.3" />
+      <circle cx="6.5" cy="12" r="2.3" />
+      <circle cx="17.5" cy="18.5" r="2.3" />
+      <path d="m8.6 10.8 6.8-4M8.6 13.2l6.8 4" />
+    </>
+  ),
+  compass: (
+    <>
+      <circle cx="12" cy="12" r="8.2" />
+      <path d="m15.6 8.4-2.1 5.1-5.1 2.1 2.1-5.1 5.1-2.1Z" />
+    </>
+  ),
+  calendar: (
+    <>
+      <rect x="4" y="5.5" width="16" height="14" rx="2.2" />
+      <path d="M8 3.8v3.2M16 3.8v3.2M4 10h16" />
+    </>
+  ),
+  printer: (
+    <>
+      <path d="M7.5 8V4.5h9V8" />
+      <rect x="4" y="8" width="16" height="8" rx="2" />
+      <rect x="7.5" y="13.5" width="9" height="6" rx="1" fill="var(--surface)" />
+    </>
+  ),
+  parking: (
+    <>
+      <rect x="4.5" y="4.5" width="15" height="15" rx="3.5" />
+      <path d="M9.8 16V8h3a2.4 2.4 0 0 1 0 4.8H9.8" />
+    </>
+  ),
+  snowflake: (
+    <>
+      <path d="M12 3.5v17M4.6 7.8l14.8 8.4M19.4 7.8 4.6 16.2" />
+      <path d="m10 5.2 2 1.8 2-1.8M10 18.8l2-1.8 2 1.8" />
+    </>
+  ),
+  bellOff: (
+    <>
+      <path d="M9.2 5.6A4.7 4.7 0 0 1 16.7 10v3.5l1.3 2H6l1.3-2V10c0-.6.1-1.2.3-1.7" />
+      <path d="M10 18.5a2 2 0 0 0 4 0M4.5 4.5l15 15" />
+    </>
+  ),
+  chevronDown: <path d="m6.5 9.5 5.5 5.5 5.5-5.5" />,
+  chevronUp: <path d="m6.5 14.5 5.5-5.5 5.5 5.5" />,
+  chevronRight: <path d="m9.5 6.5 5.5 5.5-5.5 5.5" />,
+  download: (
+    <>
+      <path d="M12 4.5v10M8 11l4 4 4-4" />
+      <path d="M5 18.5h14" />
+    </>
+  ),
+  wind: (
+    <>
+      <path d="M4 9.5h10.5a2.2 2.2 0 1 0-2.2-2.2" />
+      <path d="M4 13.5h13.5a2.3 2.3 0 1 1-2.3 2.3" />
+      <path d="M4 17.2h6.8" />
+    </>
+  ),
 };
 
 export type IconName = keyof typeof PATHS;
@@ -300,6 +370,15 @@ export const MODE_ICON: Record<ModeId, { name: IconName; color: string }> = {
   waste: { name: "recycle", color: "#0d9488" },
   dong: { name: "mapHome", color: "#2563eb" },
   news: { name: "newspaper", color: "#0891b2" },
+};
+
+export const THEME_PRESET_ICON: Record<string, IconName> = {
+  default: "layers",
+  commute: "train",
+  medical: "medical",
+  kids: "baby",
+  leisure: "mountain",
+  settler: "home",
 };
 
 export const FILTER_ICON: Record<MapFilterId, IconName> = {
@@ -374,18 +453,20 @@ export default function Icon({
   size = 18,
   className,
   strokeWidth = 1.75,
+  filled = false,
 }: {
   name: IconName;
   size?: number;
   className?: string;
   strokeWidth?: number;
+  filled?: boolean;
 }) {
   return (
     <svg
       width={size}
       height={size}
       viewBox="0 0 24 24"
-      fill="none"
+      fill={filled ? "currentColor" : "none"}
       stroke="currentColor"
       strokeWidth={strokeWidth}
       strokeLinecap="round"

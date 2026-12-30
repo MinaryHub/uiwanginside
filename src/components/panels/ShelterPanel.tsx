@@ -1,21 +1,21 @@
 "use client";
 
 import { useMemo, useState, useSyncExternalStore } from "react";
+import Icon, { type IconName } from "@/components/Icon";
 import { Section, Skeleton, Empty, LiveDot, Unavailable } from "@/components/ui";
 import type { ApiEnvelope, ShelterItem, ShelterKind, SheltersPayload } from "@/lib/types";
 
 const noopSubscribe = () => () => {};
 
-/** 계절에 맞는 기본 쉼터 종류: 11~3월 한파쉼터, 그 외 무더위쉼터 */
 function defaultSeasonalKind(): ShelterKind {
   const m = new Date(Date.now() + 9 * 3600_000).getUTCMonth() + 1;
   return m >= 11 || m <= 3 ? "cold" : "heat";
 }
 
-const KIND_META: Record<ShelterKind, { label: string; emoji: string }> = {
-  heat: { label: "무더위쉼터", emoji: "🏖️" },
-  cold: { label: "한파쉼터", emoji: "❄️" },
-  quake: { label: "지진대피", emoji: "⛺" },
+const KIND_META: Record<ShelterKind, { label: string; icon: IconName; color: string }> = {
+  heat: { label: "무더위쉼터", icon: "sun", color: "var(--warn)" },
+  cold: { label: "한파쉼터", icon: "snowflake", color: "var(--info)" },
+  quake: { label: "지진대피", icon: "shield", color: "var(--brand)" },
 };
 
 export default function ShelterPanel({
@@ -41,7 +41,6 @@ export default function ShelterPanel({
     return m;
   }, [shelters]);
 
-  // 계절 기본 종류에 데이터가 없으면 있는 종류(또는 전체)로 자연스럽게 전환
   const effectiveKind: ShelterKind | "all" =
     pickedKind ?? (counts[seasonal] > 0 ? seasonal : "all");
 
@@ -69,7 +68,7 @@ export default function ShelterPanel({
         <Empty>등록된 의왕시 쉼터가 없습니다.</Empty>
       ) : (
         <>
-          <div className="mb-2 flex flex-wrap gap-1">
+          <div className="mb-2.5 flex flex-wrap gap-1">
             {(["all", "heat", "cold", "quake"] as const).map((k) => {
               if (k !== "all" && counts[k] === 0) return null;
               const on = effectiveKind === k;
@@ -86,14 +85,12 @@ export default function ShelterPanel({
                     setPickedKind(k);
                     setLimit(20);
                   }}
-                  className={`min-h-[34px] rounded-full border-2 px-2.5 py-0.5 text-[length:var(--text-2xs)] font-bold transition ${
-                    on
-                      ? "border-[var(--ink)] shadow-[var(--shadow-sm)]"
-                      : "border-transparent text-[var(--text-muted)] hover:bg-[var(--surface-2)]"
+                  className={`press inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-[11.5px] font-bold ${
+                    on ? "seg-pill-active" : "seg-pill"
                   }`}
-                  style={on ? { background: "var(--brand-2)", color: "var(--ink)" } : undefined}
                 >
-                  {label}
+                  {k !== "all" && <Icon name={KIND_META[k].icon} size={12} strokeWidth={2} />}
+                  <span className="tnum">{label}</span>
                 </button>
               );
             })}
@@ -103,7 +100,7 @@ export default function ShelterPanel({
             <Empty>선택한 유형의 쉼터가 없습니다.</Empty>
           ) : (
             <>
-              <ul className="thin-scroll max-h-[260px] space-y-1 overflow-y-auto">
+              <ul className="thin-scroll max-h-[260px] divide-y divide-[var(--border)]/70 overflow-y-auto">
                 {visible.map((s) => {
                   const meta = KIND_META[s.kind];
                   return (
@@ -111,20 +108,22 @@ export default function ShelterPanel({
                       <button
                         type="button"
                         onClick={() => onSelect(s)}
-                        className="w-full rounded-[var(--radius)] bg-[var(--surface-2)] px-2.5 py-2 text-left transition hover:brightness-95"
+                        className="w-full rounded-[var(--radius)] px-1.5 py-2 text-left transition hover:bg-[var(--surface-2)]/70"
                       >
                         <div className="flex items-center gap-1.5">
-                          <span aria-hidden>{meta.emoji}</span>
-                          <span className="min-w-0 flex-1 truncate text-[length:var(--text-sm)] font-bold">
+                          <span aria-hidden className="shrink-0" style={{ color: meta.color }}>
+                            <Icon name={meta.icon} size={14} strokeWidth={2} />
+                          </span>
+                          <span className="min-w-0 flex-1 truncate text-[13.5px] font-bold">
                             {s.name}
                           </span>
                           {s.capacity && (
-                            <span className="tnum shrink-0 text-[length:var(--text-2xs)] font-semibold text-[var(--text-muted)]">
+                            <span className="tnum shrink-0 text-[11.5px] font-semibold text-[var(--text-muted)]">
                               {s.capacity}명
                             </span>
                           )}
                         </div>
-                        <p className="mt-0.5 truncate pl-5 text-[length:var(--text-2xs)] text-[var(--text-muted)]">
+                        <p className="mt-0.5 truncate pl-5 text-[12px] text-[var(--text-muted)]">
                           {[s.dong, s.facilityType, s.coolingInfo].filter(Boolean).join(" · ") ||
                             s.address}
                         </p>
@@ -137,7 +136,7 @@ export default function ShelterPanel({
                 <button
                   type="button"
                   onClick={() => setLimit((n) => n + 25)}
-                  className="mt-2 min-h-[40px] w-full rounded-[var(--radius)] border border-[var(--border-strong)] text-[length:var(--text-xs)] font-bold transition hover:border-[var(--brand)] hover:text-[var(--brand)]"
+                  className="seg-pill press mt-2 min-h-[38px] w-full rounded-[var(--radius)] text-[12px] font-bold text-[var(--text)]"
                 >
                   {more}곳 더 보기
                 </button>

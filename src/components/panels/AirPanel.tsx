@@ -1,17 +1,24 @@
 "use client";
 
+import Icon from "@/components/Icon";
 import { Section, Skeleton, LiveDot, Notice, Unavailable } from "@/components/ui";
 import { AIR_STYLE, overallGrade, worse } from "@/lib/air";
 import type { AirPayload, ApiEnvelope, AirGrade, AirStation, AirForecast } from "@/lib/types";
 
-/** 등급 낱말을 그 색 알약으로 */
+const GRADE_TONE: Record<AirGrade, { fg: string; soft: string }> = {
+  좋음: { fg: "var(--info)", soft: "color-mix(in srgb, var(--info) 14%, transparent)" },
+  보통: { fg: "var(--ok)", soft: "color-mix(in srgb, var(--ok) 14%, transparent)" },
+  나쁨: { fg: "var(--warn)", soft: "color-mix(in srgb, var(--warn) 16%, transparent)" },
+  매우나쁨: { fg: "var(--danger)", soft: "color-mix(in srgb, var(--danger) 16%, transparent)" },
+};
+
 function GradeTag({ g }: { g: AirGrade | null }) {
   if (!g) return <span className="text-[var(--text-faint)]">-</span>;
-  const st = AIR_STYLE[g];
+  const tone = GRADE_TONE[g];
   return (
     <span
-      className="inline-block rounded-full border-2 border-[var(--ink)] px-2 py-0.5 text-[length:var(--text-2xs)] font-extrabold text-[#23201c]"
-      style={{ background: st.tint }}
+      className="inline-flex items-center rounded-full px-2.5 py-0.5 text-[11.5px] font-extrabold"
+      style={{ background: tone.soft, color: tone.fg }}
     >
       {g}
     </span>
@@ -28,16 +35,16 @@ function StationRow({ s }: { s: AirStation }) {
   return (
     <li className="py-2.5">
       <div className="flex items-center gap-2">
-        <span className="w-14 shrink-0 font-extrabold">{s.name}</span>
-        <span className="min-w-0 flex-1 text-[length:var(--text-xs)] text-[var(--text-muted)]">
+        <span className="w-14 shrink-0 text-[13.5px] font-extrabold">{s.name}</span>
+        <span className="min-w-0 flex-1 text-[12.5px] text-[var(--text-muted)]">
           미세 <b className="tnum text-[var(--text)]">{s.pm10 ?? "-"}</b> · 초미세{" "}
           <b className="tnum text-[var(--text)]">{s.pm25 ?? "-"}</b>
-          <span className="text-[length:var(--text-2xs)]"> ㎍/㎥</span>
+          <span className="text-[11px]"> ㎍/㎥</span>
         </span>
         <GradeTag g={worse(s.pm10Grade, s.pm25Grade)} />
       </div>
       {extras.length > 0 && (
-        <p className="mt-0.5 pl-16 text-[length:var(--text-2xs)] tabular-nums text-[var(--text-faint)]">
+        <p className="tnum mt-0.5 pl-16 text-[11.5px] text-[var(--text-faint)]">
           {extras.join(" · ")}
         </p>
       )}
@@ -54,7 +61,8 @@ function kstYmd(ms: number): string {
 }
 
 function dayLabel(date: string, updatedAt?: string) {
-  const refMs = updatedAt && Number.isFinite(Date.parse(updatedAt)) ? Date.parse(updatedAt) : Date.now();
+  const refMs =
+    updatedAt && Number.isFinite(Date.parse(updatedAt)) ? Date.parse(updatedAt) : Date.now();
   const today = kstYmd(refMs);
   const tomorrow = kstYmd(refMs + 86_400_000);
   const w = "일월화수목금토"[new Date(`${date}T12:00:00+09:00`).getUTCDay()];
@@ -66,22 +74,26 @@ function dayLabel(date: string, updatedAt?: string) {
 
 function ForecastCard({ f, updatedAt }: { f: AirForecast; updatedAt?: string }) {
   const g = worse(f.pm10, f.pm25);
-  const st = g ? AIR_STYLE[g] : null;
+  const tone = g ? GRADE_TONE[g] : null;
   return (
-    <div
-      className="flex flex-col items-center rounded-[var(--radius)] border-2 border-[var(--ink)] px-2 py-2.5 text-[#23201c] shadow-[var(--shadow-sm)]"
-      style={{ background: st?.tint ?? "var(--surface-2)" }}
-    >
-      <span className="text-[length:var(--text-xs)] font-extrabold">
-        {dayLabel(f.date, updatedAt)}
-      </span>
-      <span aria-hidden className="mt-1 text-[1.8rem] leading-none">
-        {st?.emoji ?? "❔"}
-      </span>
-      <span className="mt-1 text-[length:var(--text-sm)] font-extrabold">{g ?? "예보 없음"}</span>
-      <span className="mt-0.5 text-[length:var(--text-2xs)] font-semibold opacity-75">
-        미세 {f.pm10 ?? "-"} · 초미세 {f.pm25 ?? "-"}
-      </span>
+    <div className="flex flex-col justify-between rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface-2)]/70 px-3 py-2.5">
+      <div className="flex items-center justify-between gap-1.5">
+        <span className="text-[12px] font-bold text-[var(--text-muted)]">
+          {dayLabel(f.date, updatedAt)}
+        </span>
+        <GradeTag g={g} />
+      </div>
+      <p className="mt-1.5 text-[11.5px] font-medium text-[var(--text-muted)]">
+        미세 <strong className="text-[var(--text)]">{f.pm10 ?? "-"}</strong> · 초미세{" "}
+        <strong className="text-[var(--text)]">{f.pm25 ?? "-"}</strong>
+      </p>
+      {tone && (
+        <span
+          aria-hidden
+          className="mt-2 h-1 w-full rounded-full"
+          style={{ background: tone.fg, opacity: 0.65 }}
+        />
+      )}
     </div>
   );
 }
@@ -99,10 +111,11 @@ export default function AirPanel({
   const stations = d?.stations ?? [];
   const grade = overallGrade(stations);
   const st = grade ? AIR_STYLE[grade] : null;
+  const tone = grade ? GRADE_TONE[grade] : null;
   const forecast = d?.forecast ?? [];
 
   return (
-    <Section title="공기" right={<LiveDot live={d?.source === "airkorea" && stations.length > 0} />}>
+    <Section title="대기 · 미세먼지" right={<LiveDot live={d?.source === "airkorea" && stations.length > 0} />}>
       {isLoading && !d ? (
         <Skeleton rows={3} />
       ) : stations.length === 0 ? (
@@ -111,35 +124,42 @@ export default function AirPanel({
         <>
           {res?.notice && <Notice>{res.notice}</Notice>}
 
-          {/* 한눈에 — 얼굴, 등급, 해야 할 일 */}
           <div
-            className="flex items-center gap-3 rounded-[var(--radius-lg)] border-2 border-[var(--ink)] p-3.5 text-[#23201c] shadow-[var(--shadow-md)]"
-            style={{ background: st?.tint ?? "var(--surface-2)" }}
+            className="flex items-center gap-3.5 rounded-[var(--radius-lg)] border border-[var(--border)] p-3.5"
+            style={{ background: tone?.soft ?? "var(--surface-2)" }}
           >
-            <span aria-hidden className="text-[3rem] leading-none">
-              {st?.emoji ?? "❔"}
+            <span
+              aria-hidden
+              className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-[var(--surface)]/90 shadow-xs"
+              style={{ color: tone?.fg ?? "var(--brand)" }}
+            >
+              <Icon name="wind" size={22} strokeWidth={2} />
             </span>
             <div className="min-w-0">
-              <p className="text-[length:var(--text-xs)] font-bold opacity-75">지금 의왕 공기</p>
-              <p className="text-[1.6rem] font-extrabold leading-tight">{grade ?? "알 수 없음"}</p>
-              {st && <p className="text-[length:var(--text-sm)] font-bold">{st.say}</p>}
+              <p className="text-[11.5px] font-bold text-[var(--text-muted)]">지금 의왕 대기질</p>
+              <p
+                className="text-[22px] font-extrabold leading-tight tracking-tight"
+                style={{ color: tone?.fg ?? "var(--text)" }}
+              >
+                {grade ?? "알 수 없음"}
+              </p>
+              {st && <p className="mt-0.5 text-[12.5px] font-semibold text-[var(--text)]">{st.say}</p>}
             </div>
           </div>
 
-          {/* 측정소별 — 가장 나쁜 곳 기준으로 위 등급을 정했으니, 어디가 그런지 보여준다 */}
-          <ul className="mt-3 divide-y-2 divide-dashed divide-[var(--border)]">
+          <ul className="mt-3 divide-y divide-[var(--border)]">
             {stations.map((s) => (
               <StationRow key={s.name} s={s} />
             ))}
           </ul>
-          <p className="text-[length:var(--text-2xs)] text-[var(--text-faint)]">
+          <p className="mt-1 text-[11.5px] text-[var(--text-faint)]">
             에어코리아 측정 · {stations[0]?.measuredAt || "시각 미상"}
           </p>
 
           {forecast.length > 0 && (
             <>
-              <h3 className="mb-2 mt-5 text-[length:var(--text-sm)] font-extrabold">
-                예보 · 경기남부
+              <h3 className="mb-2 mt-4 text-[13px] font-extrabold text-[var(--text)]">
+                경기남부 대기 예보
               </h3>
               <div className={`grid gap-2 ${forecast.length > 1 ? "grid-cols-2" : "grid-cols-1"}`}>
                 {forecast.map((f) => (
@@ -147,9 +167,7 @@ export default function AirPanel({
                 ))}
               </div>
               {d?.forecastAt && (
-                <p className="mt-1.5 text-[length:var(--text-2xs)] text-[var(--text-faint)]">
-                  {d.forecastAt}
-                </p>
+                <p className="mt-1.5 text-[11px] text-[var(--text-faint)]">{d.forecastAt}</p>
               )}
             </>
           )}

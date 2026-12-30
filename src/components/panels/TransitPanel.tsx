@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Icon from "@/components/Icon";
 import { Section, Skeleton, Empty, LiveDot, Notice, Unavailable } from "@/components/ui";
 import { BUS_CROWD, formatDistance } from "@/lib/format";
 import type {
@@ -11,10 +12,6 @@ import type {
   BusPositionsPayload,
 } from "@/lib/types";
 
-/**
- * 남은 시간에 따라 색을 달리해 "지금 뛰어야 하는지" 를 한눈에 보이게 한다.
- * null 은 운행 정보가 없다는 뜻이므로 절대 "곧 도착" 으로 보여선 안 된다.
- */
 function eta(sec: number | null) {
   if (sec == null) return { text: "운행없음", color: "var(--text-muted)" };
   const min = Math.floor(sec / 60);
@@ -48,7 +45,7 @@ function ArrivalRow({
         onClick={onTrack}
         aria-pressed={tracked}
         title="지도에서 이 노선 버스 위치·경로 보기"
-        className="min-h-[44px] min-w-0 flex-1 rounded-[var(--radius)] px-1.5 py-1.5 text-left transition hover:bg-[var(--surface-3)]"
+        className="min-h-[44px] min-w-0 flex-1 rounded-[var(--radius)] px-1.5 py-1.5 text-left transition hover:bg-[var(--surface-3)]/70"
         style={tracked ? { background: "var(--brand-soft)" } : undefined}
       >
         <div className="flex items-center gap-1.5">
@@ -77,7 +74,6 @@ function ArrivalRow({
           </div>
         )}
 
-        {/* 부가 정보는 있을 때만 — 없는 값을 자리만 차지하게 두지 않는다 */}
         {(a.stationsLeft != null || crowd || a.remainSeats != null || a.lowPlate) && (
           <div className="mt-0.5 flex flex-wrap items-center gap-1.5 pl-[54px]">
             {a.stationsLeft != null && a.stationsLeft > 0 && (
@@ -110,14 +106,13 @@ function ArrivalRow({
           aria-label={`${a.routeName}번 도착 알림 ${alertOn ? "해제" : "설정"}`}
           title={alertOn ? "도착 알림 해제" : "3분 전 도착 알림 설정"}
           onClick={onToggleAlert}
-          className={`grid h-9 w-9 shrink-0 place-items-center rounded-[var(--radius)] border-2 text-[length:var(--text-xs)] transition ${
+          className={`press grid h-8 w-8 shrink-0 place-items-center rounded-[var(--radius)] border transition ${
             alertOn
-              ? "border-[var(--ink)] shadow-[var(--shadow-sm)]"
-              : "border-transparent text-[var(--text-muted)] hover:bg-[var(--surface-3)]"
+              ? "brand-fill"
+              : "border-transparent text-[var(--text-muted)] hover:bg-[var(--surface-3)] hover:text-[var(--text)]"
           }`}
-          style={alertOn ? { background: "var(--brand-2)", color: "var(--ink)" } : undefined}
         >
-          <span aria-hidden>{alertOn ? "🔔" : "🔕"}</span>
+          <Icon name={alertOn ? "bell" : "bellOff"} size={14} strokeWidth={2} />
         </button>
       )}
     </li>
@@ -216,10 +211,8 @@ export default function TransitPanel({
                     type="button"
                     onClick={() => setCatTab(t.id)}
                     aria-pressed={active}
-                    className={`rounded-[var(--radius-full)] px-2.5 py-1 text-[11px] font-bold transition ${
-                      active
-                        ? "bg-[var(--ink)] text-[var(--surface)] shadow-sm"
-                        : "bg-[var(--surface-2)] text-[var(--text-muted)] hover:bg-[var(--surface-3)]"
+                    className={`press rounded-[var(--radius-full)] px-2.5 py-1 text-[11px] font-bold ${
+                      active ? "seg-pill-active" : "seg-pill"
                     }`}
                   >
                     {t.label} <span className="tabular-nums opacity-80">{t.count}</span>
@@ -238,19 +231,17 @@ export default function TransitPanel({
                   onClick={() => onTrackRoute(r.routeId, r.routeName)}
                   aria-pressed={active}
                   title={`${r.routeName}번 실시간 위치·노선 경로 보기`}
-                  className={`inline-flex items-center gap-1.5 rounded-[var(--radius-full)] border px-2.5 py-1 text-[11.5px] font-bold transition ${
-                    active
-                      ? "border-[var(--ink)] bg-[var(--brand-2)] text-[var(--ink)] shadow-[var(--shadow-sm)]"
-                      : "border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-2)]"
+                  className={`press inline-flex items-center gap-1.5 rounded-[var(--radius-full)] px-2.5 py-1 text-[11.5px] font-bold ${
+                    active ? "seg-pill-active" : "seg-pill text-[var(--text)]"
                   }`}
                 >
                   <span
                     className="h-2 w-2 shrink-0 rounded-full"
-                    style={{ background: dotColor }}
+                    style={{ background: active ? "currentColor" : dotColor }}
                     aria-hidden
                   />
                   <span>{r.routeName}</span>
-                  <span className="tabular-nums text-[10px] opacity-70">
+                  <span className="tabular-nums text-[10px] opacity-75">
                     {r.positions.length}
                   </span>
                 </button>
@@ -277,20 +268,21 @@ export default function TransitPanel({
       >
         {/* 자주 타는 정류소 즐겨찾기 (로그인 없이 브라우저 저장) */}
         {savedStops.length > 0 && onFocusSavedStop && (
-          <div className="mb-3 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--brand-soft)] p-2">
-            <p className="mb-1.5 text-[length:var(--text-2xs)] font-extrabold text-[var(--brand)]">
-              ⭐ 자주 타는 정류소
+          <div className="mb-3 rounded-[var(--radius)] border border-[var(--brand)]/25 bg-[var(--brand-soft)]/65 p-2.5">
+            <p className="mb-1.5 flex items-center gap-1.5 text-[11.5px] font-extrabold text-[var(--brand)]">
+              <Icon name="star" size={12.5} filled className="text-amber-500" />
+              <span>자주 타는 정류소</span>
             </p>
             <div className="flex flex-wrap gap-1.5">
               {savedStops.map((st) => (
                 <span
                   key={st.stationId}
-                  className="inline-flex items-center overflow-hidden rounded-full border border-[var(--ink)] bg-[var(--surface)] shadow-[var(--shadow-sm)]"
+                  className="inline-flex items-center overflow-hidden rounded-full border border-[var(--border)] bg-[var(--surface)]"
                 >
                   <button
                     type="button"
                     onClick={() => onFocusSavedStop(st)}
-                    className="px-2.5 py-1 text-[length:var(--text-2xs)] font-bold hover:bg-[var(--surface-2)]"
+                    className="px-2.5 py-1 text-[11.5px] font-bold hover:bg-[var(--surface-2)]"
                   >
                     {st.name}
                   </button>
@@ -299,9 +291,9 @@ export default function TransitPanel({
                       type="button"
                       onClick={() => onRemoveSavedStop(st.stationId)}
                       aria-label={`${st.name} 즐겨찾기 삭제`}
-                      className="border-l border-[var(--border)] px-1.5 py-1 text-[11px] text-[var(--text-muted)] hover:bg-[var(--surface-2)]"
+                      className="grid h-6 w-6 place-items-center border-l border-[var(--border)] text-[var(--text-muted)] hover:bg-[var(--surface-2)] hover:text-[var(--text)]"
                     >
-                      ✕
+                      <Icon name="close" size={11} />
                     </button>
                   )}
                 </span>
@@ -323,18 +315,18 @@ export default function TransitPanel({
             const dist = formatDistance(s.distance);
             const isSaved = savedSet.has(s.stationId);
             return (
-              <div key={s.stationId} className="rounded-[var(--radius)] bg-[var(--surface-2)] p-2.5">
+              <div key={s.stationId} className="rounded-[var(--radius)] bg-[var(--surface-2)]/75 p-2.5">
                 <div className="mb-1 flex items-center gap-1">
                   <button
                     type="button"
                     onClick={() => onSelectStop(s)}
-                    className="flex min-h-[36px] min-w-0 flex-1 items-center gap-1.5 text-left"
+                    className="flex min-h-[34px] min-w-0 flex-1 items-center gap-1.5 text-left"
                   >
                     <span className="truncate text-[length:var(--text-sm)] font-bold">{s.name}</span>
                     {s.mobileNo && (
                       <span
                         title="정류소 번호 (표지판에 적힌 숫자)"
-                        className="shrink-0 rounded bg-[var(--surface)] px-1 text-[length:var(--text-2xs)] font-semibold text-[var(--text-muted)]"
+                        className="tnum shrink-0 rounded bg-[var(--surface)] px-1.5 py-0.5 text-[11px] font-semibold text-[var(--text-muted)]"
                       >
                         {s.mobileNo}
                       </span>
@@ -352,9 +344,13 @@ export default function TransitPanel({
                       aria-pressed={isSaved}
                       aria-label={isSaved ? "자주 타는 정류소 해제" : "자주 타는 정류소 저장"}
                       title={isSaved ? "자주 타는 정류소 해제" : "자주 타는 정류소 저장"}
-                      className="grid h-9 w-9 shrink-0 place-items-center rounded-[var(--radius)] text-sm hover:bg-[var(--surface-3)]"
+                      className={`press grid h-8 w-8 shrink-0 place-items-center rounded-[var(--radius)] transition ${
+                        isSaved
+                          ? "bg-amber-500/15 text-amber-500"
+                          : "text-[var(--text-muted)] hover:bg-[var(--surface-3)] hover:text-[var(--text)]"
+                      }`}
                     >
-                      <span aria-hidden>{isSaved ? "⭐" : "☆"}</span>
+                      <Icon name="star" size={14.5} filled={isSaved} />
                     </button>
                   )}
                 </div>

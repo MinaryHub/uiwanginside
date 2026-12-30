@@ -1017,7 +1017,7 @@ export default function UnifiedSearchBar({
 
       {/* 통합 검색 결과 / 빠른 지역 이동 드롭다운 */}
       {open && (
-        <div className="glass pop-in thin-scroll absolute inset-x-0 top-[calc(100%+6px)] z-50 max-h-[min(70dvh,500px)] overflow-y-auto overscroll-contain rounded-[var(--radius-xl)] p-2.5">
+        <div className="glass-elevated pop-in thin-scroll absolute inset-x-0 top-[calc(100%+6px)] z-50 max-h-[min(70dvh,500px)] overflow-y-auto overscroll-contain rounded-[var(--radius-xl)] p-2.5">
           {trimmed ? (
             allHits.length > 0 ? (
               <div className="space-y-1">

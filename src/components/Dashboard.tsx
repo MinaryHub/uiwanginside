@@ -2394,7 +2394,10 @@ function DashboardInner({
   );
 
   return (
-    <div className="relative h-dvh overflow-hidden bg-[var(--bg)]">
+    <div
+      data-sheet-open={def && sheetOpen ? "true" : "false"}
+      className="relative h-dvh overflow-hidden bg-[var(--bg)]"
+    >
       {/*
         지도 — 화면 전체.
         isolate 로 지도 안의 겹침 순서를 이 상자 안에 가둔다. Leaflet 은 층마다
@@ -2543,7 +2546,7 @@ function DashboardInner({
         상단 — 통합 검색창 + 직접 진입 버튼(뉴스·생활소식·의왕 정보) + 날씨·대기 + 지도 설정.
         별도 메뉴 드롭다운 없이 원하는 정보를 버튼 한 번으로 바로 열고 닫는다.
       */}
-      <header className="pointer-events-none absolute inset-x-0 top-0 z-40 px-2.5 pt-[calc(8px+env(safe-area-inset-top,0px))] sm:px-3 sm:pt-3">
+      <header className="pointer-events-none absolute inset-x-0 top-0 z-[45] px-2.5 pt-[calc(8px+env(safe-area-inset-top,0px))] sm:px-3 sm:pt-3">
         <div className="flex items-center gap-1.5 sm:gap-2">
           <UnifiedSearchBar
             center={center}
@@ -2744,7 +2747,7 @@ function DashboardInner({
         </nav>
       </header>
 
-      {/* 검색창 바로 아래 상황별 테마 프리셋 + 카테고리 컬러 구분 다중 필터 바 */}
+      {/* 검색창 바로 아래 단일 슬림 필터 독 (테마 피커 + 카테고리 필터) */}
       <QuickLayerBar
         activeFilters={activeFilters}
         onToggleFilter={handleToggleFilter}
@@ -2766,9 +2769,6 @@ function DashboardInner({
             setSheetOpen(true);
           }
         }}
-        showHomeDongPrompt={!homeDong && !onboardingDismissed && !firedAlert && !locNotice}
-        onPickHomeDong={handleQuickPickHomeDong}
-        onDismissHomeDongPrompt={dismissOnboarding}
       />
 
       {/* 지도 설정 팝오버 (3D/2D · 글자 크기 · 표현 · 조명 · 날씨 효과 · 화질 · 도움말) */}
@@ -2797,13 +2797,17 @@ function DashboardInner({
         <div
           role="status"
           aria-live="polite"
-          className="pointer-events-none absolute inset-x-0 top-[calc(162px+env(safe-area-inset-top,0px))] z-20 flex justify-center px-3 sm:top-[136px]"
+          className="pointer-events-none absolute inset-x-0 top-[calc(134px+env(safe-area-inset-top,0px))] z-20 flex justify-center px-3 sm:top-[108px]"
         >
-          <div className="pointer-events-auto flex items-center gap-2 rounded-full border border-sky-300/45 bg-slate-900/80 px-3.5 py-1.5 text-[11.5px] font-bold text-sky-50 shadow-lg backdrop-blur-md">
+          <div className="pointer-events-auto flex items-center gap-2 rounded-full border border-sky-300/45 bg-slate-900/82 px-3.5 py-1.5 text-[11.5px] font-bold text-sky-50 shadow-lg backdrop-blur-md">
+            <Icon
+              name={weatherPreview === "snow" ? "snowflake" : "cloudRain"}
+              size={13.5}
+              strokeWidth={2}
+              className="shrink-0 text-sky-300"
+            />
             <span>
-              {weatherPreview === "snow"
-                ? "❄️ 눈·3D 설경 미리보기 중"
-                : "🌧️ 비 효과 미리보기 중"}
+              {weatherPreview === "snow" ? "눈·3D 설경 미리보기 중" : "비 효과 미리보기 중"}
             </span>
             <button
               type="button"
@@ -2836,7 +2840,10 @@ function DashboardInner({
                 ? news.data.data.items[0].title
                 : "실시간 의왕 지역 뉴스 · 소식 보기"}
             </span>
-            <span className="shrink-0 text-[10.5px] font-extrabold text-[var(--brand)]">열기 ▲</span>
+            <span className="inline-flex shrink-0 items-center gap-0.5 text-[10.5px] font-extrabold text-[var(--brand)]">
+              <span>열기</span>
+              <Icon name="chevronUp" size={11.5} strokeWidth={2.2} />
+            </span>
           </button>
           <button
             type="button"
@@ -2957,20 +2964,21 @@ function DashboardInner({
         되는 이야기라 잠깐 떴다 사라지는 자리에 둔다.
       */}
       {locNotice && (
-        <div className="pointer-events-none absolute inset-x-0 top-[calc(162px+env(safe-area-inset-top,0px))] z-40 flex justify-center px-4 sm:top-[136px] sm:px-16">
+        <div className="pointer-events-none absolute inset-x-0 top-[calc(134px+env(safe-area-inset-top,0px))] z-40 flex justify-center px-4 sm:top-[108px] sm:px-16">
           <button
             type="button"
             onClick={() => setLocNotice(null)}
-            className="glass pop-in pointer-events-auto max-w-[420px] rounded-[var(--radius-lg)] px-4 py-2.5 text-[length:var(--text-sm)] font-bold"
+            className="glass-elevated pop-in pointer-events-auto inline-flex max-w-[420px] items-center gap-2 rounded-[var(--radius-lg)] px-4 py-2.5 text-[length:var(--text-sm)] font-bold"
           >
-            {locNotice} <span className="text-[var(--text-faint)]">✕</span>
+            <span>{locNotice}</span>
+            <Icon name="close" size={14} className="shrink-0 text-[var(--text-faint)]" />
           </button>
         </div>
       )}
 
       {/* 버스 도착 알림 발동 배너 */}
       {firedAlert && (
-        <div className="pointer-events-none absolute inset-x-0 top-[calc(162px+env(safe-area-inset-top,0px))] z-50 flex justify-center px-3 sm:top-[136px] sm:px-4">
+        <div className="pointer-events-none absolute inset-x-0 top-[calc(134px+env(safe-area-inset-top,0px))] z-50 flex justify-center px-3 sm:top-[108px] sm:px-4">
           <button
             type="button"
             onClick={() => setFiredAlert(null)}
@@ -2983,36 +2991,39 @@ function DashboardInner({
                 ? "곧 도착!"
                 : `약 ${Math.max(1, Math.round(firedAlert.predictSec / 60))}분 전`}
             </span>
-            <span className="text-xs opacity-80">확인 ✕</span>
+            <span className="inline-flex items-center gap-1 text-xs opacity-85">
+              <span>확인</span>
+              <Icon name="close" size={13} />
+            </span>
           </button>
         </div>
       )}
 
       {/* 버스 노선 경로 추적 / 도착 알림 대기 중 플로팅 칩 */}
       {(tracked || busAlert) && !firedAlert && !locNotice && (
-        <div className="pointer-events-none absolute inset-x-0 top-[calc(162px+env(safe-area-inset-top,0px))] z-20 flex flex-wrap justify-center gap-1.5 px-3 sm:top-[136px] sm:px-16">
+        <div className="pointer-events-none absolute inset-x-0 top-[calc(134px+env(safe-area-inset-top,0px))] z-20 flex flex-wrap justify-center gap-1.5 px-3 sm:top-[108px] sm:px-16">
           {tracked && (
             <button
               type="button"
               onClick={() => setTracked(null)}
-              className="glass press pop-in pointer-events-auto inline-flex min-h-[36px] items-center gap-1.5 rounded-[var(--radius-full)] px-3.5 text-[length:var(--text-xs)] font-extrabold"
+              className="glass-chip-active press pop-in pointer-events-auto inline-flex min-h-[34px] items-center gap-1.5 rounded-[var(--radius-full)] px-3.5 text-[12.5px] font-extrabold"
             >
-              <Icon name="bus" size={15} className="text-[var(--brand)]" />
+              <Icon name="bus" size={14.5} className="text-[var(--brand)]" />
               <span>{tracked.name}번 경로 표시 중</span>
-              <span className="text-[var(--text-faint)]">✕</span>
+              <Icon name="close" size={12.5} className="text-[var(--text-faint)]" />
             </button>
           )}
           {busAlert && (
             <button
               type="button"
               onClick={() => setBusAlert(null)}
-              className="glass press pop-in pointer-events-auto inline-flex min-h-[36px] items-center gap-1.5 rounded-[var(--radius-full)] px-3.5 text-[length:var(--text-xs)] font-extrabold"
+              className="glass-chip-active press pop-in pointer-events-auto inline-flex min-h-[34px] items-center gap-1.5 rounded-[var(--radius-full)] px-3.5 text-[12.5px] font-extrabold"
             >
-              <Icon name="bell" size={15} className="text-[var(--brand)]" />
+              <Icon name="bell" size={14.5} className="text-[var(--brand)]" />
               <span>
                 {busAlert.routeName}번 {Math.round(busAlert.thresholdSec / 60)}분 전 알림 대기
               </span>
-              <span className="text-[var(--text-faint)]">✕</span>
+              <Icon name="close" size={12.5} className="text-[var(--text-faint)]" />
             </button>
           )}
         </div>
@@ -3353,7 +3364,7 @@ function DashboardInner({
           title={marker.merchant.name}
           accent="#0d9488"
           subtitle={[
-            "💳 의왕사랑상품권 가맹점",
+            "의왕사랑상품권 가맹점",
             marker.merchant.industry,
             marker.merchant.dong,
           ]
@@ -3552,18 +3563,12 @@ function DashboardInner({
               ? { transform: `translateY(${sheetDragY}px)`, transition: "none" }
               : undefined
           }
-          className={`glass pop-in absolute inset-x-2.5 bottom-[calc(var(--dock-h)+4px)] z-30 flex flex-col overflow-hidden rounded-[var(--radius-xl)] transition-[height,top,transform] duration-200 sm:inset-x-auto sm:bottom-[64px] sm:left-3 sm:h-auto sm:max-h-none sm:w-[356px] ${
-            !homeDong && !onboardingDismissed && effectiveLayers.dong3d
-              ? "sm:top-[204px]"
-              : !homeDong && !onboardingDismissed
-                ? "sm:top-[168px]"
-                : effectiveLayers.dong3d
-                  ? "sm:top-[172px]"
-                  : "sm:top-[136px]"
+          className={`glass pop-in absolute inset-x-2.5 bottom-[calc(var(--dock-h)+4px)] flex flex-col overflow-hidden rounded-[var(--radius-xl)] transition-[height,top,transform] duration-200 sm:inset-x-auto sm:bottom-[44px] sm:left-3 sm:z-30 sm:h-auto sm:max-h-none sm:w-[356px] ${
+            effectiveLayers.dong3d ? "sm:top-[146px]" : "sm:top-[108px]"
           } ${
             sheetSnap === "full"
-              ? "top-[calc(96px+env(safe-area-inset-top,0px))]"
-              : "h-[38dvh] max-h-[calc(100dvh-var(--dock-h)-160px-env(safe-area-inset-top,0px))]"
+              ? "top-[calc(94px+env(safe-area-inset-top,0px))] z-[38]"
+              : "z-30 h-[38dvh] max-h-[calc(100dvh-var(--dock-h)-140px-env(safe-area-inset-top,0px))]"
           }`}
         >
           {/* 모바일 전용 드래그 손잡이 */}
@@ -3575,9 +3580,9 @@ function DashboardInner({
             onTouchEnd={onSheetTouchEnd}
             onTouchCancel={onSheetTouchEnd}
             aria-label={sheetSnap === "half" ? "패널 크게 보기" : "패널 반만 보기"}
-            className="flex w-full touch-none items-center justify-center bg-[var(--surface-2)]/85 pt-2 pb-1 sm:hidden"
+            className="flex w-full touch-none items-center justify-center bg-[var(--surface-2)]/75 pt-2 pb-1 sm:hidden"
           >
-            <span className="h-1 w-10 rounded-full bg-[var(--border-strong)]/60" />
+            <span className="h-1 w-9 rounded-full bg-[var(--border-strong)]/55" />
           </button>
 
           <header
@@ -3585,14 +3590,14 @@ function DashboardInner({
             onTouchMove={onSheetTouchMove}
             onTouchEnd={onSheetTouchEnd}
             onTouchCancel={onSheetTouchEnd}
-            className="flex touch-none items-center gap-2 border-b border-[var(--border)] bg-[var(--surface-2)]/85 py-2 pl-3 pr-2 sm:touch-auto sm:gap-2.5 sm:py-2.5"
+            className="flex touch-none items-center gap-2 border-b border-[var(--border)] bg-[var(--surface-2)]/75 py-2 pl-3 pr-2 sm:touch-auto sm:gap-2.5 sm:py-2.5"
           >
             <span
               aria-hidden
-              className="grid h-8 w-8 shrink-0 place-items-center rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] shadow-sm sm:h-9 sm:w-9"
+              className="grid h-8 w-8 shrink-0 place-items-center rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] shadow-2xs sm:h-9 sm:w-9"
               style={{ color: MODE_ICON[def.id].color }}
             >
-              <Icon name={MODE_ICON[def.id].name} size={18} strokeWidth={2} />
+              <Icon name={MODE_ICON[def.id].name} size={17} strokeWidth={2} />
             </span>
             <div className="min-w-0 flex-1 text-[var(--text)]">
               <h1 className="text-[14.5px] font-extrabold leading-tight sm:text-[15px]">
@@ -3607,9 +3612,14 @@ function DashboardInner({
               type="button"
               onClick={() => setSheetSnap((s) => (s === "half" ? "full" : "half"))}
               aria-label={sheetSnap === "half" ? "크게 보기" : "지도와 함께 보기"}
-              className="press inline-flex h-8 shrink-0 items-center justify-center rounded-[var(--radius-full)] border border-[var(--border)] bg-[var(--surface)] px-2.5 text-[11px] font-extrabold text-[var(--text)] sm:hidden"
+              className="seg-pill press inline-flex h-8 shrink-0 items-center justify-center gap-0.5 rounded-[var(--radius-full)] px-2.5 text-[11px] font-extrabold text-[var(--text)] sm:hidden"
             >
-              {sheetSnap === "half" ? "크게 ▲" : "지도 ▼"}
+              <span>{sheetSnap === "half" ? "크게" : "지도"}</span>
+              <Icon
+                name={sheetSnap === "half" ? "chevronUp" : "chevronDown"}
+                size={12}
+                strokeWidth={2.2}
+              />
             </button>
             <button
               type="button"
@@ -3617,12 +3627,49 @@ function DashboardInner({
                 setSheetOpen(false);
                 setMode(null);
               }}
-              aria-label="닫기"
-              className="press grid h-8 w-8 shrink-0 place-items-center rounded-[var(--radius-full)] border border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)] hover:text-[var(--text)] sm:h-9 sm:w-9"
+              aria-label="패널 닫기"
+              className="press grid h-8 w-8 shrink-0 place-items-center rounded-[var(--radius-full)] text-[var(--text-muted)] hover:bg-[var(--surface)] hover:text-[var(--text)] sm:h-9 sm:w-9"
             >
               <Icon name="close" size={16} />
             </button>
           </header>
+
+          {/* 첫 방문자용 인라인 '내 동네' 지정 스트립 (3D 지도를 가리지 않고 패널 내부 상단에 흡수) */}
+          {!homeDong && !onboardingDismissed && (
+            <div className="no-scrollbar flex shrink-0 items-center gap-1 overflow-x-auto border-b border-[var(--border)] bg-[var(--brand-soft)]/45 px-3 py-1.5">
+              <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-extrabold text-[var(--brand)]">
+                <Icon name="mapHome" size={12.5} strokeWidth={2.1} />
+                <span>내 동네</span>
+              </span>
+              {(
+                [
+                  ["고천동", "고천"],
+                  ["부곡동", "부곡"],
+                  ["오전동", "오전"],
+                  ["내손1동", "내손1"],
+                  ["내손2동", "내손2"],
+                  ["청계동", "청계"],
+                ] as const
+              ).map(([full, short]) => (
+                <button
+                  key={full}
+                  type="button"
+                  onClick={() => handleQuickPickHomeDong(full)}
+                  className="press shrink-0 rounded-full bg-[var(--surface)]/90 px-2 py-0.5 text-[11px] font-bold text-[var(--text)] shadow-2xs transition hover:bg-[var(--brand)] hover:text-[var(--on-brand)]"
+                >
+                  {short}
+                </button>
+              ))}
+              <button
+                type="button"
+                onClick={dismissOnboarding}
+                aria-label="내 동네 추천 닫기"
+                className="ml-auto grid h-5 w-5 shrink-0 place-items-center rounded-full text-[var(--text-muted)] hover:bg-[var(--surface)] hover:text-[var(--text)]"
+              >
+                <Icon name="close" size={11} />
+              </button>
+            </div>
+          )}
 
           <div className="thin-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain">
             {/* 전입 가이드·응급실·1호선·실시간 버스·도로 소통처럼 급한 핵심 정보는 장소 목록보다 먼저 노출 */}

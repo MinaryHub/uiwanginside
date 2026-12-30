@@ -227,36 +227,147 @@ a {
   display: none;
 }
 
-/* ── 미래형 지도 HUD 글래스 ─────────────────────────────────
-   반투명 프로스티드 글래스 + 1px 정밀 경계 + 상단 미세 하이라이트로
-   3D 도시 지도를 가리지 않으면서도 세련된 공간감과 가독성을 유지한다. */
+/* ── 3단계 공간형 광학 글래스 시스템 (3-Tier Spatial Glass) ─────────
+   1) .glass-chip     : 필터 칩·보조 캡슐 (가벼운 투과율 + 미세 헤어라인)
+   2) .glass          : 사이드 패널·검색 바 (24px 프로스티드 블러 + 상단 광택선)
+   3) .glass-elevated : 전경 상세 인스펙터·팝오버 (고밀도 표면 + 깊은 앰비언트 그림자) */
+
+.glass-chip {
+  background: color-mix(in srgb, var(--glass) 72%, transparent);
+  backdrop-filter: blur(14px) saturate(155%);
+  -webkit-backdrop-filter: blur(14px) saturate(155%);
+  border: 1px solid color-mix(in srgb, var(--text) 10%, transparent);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.65),
+    0 1px 4px rgba(15, 23, 42, 0.05);
+}
+
+.glass-chip {
+  @variant dark {
+    background: color-mix(in srgb, var(--glass) 68%, transparent);
+    border-color: rgba(148, 163, 184, 0.18);
+    box-shadow:
+      inset 0 1px 0 rgba(226, 232, 240, 0.09),
+      0 2px 6px rgba(2, 6, 23, 0.34);
+  }
+}
+
+.glass-chip-active {
+  background: color-mix(in srgb, var(--surface) 95%, transparent);
+  backdrop-filter: blur(18px) saturate(170%);
+  -webkit-backdrop-filter: blur(18px) saturate(170%);
+  border: 1px solid color-mix(in srgb, var(--brand) 36%, var(--border));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 2px 8px rgba(15, 23, 42, 0.08);
+}
+
+.glass-chip-active {
+  @variant dark {
+    background: color-mix(in srgb, var(--surface-2) 92%, transparent);
+    border-color: rgba(56, 189, 248, 0.38);
+    box-shadow:
+      inset 0 1px 0 rgba(186, 230, 253, 0.2),
+      0 3px 10px rgba(2, 6, 23, 0.48);
+  }
+}
+
 .glass {
   background: color-mix(in srgb, var(--glass) 84%, transparent);
-  backdrop-filter: blur(18px) saturate(165%);
-  -webkit-backdrop-filter: blur(18px) saturate(165%);
-  border: 1px solid color-mix(in srgb, var(--brand) 16%, rgba(15, 23, 42, 0.1));
+  backdrop-filter: blur(24px) saturate(175%);
+  -webkit-backdrop-filter: blur(24px) saturate(175%);
+  border: 1px solid color-mix(in srgb, var(--brand) 14%, rgba(15, 23, 42, 0.09));
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.8),
-    0 2px 8px rgba(15, 23, 42, 0.06),
-    0 10px 28px rgba(15, 23, 42, 0.09);
+    inset 0 1px 0 rgba(255, 255, 255, 0.82),
+    0 4px 14px rgba(15, 23, 42, 0.07),
+    0 14px 34px rgba(15, 23, 42, 0.1);
 }
 
 .glass {
   @variant dark {
-    background: color-mix(in srgb, var(--glass) 80%, transparent);
-    border-color: rgba(103, 208, 255, 0.24);
+    background: color-mix(in srgb, var(--glass) 82%, transparent);
+    border-color: rgba(125, 211, 252, 0.2);
     box-shadow:
-      inset 0 1px 0 rgba(186, 230, 253, 0.16),
-      0 2px 10px rgba(2, 6, 23, 0.42),
-      0 12px 30px rgba(2, 6, 23, 0.38);
+      inset 0 1px 0 rgba(186, 230, 253, 0.14),
+      0 6px 18px rgba(2, 6, 23, 0.46),
+      0 18px 40px rgba(2, 6, 23, 0.44);
+  }
+}
+
+.glass-elevated {
+  background: color-mix(in srgb, var(--surface) 96%, transparent);
+  backdrop-filter: blur(28px) saturate(185%);
+  -webkit-backdrop-filter: blur(28px) saturate(185%);
+  border: 1px solid color-mix(in srgb, var(--brand) 20%, rgba(15, 23, 42, 0.12));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.94),
+    0 8px 24px rgba(15, 23, 42, 0.11),
+    0 22px 48px rgba(15, 23, 42, 0.16);
+}
+
+.glass-elevated {
+  @variant dark {
+    background: color-mix(in srgb, var(--surface) 96%, transparent);
+    border-color: rgba(125, 211, 252, 0.28);
+    box-shadow:
+      inset 0 1px 0 rgba(224, 242, 254, 0.18),
+      0 10px 28px rgba(2, 6, 23, 0.64),
+      0 24px 54px rgba(2, 6, 23, 0.68);
   }
 }
 
 @media (prefers-reduced-transparency: reduce) {
-  .glass {
+  .glass-chip,
+  .glass-chip-active,
+  .glass,
+  .glass-elevated {
     background: var(--surface);
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
+  }
+}
+
+/* 좌측 사이드 패널이 열려 있을 때 데스크톱 하단 상세 카드를 남은 지도 영역 중앙에 배치 */
+@media (min-width: 920px) {
+  [data-sheet-open="true"] .inspector-card {
+    left: 380px;
+    right: 68px;
+  }
+}
+
+/* 패널 내부 통일 필터 탭·세그먼트 알약 (라이트·다크 고대비 보장) */
+.seg-pill {
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--surface-2) 78%, transparent);
+  color: var(--text-muted);
+  transition:
+    background-color 0.15s,
+    border-color 0.15s,
+    color 0.15s,
+    transform 0.12s var(--ease-out);
+}
+.seg-pill:hover {
+  border-color: color-mix(in srgb, var(--brand) 42%, var(--border));
+  color: var(--text);
+  background: var(--surface-2);
+}
+
+.seg-pill-active {
+  border: 1px solid rgba(14, 165, 233, 0.5);
+  background: linear-gradient(135deg, #0284c7, #0891b2);
+  color: #ffffff;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.26),
+    0 2px 8px rgba(2, 132, 199, 0.22);
+}
+.seg-pill-active {
+  @variant dark {
+    border-color: rgba(125, 211, 252, 0.6);
+    background: linear-gradient(135deg, #38bdf8, #22d3ee);
+    color: #041626;
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.36),
+      0 2px 10px rgba(56, 189, 248, 0.24);
   }
 }
 
@@ -279,7 +390,7 @@ a {
   border-color: rgba(14, 165, 233, 0.55);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.28),
-    0 4px 14px rgba(2, 132, 199, 0.28);
+    0 4px 14px rgba(2, 132, 199, 0.26);
 }
 
 .brand-fill {
@@ -289,7 +400,7 @@ a {
     border-color: rgba(125, 211, 252, 0.65);
     box-shadow:
       inset 0 1px 0 rgba(255, 255, 255, 0.4),
-      0 4px 16px rgba(56, 189, 248, 0.28);
+      0 4px 16px rgba(56, 189, 248, 0.26);
   }
 }
 

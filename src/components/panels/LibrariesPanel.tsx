@@ -1,5 +1,6 @@
 "use client";
 
+import Icon from "@/components/Icon";
 import { Section, Skeleton, Empty, LiveDot, Unavailable } from "@/components/ui";
 import type { ApiEnvelope, LibrariesPayload, LibraryItem } from "@/lib/types";
 
@@ -31,42 +32,46 @@ export default function LibrariesPanel({
         <Empty>표시할 도서관 정보가 없습니다.</Empty>
       ) : (
         <>
-          <ul className="space-y-1.5">
+          <ul className="divide-y divide-[var(--border)]">
             {libraries.map((lib) => {
               const clickable = lib.lat != null && lib.lng != null;
               return (
-                <li
-                  key={lib.id}
-                  className="rounded-[var(--radius)] bg-[var(--surface-2)] p-2.5"
-                >
+                <li key={lib.id} className="py-2.5 first:pt-0 last:pb-0">
                   <button
                     type="button"
                     disabled={!clickable}
                     onClick={() => clickable && onSelect(lib)}
-                    className="w-full text-left disabled:cursor-default"
+                    className="w-full text-left transition hover:text-[var(--brand)] disabled:cursor-default"
                   >
                     <div className="flex items-center gap-1.5">
-                      <span aria-hidden>📚</span>
-                      <span className="min-w-0 flex-1 truncate text-[length:var(--text-sm)] font-bold">
+                      <Icon
+                        name="book"
+                        size={14.5}
+                        strokeWidth={2}
+                        className="shrink-0 text-[var(--brand)]"
+                      />
+                      <span className="min-w-0 flex-1 truncate text-[14px] font-bold">
                         {lib.name}
                       </span>
                       {lib.seats != null && (
-                        <span className="tnum shrink-0 rounded-full bg-[var(--surface)] px-2 py-0.5 text-[length:var(--text-2xs)] font-bold text-[var(--text-muted)]">
+                        <span className="tnum shrink-0 rounded-full bg-[var(--surface-2)] px-2 py-0.5 text-[11px] font-bold text-[var(--text-muted)]">
                           좌석 {num(lib.seats)}
                         </span>
                       )}
                     </div>
                     {(lib.weekdayHours || lib.closedDays) && (
-                      <p className="mt-1 pl-5 text-[length:var(--text-2xs)] text-[var(--text-muted)]">
-                        {lib.weekdayHours && <span>평일 {lib.weekdayHours}</span>}
-                        {lib.weekendHours && <span> · 주말 {lib.weekendHours}</span>}
+                      <p className="mt-1 pl-5 text-[12px] text-[var(--text-muted)]">
+                        {lib.weekdayHours && <span className="tnum">평일 {lib.weekdayHours}</span>}
+                        {lib.weekendHours && (
+                          <span className="tnum"> · 주말 {lib.weekendHours}</span>
+                        )}
                         {lib.closedDays && (
                           <span className="text-[var(--warn)]"> · 휴관 {lib.closedDays}</span>
                         )}
                       </p>
                     )}
                     {lib.address && (
-                      <p className="mt-0.5 truncate pl-5 text-[length:var(--text-2xs)] text-[var(--text-faint)]">
+                      <p className="mt-0.5 truncate pl-5 text-[11.5px] text-[var(--text-faint)]">
                         {lib.address}
                       </p>
                     )}
@@ -77,9 +82,10 @@ export default function LibrariesPanel({
                       {lib.phone && (
                         <a
                           href={`tel:${lib.phone}`}
-                          className="inline-flex min-h-[34px] items-center rounded-full border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 text-[length:var(--text-2xs)] font-semibold"
+                          className="seg-pill press inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-[11.5px] font-bold text-[var(--text)]"
                         >
-                          📞 {lib.phone}
+                          <Icon name="phone" size={12} strokeWidth={2} />
+                          <span className="tnum">{lib.phone}</span>
                         </a>
                       )}
                       {lib.homepage && (
@@ -87,9 +93,10 @@ export default function LibrariesPanel({
                           href={lib.homepage}
                           target="_blank"
                           rel="noreferrer noopener"
-                          className="inline-flex min-h-[34px] items-center rounded-full border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 text-[length:var(--text-2xs)] font-semibold"
+                          className="seg-pill press inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-[11.5px] font-bold text-[var(--text)]"
                         >
-                          누리집 ↗
+                          <span>누리집</span>
+                          <Icon name="externalLink" size={11} strokeWidth={2} />
                         </a>
                       )}
                     </div>
@@ -98,14 +105,15 @@ export default function LibrariesPanel({
               );
             })}
           </ul>
-          <p className="mt-2 text-[length:var(--text-2xs)] text-[var(--text-faint)]">
+          <p className="mt-2.5 text-[11.5px] text-[var(--text-faint)]">
             <a
               href="https://www.uwlib.or.kr"
               target="_blank"
               rel="noreferrer noopener"
-              className="underline underline-offset-2"
+              className="inline-flex items-center gap-1 underline underline-offset-2"
             >
-              의왕시도서관 통합 누리집(uwlib.or.kr) ↗
+              <span>의왕시도서관 통합 누리집(uwlib.or.kr)</span>
+              <Icon name="externalLink" size={11} />
             </a>
           </p>
         </>
