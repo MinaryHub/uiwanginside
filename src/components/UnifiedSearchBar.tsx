@@ -945,7 +945,7 @@ export default function UnifiedSearchBar({
       className="pointer-events-auto relative min-w-0 flex-1 sm:w-[236px] sm:flex-none sm:shrink-0 md:w-[252px] lg:w-[264px] xl:w-[272px] 2xl:w-[344px]"
     >
       {/* 메인 통합 검색 바 */}
-      <div className="glass flex h-11 items-center gap-1.5 rounded-[var(--radius-full)] pl-2 pr-2.5 focus-within:ring-2 focus-within:ring-[var(--brand)] sm:h-12">
+      <div className="glass flex h-11 items-center gap-1.5 rounded-[var(--radius-full)] pl-1.5 pr-2.5 focus-within:ring-2 focus-within:ring-[var(--brand)] sm:h-12 sm:pl-2">
         <button
           type="button"
           onClick={() => {
@@ -955,9 +955,9 @@ export default function UnifiedSearchBar({
             onResetHome();
           }}
           title="의왕 처음 화면으로"
-          className="flex shrink-0 items-center gap-1.5 rounded-[var(--radius-full)] py-0.5 pr-1 transition hover:opacity-80"
+          className="flex shrink-0 items-center gap-1.5 rounded-[var(--radius-full)] pr-0.5 transition-opacity hover:opacity-80 sm:pr-1"
         >
-          <Logo size={28} />
+          <Logo size={32} />
           <span className="hidden text-[13.5px] font-extrabold tracking-tight sm:inline">의왕</span>
         </button>
 
