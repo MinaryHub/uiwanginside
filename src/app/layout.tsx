@@ -19,13 +19,14 @@ export const metadata: Metadata = {
       "naver-site-verification": "d764798f8ecce910254f4718372f2fb291d68001",
     },
   },
-  manifest: "/manifest.webmanifest",
+  manifest: "/manifest.webmanifest?v=1.0.7",
   icons: {
     icon: [
-      { url: "/icon.svg", type: "image/svg+xml" },
-      { url: "/icon-192.png", sizes: "192x192", type: "image/png" },
+      { url: "/icon.svg?v=1.0.7", sizes: "any", type: "image/svg+xml" },
+      { url: "/icon-512.png?v=1.0.7", sizes: "512x512", type: "image/png" },
+      { url: "/icon-192.png?v=1.0.7", sizes: "192x192", type: "image/png" },
     ],
-    apple: [{ url: "/apple-touch-icon.png", sizes: "180x180", type: "image/png" }],
+    apple: [{ url: "/apple-touch-icon.png?v=1.0.7", sizes: "180x180", type: "image/png" }],
   },
   appleWebApp: {
     capable: true,
